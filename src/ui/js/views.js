@@ -132,11 +132,12 @@ export function renderOverview(container, navTo) {
   const wShotOk = !!state.watchers.screenshotsExists;
   const wLogOk = !!state.watchers.logsExists;
   const baseOk = !!state.dataLoaded;
+  const baseSyncing = !!state.dataSyncing;
+  const basePct = Math.max(0, Math.min(100, Math.round(Number(state.dataSyncPct) || 0)));
   const curLvl = Number(state.settings.playerLevel || 1);
   const curFaction = String(state.settings.pmcFaction || '').toUpperCase();
   const hkScan = state.settings.hotkeys?.screenSync || 'F6';
   const hkOverlay = state.settings.hotkeys?.overlay || 'F8';
-  const showCompanion = (state.settings.showBossMascot === true && state.settings.bossMascotId !== 'off') || state.settings.showDancingMascot === true;
   const serverCode = String(state.serverStatus || 'OK');
   const serverOk = serverCode === 'OK';
 
@@ -145,7 +146,7 @@ export function renderOverview(container, navTo) {
       <div class="page-header home-header">
         <div>
           <h1 class="page-title">Сегодня</h1>
-          <div class="page-sub">${escapeHtml(modeLabel(state.settings.gameMode))} · Уровень ${curLvl}${curFaction ? ` · ${escapeHtml(curFaction)}` : ''} · Помощник v${escapeHtml(state.appVersion || '0.6.0')}</div>
+          <div class="page-sub">${escapeHtml(modeLabel(state.settings.gameMode))} · Уровень ${curLvl}${curFaction ? ` · ${escapeHtml(curFaction)}` : ''} · Помощник v${escapeHtml(state.appVersion || '0.7.0')}</div>
         </div>
         <div class="home-header-actions">
           ${buildScreenSyncPillHtml()}
@@ -182,7 +183,7 @@ export function renderOverview(container, navTo) {
           </div>
           <div class="bento-profile-foot">
             <span>Серверы: <b id="ov-server-status" style="color:${serverOk ? 'var(--ok)' : 'var(--warn)'}">${escapeHtml(serverCode === 'Проверка...' ? '…' : serverCode)}</b></span>
-            <span class="mono" style="color:var(--text-dim)">${baseOk ? 'База готова' : 'Нет базы'}</span>
+            <span class="mono" id="ov-base-status" style="display:inline-flex;align-items:center;gap:6px;color:${baseSyncing ? 'var(--accent-strong)' : (baseOk ? 'var(--text-dim)' : 'var(--warn)')}">${baseSyncing ? `<span class="dot pulse"></span>Обновление ${basePct}%…` : (baseOk ? 'База готова' : 'Нет базы')}</span>
           </div>
         </div>
 
@@ -210,7 +211,7 @@ export function renderOverview(container, navTo) {
           ` : `
             <div class="bento-empty-quests">
               <div class="bento-empty-title">Пока нет активных квестов</div>
-              <div class="bento-empty-sub">Откройте «Задачи» в игре и нажмите скан — или выберите задания вручную по торговцам.</div>
+              <div class="bento-empty-sub">Откройте «Задачи» в игре — авто-скан подхватит их сам. Или выберите задания вручную по торговцам.</div>
               <div class="lvl-chips" id="ov-lvl-chips">
                 ${[1, 15, 25, 42].map((lv) => `<button type="button" class="lvl-chip ${curLvl === lv ? 'active' : ''}" data-ov-lvl="${lv}">Ур. ${lv}</button>`).join('')}
               </div>
@@ -290,15 +291,15 @@ export function renderOverview(container, navTo) {
               <span class="bento-status-val">${wLogOk ? 'Включено' : 'Нет папки'}</span>
             </div>
             <div class="bento-status-row">
-              <span class="dot ${baseOk ? 'ok' : 'off'}"></span>
+              <span class="dot ${baseSyncing ? 'pulse' : (baseOk ? 'ok' : 'off')}" id="ov-base-dot"></span>
               <span>База карт и цен</span>
-              <button type="button" class="card-link" id="ov-chk-base">${baseOk ? 'Обновить' : 'Скачать'}</button>
+              <button type="button" class="card-link" id="ov-chk-base" ${baseSyncing ? 'disabled' : ''}>${baseSyncing ? `Обновление ${basePct}%…` : (baseOk ? 'Обновить' : 'Скачать')}</button>
             </div>
           </div>
           ${!wShotOk ? `<div class="bento-tip">Сделайте 1 PrintScreen в игре — папка появится сама.</div>` : `<button type="button" class="btn sm" id="ov-latest-shot" style="align-self:flex-start;margin-top:auto">Показать последнюю позицию</button>`}
         </div>
 
-        <!-- 6. Goons / Top Maps -->
+        <!-- 6. Goons / Top Maps (compact horizontal strip) -->
         <div class="card bento-card bento-goons ${goon ? 'clickable' : ''}" id="ov-goon-card" data-goon-map="${escapeHtml(goonMapObj?.normalizedName || goon?.mapNorm || '')}">
           <div class="card-title">
             <span>Головорезы</span>
@@ -323,20 +324,6 @@ export function renderOverview(container, navTo) {
               `).join('')}
             </div>
           `}
-        </div>
-
-        <!-- Optional Companion Widget (only visible when explicitly enabled) -->
-        <div class="card bento-card bento-companion ${showCompanion ? '' : 'hidden'}" id="companion-widget">
-          <div class="card-title">
-            <span id="companion-label">Компаньон</span>
-            <button type="button" class="card-link" id="companion-hide-btn">Скрыть</button>
-          </div>
-          <button type="button" class="companion-body" id="companion-cycle-btn">
-            <div class="companion-stage" id="companion-stage">
-              <img id="companion-img" src="./assets/boss_tagilla.png" alt="Компаньон" />
-            </div>
-            <span id="companion-hint" class="companion-hint">Нажмите, чтобы сменить</span>
-          </button>
         </div>
       </div>
     </div>
@@ -430,6 +417,29 @@ export function renderOverview(container, navTo) {
       toast('Квест отмечен выполненным', 'ok', 1800);
     });
   });
+}
+
+export function updateOverviewBaseStatusInPlace() {
+  const baseOk = !!state.dataLoaded;
+  const syncing = !!state.dataSyncing;
+  const pct = Math.max(0, Math.min(100, Math.round(Number(state.dataSyncPct) || 0)));
+
+  const statusEl = document.getElementById('ov-base-status');
+  if (statusEl) {
+    statusEl.style.color = syncing ? 'var(--accent-strong)' : (baseOk ? 'var(--text-dim)' : 'var(--warn)');
+    statusEl.innerHTML = syncing
+      ? `<span class="dot pulse"></span>Обновление ${pct}%…`
+      : (baseOk ? 'База готова' : 'Нет базы');
+  }
+  const dotEl = document.getElementById('ov-base-dot');
+  if (dotEl) {
+    dotEl.className = `dot ${syncing ? 'pulse' : (baseOk ? 'ok' : 'off')}`;
+  }
+  const btnEl = document.getElementById('ov-chk-base');
+  if (btnEl) {
+    btnEl.disabled = syncing;
+    btnEl.textContent = syncing ? `Обновление ${pct}%…` : (baseOk ? 'Обновить' : 'Скачать');
+  }
 }
 
 // ---------------- 2. NEEDED ("ЧТО НУЖНО / НЕ ПРОДАВАЙ!") ----------------
@@ -2514,12 +2524,117 @@ export function renderSquad(container, navTo) {
 }
 
 // ---------------- 9. SETTINGS (iOS Inset Grouped, max-width 780px) ----------------
+const HOTKEY_DEFS = [
+  { id: 'screenSync', label: 'Скан экрана для авто-квестов', fallback: 'F6' },
+  { id: 'ocr', label: 'Цена предмета под курсором', fallback: 'F7' },
+  { id: 'overlay', label: 'Показать или скрыть мини-карту', fallback: 'F8' },
+  { id: 'clickThrough', label: 'Прокликивание мини-карты', fallback: 'F9' },
+  { id: 'center', label: 'Центр карты на игроке', fallback: 'F10' },
+];
+
+const HOTKEY_PRESETS = [
+  {
+    id: 'fn',
+    label: 'F6–F10',
+    hotkeys: { screenSync: 'F6', ocr: 'F7', overlay: 'F8', clickThrough: 'F9', center: 'F10' },
+  },
+  {
+    id: 'ctrl_shift',
+    label: 'Ctrl+Shift+F6–F10',
+    hotkeys: {
+      screenSync: 'Ctrl+Shift+F6',
+      ocr: 'Ctrl+Shift+F7',
+      overlay: 'Ctrl+Shift+F8',
+      clickThrough: 'Ctrl+Shift+F9',
+      center: 'Ctrl+Shift+F10',
+    },
+  },
+  {
+    id: 'alt',
+    label: 'Alt+F6–F10',
+    hotkeys: {
+      screenSync: 'Alt+F6',
+      ocr: 'Alt+F7',
+      overlay: 'Alt+F8',
+      clickThrough: 'Alt+F9',
+      center: 'Alt+F10',
+    },
+  },
+];
+
+function getActiveHotkeyPresetId(hk) {
+  const norm = (v) => String(v || '').trim().toLowerCase().replace(/\s+/g, '');
+  for (const pr of HOTKEY_PRESETS) {
+    const match = HOTKEY_DEFS.every((d) => norm(hk?.[d.id] || d.fallback) === norm(pr.hotkeys[d.id]));
+    if (match) return pr.id;
+  }
+  return '';
+}
+
+function getHotkeyStatusInfo(actionId, combo) {
+  const raw = state.hotkeyStatuses;
+  let item = null;
+  const norm = (v) => String(v || '').trim().toLowerCase().replace(/\s+/g, '');
+  const idNorm = norm(actionId);
+  const comboNorm = norm(combo);
+
+  if (Array.isArray(raw)) {
+    item = raw.find((x) => {
+      if (!x || typeof x !== 'object') return false;
+      const xId = norm(x.id || x.action || x.name || x.role || '');
+      const xKey = norm(x.key || x.hotkey || x.combo || x.binding || '');
+      return (xId && (xId === idNorm || xId.includes(idNorm))) || (xKey && comboNorm && xKey === comboNorm);
+    }) || null;
+  } else if (raw && typeof raw === 'object') {
+    item = raw[actionId] || raw[combo] || null;
+    if (!item) {
+      for (const [k, v] of Object.entries(raw)) {
+        if (norm(k) === idNorm) { item = v; break; }
+      }
+    }
+  }
+
+  if (item === null || item === undefined) return { cls: '', text: '—', title: 'Статус клавиши ожидается' };
+  if (typeof item === 'boolean') {
+    return item
+      ? { cls: 'ok', text: 'OK', title: 'Клавиша успешно зарегистрирована' }
+      : { cls: 'err', text: 'Занята', title: 'Клавиша занята другой программой' };
+  }
+  const ok = item.ok === true || item.registered === true || item.success === true || String(item.status || '').toLowerCase() === 'ok';
+  const errMsg = String(item.error || item.message || item.reason || '');
+  return ok
+    ? { cls: 'ok', text: 'OK', title: 'Клавиша успешно зарегистрирована' }
+    : { cls: 'err', text: 'Занята', title: errMsg || 'Клавиша занята другой программой — попробуйте другой пресет' };
+}
+
+export function updateHotkeyStatusesInPlace() {
+  const hk = state.settings.hotkeys || { screenSync: 'F6', ocr: 'F7', overlay: 'F8', clickThrough: 'F9', center: 'F10' };
+  for (const def of HOTKEY_DEFS) {
+    const combo = hk[def.id] || def.fallback;
+    const kbd = document.querySelector(`[data-hk-kbd="${def.id}"]`);
+    if (kbd) kbd.textContent = combo;
+    const badge = document.querySelector(`[data-hk-badge="${def.id}"]`);
+    if (badge) {
+      const info = getHotkeyStatusInfo(def.id, combo);
+      badge.className = `hk-status-badge${info.cls ? ` ${info.cls}` : ''}`;
+      badge.textContent = info.text;
+      badge.title = info.title;
+    }
+  }
+  const activePreset = getActiveHotkeyPresetId(hk);
+  document.querySelectorAll('.hk-preset-btn[data-hk-preset]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.hkPreset === activePreset);
+  });
+}
+
 export function renderSettings(container) {
   container.classList.remove('map-mode');
   const s = state.settings;
   const w = state.watchers;
   const upd = state.updateInfo;
   const hk = s.hotkeys || { screenSync: 'F6', ocr: 'F7', overlay: 'F8', clickThrough: 'F9', center: 'F10' };
+  const activeHkPreset = getActiveHotkeyPresetId(hk);
+  const curLayout = s.uiLayout === 'classic' ? 'classic' : 'ios';
   const isLegacyTheme = ['olive', 'multicam', 'metal', 'telnyashka'].includes(s.theme);
 
   container.innerHTML = `
@@ -2527,7 +2642,7 @@ export function renderSettings(container) {
       <div class="page-header">
         <div>
           <h1 class="page-title">Настройки</h1>
-          <div class="page-sub">Сохраняется автоматически на этом ПК · v${escapeHtml(state.appVersion || '0.6.0')}</div>
+          <div class="page-sub">Сохраняется автоматически на этом ПК · v${escapeHtml(state.appVersion || '0.7.0')}</div>
         </div>
       </div>
 
@@ -2666,6 +2781,24 @@ export function renderSettings(container) {
         <section class="ios-group">
           <div class="ios-group-title">Оформление</div>
           <div class="ios-group-card">
+            <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:8px;font-weight:500">Интерфейс</div>
+            <div class="layout-switch-grid" id="st-layout-switch">
+              <button type="button" class="layout-card ${curLayout === 'ios' ? 'active' : ''}" data-layout-opt="ios" id="st-layout-ios">
+                <span class="layout-card-preview ios" aria-hidden="true"></span>
+                <span>
+                  <span class="layout-card-title" style="display:block">iOS Glass (новый)</span>
+                  <span class="layout-card-sub" style="display:block">Верхняя пилюля и Dock снизу</span>
+                </span>
+              </button>
+              <button type="button" class="layout-card ${curLayout === 'classic' ? 'active' : ''}" data-layout-opt="classic" id="st-layout-classic">
+                <span class="layout-card-preview classic" aria-hidden="true"></span>
+                <span>
+                  <span class="layout-card-title" style="display:block">Классический</span>
+                  <span class="layout-card-sub" style="display:block">Боковая панель со списком разделов</span>
+                </span>
+              </button>
+            </div>
+
             <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:8px;font-weight:500">Тема интерфейса</div>
             <div class="theme-grid" style="margin-bottom:10px">
               ${themeBtn('ios-dark', 'Графит', '#5ea0ff')}
@@ -2689,20 +2822,22 @@ export function renderSettings(container) {
             <div class="bg-palette-grid" id="st-bg-presets">
               ${NEUTRAL_BG_PRESETS.map((pr) => {
                 const isLightSw = pr.hex.toLowerCase().startsWith('#f');
-                return `<button type="button" class="bg-swatch ${isLightSw ? 'is-light' : ''} ${(s.customBgColor || '').toLowerCase() === pr.hex.toLowerCase() ? 'active' : ''}" data-bg="${pr.hex}" style="background:${pr.hex}" title="${pr.hex}">${pr.name}</button>`;
+                const hexEsc = escapeHtml(pr.hex);
+                const nameEsc = escapeHtml(pr.name);
+                return `<button type="button" class="bg-swatch ${isLightSw ? 'is-light' : ''} ${(s.customBgColor || '').toLowerCase() === pr.hex.toLowerCase() ? 'active' : ''}" data-bg="${hexEsc}" style="background:${hexEsc}" title="${hexEsc}">${nameEsc}</button>`;
               }).join('')}
             </div>
             <div class="bg-picker-row" style="margin-bottom:16px">
-              <input type="color" id="st-bg-picker" value="${/^#[0-9a-f]{6}$/i.test(s.customBgColor || '') ? s.customBgColor : '#0a0b0f'}" />
+              <input type="color" id="st-bg-picker" value="${escapeHtml(/^#[0-9a-f]{6}$/i.test(s.customBgColor || '') ? s.customBgColor : '#0a0b0f')}" />
               <span class="mono" id="st-bg-hex" style="font-size:12px;color:var(--text-muted)">${s.customBgColor ? escapeHtml(s.customBgColor) : 'По умолчанию'}</span>
               <button type="button" class="btn sm" id="st-bg-reset" style="margin-left:auto">Сбросить</button>
             </div>
 
             <div class="companion-settings-block">
               <div style="font-size:13px;font-weight:600;margin-bottom:6px">Персонаж-компаньон</div>
-              <div style="font-size:12px;color:var(--text-muted);margin-bottom:8px">Необязательный виджет на экране «Сегодня». По умолчанию выключен.</div>
+              <div style="font-size:12px;color:var(--text-muted);margin-bottom:8px">В iOS Glass — компактный виджет в левом нижнем углу рядом с Dock; в классическом — босс сверху и чиби снизу боковой панели.</div>
               <div class="switch-row">
-                <span>Показывать персонажа на экране «Сегодня»</span>
+                <span>Показывать 3D-босса</span>
                 <input type="checkbox" id="st-boss-on" ${s.showBossMascot ? 'checked' : ''} />
               </div>
               <div class="switch-row">
@@ -2739,19 +2874,28 @@ export function renderSettings(container) {
         <section class="ios-group">
           <div class="ios-group-title">Клавиши и мини-карта</div>
           <div class="ios-group-card">
+            <div class="hk-presets-row" id="st-hk-presets">
+              <span class="hk-presets-label">Пресет клавиш:</span>
+              ${HOTKEY_PRESETS.map((pr) => `<button type="button" class="hk-preset-btn ${activeHkPreset === pr.id ? 'active' : ''}" data-hk-preset="${escapeHtml(pr.id)}">${escapeHtml(pr.label)}</button>`).join('')}
+            </div>
             <div class="hotkeys-list">
-              <div><kbd>${escapeHtml(hk.screenSync || 'F6')}</kbd><span>Скан экрана для авто-квестов</span></div>
-              <div><kbd>${escapeHtml(hk.ocr || 'F7')}</kbd><span>Цена предмета под курсором</span></div>
-              <div><kbd>${escapeHtml(hk.overlay || 'F8')}</kbd><span>Показать или скрыть мини-карту</span></div>
-              <div><kbd>${escapeHtml(hk.clickThrough || 'F9')}</kbd><span>Прокликивание мини-карты</span></div>
-              <div><kbd>${escapeHtml(hk.center || 'F10')}</kbd><span>Центр карты на игроке</span></div>
+              ${HOTKEY_DEFS.map((d) => {
+                const combo = hk[d.id] || d.fallback;
+                const stInfo = getHotkeyStatusInfo(d.id, combo);
+                return `<div><kbd data-hk-kbd="${escapeHtml(d.id)}">${escapeHtml(combo)}</kbd><span>${escapeHtml(d.label)}</span><span class="hk-status-badge${stInfo.cls ? ` ${stInfo.cls}` : ''}" data-hk-badge="${escapeHtml(d.id)}" title="${escapeHtml(stInfo.title)}">${escapeHtml(stInfo.text)}</span></div>`;
+              }).join('')}
               <div><kbd>PrintScreen</kbd><span>Метка позиции и этажа из игры</span></div>
               <div><kbd>Shift+Клик</kbd><span>Быстрый пинг на карте</span></div>
               <div><kbd>Ctrl+K</kbd><span>Быстрый поиск по всему приложению</span></div>
             </div>
+            <div class="hk-hint-note">Если клавиши не срабатывают поверх игры — выберите Ctrl+Shift+F6–F10 или запустите F*CK RAID от имени администратора.</div>
+            <div class="switch-row" style="margin-top:8px">
+              <span>Автопоказ мини-карты в рейде</span>
+              <input type="checkbox" id="st-auto-overlay-raid" ${s.autoShowOverlayInRaid ? 'checked' : ''} />
+            </div>
             <div class="field" style="margin-top:14px">
               <label>Прозрачность мини-карты: <span class="mono" id="st-op-val">${Math.round((s.overlayOpacity || 0.88) * 100)}%</span></label>
-              <input type="range" id="st-opacity" min="0.3" max="1" step="0.05" value="${s.overlayOpacity || 0.88}" style="accent-color:var(--accent)" />
+              <input type="range" id="st-opacity" min="0.45" max="1" step="0.05" value="${Math.max(0.45, Number(s.overlayOpacity) || 0.88)}" style="accent-color:var(--accent)" />
             </div>
             <div class="switch-row">
               <span>Звуковые пинги и таймер Круга сектантов</span>
@@ -2783,7 +2927,7 @@ export function renderSettings(container) {
                        ${safeUrl(upd.releaseUrl || upd.url) ? `<a href="#" id="st-upd-open" data-external-url="${escapeHtml(safeUrl(upd.releaseUrl || upd.url))}" class="btn sm" style="text-decoration:none">GitHub →</a>` : ''}
                      </div>`
                   : `<div>${upd.error ? escapeHtml(upd.error) : `У вас актуальная версия <b>v${escapeHtml(upd.currentVersion)}</b>`}</div>`)
-                : `<div style="color:var(--danger)">Ошибка проверки: ${escapeHtml(upd.error || 'неизвестно')}</div>`) : `<div>Текущая версия: <b>v${escapeHtml(state.appVersion || '0.6.0')}</b> · Прогресс сохраняется при обновлении.</div>`}
+                : `<div style="color:var(--danger)">Ошибка проверки: ${escapeHtml(upd.error || 'неизвестно')}</div>`) : `<div>Текущая версия: <b>v${escapeHtml(state.appVersion || '0.7.0')}</b> · Прогресс сохраняется при обновлении.</div>`}
               ${state.updateProgress && !state.updateProgress.done ? `<div class="mono" style="color:var(--ok)">${escapeHtml(state.updateProgress.stage || 'Скачивание...')} (${Math.round(state.updateProgress.pct || 0)}%)</div>` : ''}
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -2873,9 +3017,30 @@ export function renderSettings(container) {
   bindToggle('st-ss-quests', 'screenSyncQuests');
   bindToggle('st-ss-toasts', 'screenSyncShowToasts');
   bindToggle('st-ocr-en', 'enableOcrHotkey');
+  bindToggle('st-auto-overlay-raid', 'autoShowOverlayInRaid');
   bindToggle('st-sound-pings', 'soundPingsEnabled');
   bindToggle('st-autosync-start', 'autoSyncDataOnStart');
   bindToggle('st-auto-upd', 'autoCheckUpdates');
+
+  container.querySelectorAll('#st-layout-switch [data-layout-opt]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.layoutOpt === 'classic' ? 'classic' : 'ios';
+      state.settings.uiLayout = next;
+      container.querySelectorAll('#st-layout-switch [data-layout-opt]').forEach((b) => b.classList.toggle('active', b === btn));
+      window.dispatchEvent(new CustomEvent('raidcmd:layout', { detail: next }));
+      saveField(next === 'classic' ? 'Включён классический интерфейс' : 'Включён интерфейс iOS Glass');
+    });
+  });
+
+  container.querySelectorAll('.hk-preset-btn[data-hk-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const pr = HOTKEY_PRESETS.find((x) => x.id === btn.dataset.hkPreset);
+      if (!pr) return;
+      state.settings.hotkeys = { ...pr.hotkeys };
+      updateHotkeyStatusesInPlace();
+      saveField(`Пресет клавиш: ${pr.label}`);
+    });
+  });
 
   document.getElementById('st-ss-details')?.addEventListener('toggle', (e) => {
     ssDetailsOpen = !!e.currentTarget.open;
@@ -3022,8 +3187,11 @@ export function renderSettings(container) {
 }
 
 function themeBtn(id, name, color) {
-  return `<button class="theme-btn ${state.settings.theme === id ? 'active' : ''}" data-th="${id}">
-    <span class="theme-dot" style="background:${color}"></span><span>${name}</span>
+  const idEsc = escapeHtml(id);
+  const nameEsc = escapeHtml(name);
+  const colorEsc = escapeHtml(color);
+  return `<button type="button" class="theme-btn ${state.settings.theme === id ? 'active' : ''}" data-th="${idEsc}">
+    <span class="theme-dot" style="background:${colorEsc}"></span><span>${nameEsc}</span>
   </button>`;
 }
 
@@ -3121,7 +3289,7 @@ function enableScreenSyncOneClick(container) {
   saveSettingsNow();
   updateScreenSyncPillInPlace();
   if (state.view === 'settings') updateScreenSyncSettingsInPlace();
-  toast(`Авто-квесты включены! Откройте «Задачи» в EFT или нажмите ${state.settings.hotkeys?.screenSync || 'F6'}.`, 'ok', 4200);
+  toast('Авто-квесты включены — откройте «Задачи» или «Персонаж» в игре.', 'ok', 3600);
   if (container) {
     const obBtn = container.querySelector('#ov-enable-autosync');
     if (obBtn) obBtn.textContent = 'Открыть настройки авто-квестов';
@@ -3177,29 +3345,74 @@ function startScreenSyncCountdown() {
   }, 12000);
 }
 
+function formatShortTimeHm(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+}
+
 export function getScreenSyncPillMeta(ss = state.screenSync) {
   const raw = ss && typeof ss === 'object' ? ss : {};
   const enabled = raw.enabled === true || state.settings.autoScreenSyncEnabled === true;
   const st = String(raw.status || (enabled ? 'waiting_eft' : 'disabled'));
+  const fg = raw.eftForeground === true;
+  const hasModeSuccess = !!raw.lastSuccessUtc && raw.lastSuccessMode === state.settings.gameMode;
+  const buildSuccessSummary = () => {
+    if (raw.lastSuccessSummary) return String(raw.lastSuccessSummary).trim();
+    const parts = [];
+    const cnt = Number(raw.lastSuccessTasksCount || 0);
+    const lvl = Number(raw.lastSuccessLevel || 0);
+    if (cnt > 0) parts.push(`${cnt} кв.`);
+    if (lvl > 0) parts.push(`Ур. ${lvl}`);
+    return parts.join(' · ');
+  };
+
   switch (st) {
     case 'idle':
     case 'watching':
-      return { dotCls: 'ok', pillText: 'Авто-квесты: активны', fullText: 'Активны — смотрю меню EFT', st };
+      return {
+        dotCls: 'ok',
+        pillText: fg ? '● Слежу за меню EFT' : 'Авто · активно',
+        fullText: fg ? 'Слежу за меню EFT' : 'Авто-квесты активны — откройте «Задачи» в игре',
+        st,
+      };
     case 'waiting_eft':
-      return { dotCls: 'warn', pillText: 'Авто-квесты: жду EFT', fullText: 'Жду открытое окно EFT («Задачи» / «Персонаж»)', st };
+      if (hasModeSuccess) {
+        const hhmm = formatShortTimeHm(raw.lastSuccessUtc);
+        const sum = buildSuccessSummary();
+        const label = ['✓ Авто', hhmm, sum].filter(Boolean).join(' · ');
+        return {
+          dotCls: 'ok',
+          pillText: label,
+          fullText: `Последний успешный скан${hhmm ? ` в ${hhmm}` : ''}${sum ? ` (${sum})` : ''}`,
+          st,
+        };
+      }
+      return {
+        dotCls: 'idle',
+        pillText: 'Авто · откройте игру',
+        fullText: 'Авто-квесты включены — откройте «Задачи» или «Персонаж» в игре',
+        st,
+      };
     case 'paused_raid':
-      return { dotCls: 'warn', pillText: 'Авто-квесты: пауза (рейд)', fullText: 'Пауза — вы в рейде', st };
+      return { dotCls: 'idle', pillText: 'Авто · пауза (рейд)', fullText: 'Пауза — вы в рейде', st };
     case 'scanning':
-      return { dotCls: 'pulse', pillText: 'Авто-квесты: скан...', fullText: 'Сканирую экран...', st };
+      return {
+        dotCls: 'pulse',
+        pillText: fg ? '● Читаю меню EFT' : 'Авто · скан…',
+        fullText: 'Читаю меню EFT…',
+        st,
+      };
     case 'black_frame':
-      return { dotCls: 'warn', pillText: 'Авто-квесты: нужен Borderless', fullText: 'Чёрный кадр — нужен режим «Без рамок»', st };
+      return { dotCls: 'warn', pillText: 'Авто · нужен Borderless', fullText: 'Чёрный кадр — нужен режим «Без рамок»', st };
     case 'no_ocr':
-      return { dotCls: 'off', pillText: 'Авто-квесты: нет OCR', fullText: 'Языковой пакет Windows OCR не найден', st };
+      return { dotCls: 'off', pillText: 'Авто · нет OCR', fullText: 'Языковой пакет Windows OCR не найден', st };
     case 'error':
-      return { dotCls: 'off', pillText: 'Авто-квесты: ошибка', fullText: raw.reason ? `Ошибка: ${raw.reason}` : 'Ошибка авто-квестов', st };
+      return { dotCls: 'off', pillText: 'Авто · ошибка', fullText: raw.reason ? `Ошибка: ${raw.reason}` : 'Ошибка авто-квестов', st };
     case 'disabled':
     default:
-      return { dotCls: 'off', pillText: 'Авто-квесты: выкл', fullText: 'Выключено — нажмите, чтобы включить в 1 клик', st: 'disabled' };
+      return { dotCls: 'idle', pillText: 'Авто · выкл', fullText: 'Выключено — нажмите, чтобы включить в 1 клик', st: 'disabled' };
   }
 }
 
@@ -3317,6 +3530,8 @@ function buildScreenSyncPreviewHtml() {
     return 'новый';
   };
 
+  const isTraderScreen = pv.screen === 'tasks_trader' || /trader/i.test(String(pv.screen || ''));
+
   return `
     <div class="ss-preview-bar" id="ss-preview-bar">
       <div class="ss-preview-head">
@@ -3326,6 +3541,7 @@ function buildScreenSyncPreviewHtml() {
         </div>
         <button type="button" class="btn sm ghost" id="ss-pv-hide">Скрыть</button>
       </div>
+      ${isTraderScreen ? `<div class="ss-preview-note">У торговца статус виден не всегда — проверьте галочки, чтобы не добавить лишние.</div>` : ''}
       ${hasLvlChange ? `
         <label class="ss-preview-lvl">
           <input type="checkbox" id="ss-pv-lvl-cb" ${ssPreviewApplyLevel ? 'checked' : ''} style="accent-color:var(--brass)" />
@@ -3350,8 +3566,11 @@ function buildScreenSyncPreviewHtml() {
       ` : ''}
       <div class="ss-preview-actions">
         ${sugg.length > 0 ? `
-          <button type="button" class="btn sm primary" id="ss-pv-add-active">Добавить выбранные как Активные</button>
+          <button type="button" class="btn sm primary" id="ss-pv-add-all-active">Добавить все (${sugg.length})</button>
+          <button type="button" class="btn sm" id="ss-pv-add-active">Добавить выбранные</button>
           <button type="button" class="btn sm success" id="ss-pv-add-complete">Выполненные</button>
+          <button type="button" class="btn sm ghost" id="ss-pv-sel-all">Выбрать все</button>
+          <button type="button" class="btn sm ghost" id="ss-pv-sel-none">Снять</button>
         ` : (hasLvlChange ? `<button type="button" class="btn sm primary" id="ss-pv-apply-lvl">Применить уровень ${detLvl}</button>` : '')}
       </div>
     </div>
@@ -3362,7 +3581,7 @@ function bindScreenSyncPreview(container, onAfterApply) {
   const bar = container.querySelector('#ss-preview-bar');
   if (!bar) return;
 
-  const applyFromPreview = (targetStatus) => {
+  const applyFromPreview = (targetStatus, forceAll = false) => {
     const pv = state.screenSyncPreview;
     if (!pv) return;
     const snap = snapshotProgressTasks();
@@ -3375,9 +3594,25 @@ function bindScreenSyncPreview(container, onAfterApply) {
       lvlUpdated = true;
     }
 
-    const ids = targetStatus ? [...ssPreviewSelected].filter(Boolean) : [];
+    const suggIds = Array.isArray(pv.suggestions) ? pv.suggestions.map((s) => s?.taskId).filter(Boolean) : [];
+    const ids = targetStatus ? (forceAll ? suggIds : [...ssPreviewSelected].filter(Boolean)) : [];
     for (const id of ids) {
       if (id) setTaskStatus(id, targetStatus);
+    }
+
+    if (ids.length > 0 || lvlUpdated) {
+      const sumParts = [];
+      if (ids.length > 0) sumParts.push(`${ids.length} кв.`);
+      if (lvlUpdated) sumParts.push(`Ур. ${detLvl}`);
+      state.screenSync = {
+        ...(state.screenSync || {}),
+        lastSuccessUtc: new Date().toISOString(),
+        lastSuccessMode: state.settings.gameMode,
+        lastSuccessTasksCount: ids.length,
+        lastSuccessLevel: lvlUpdated ? detLvl : 0,
+        lastSuccessSummary: sumParts.join(' · '),
+      };
+      updateScreenSyncPillInPlace();
     }
 
     state.screenSyncPreview = null;
@@ -3425,6 +3660,21 @@ function bindScreenSyncPreview(container, onAfterApply) {
       cb.closest('.ss-preview-item')?.classList.toggle('checked', cb.checked);
     });
   });
+  bar.querySelector('#ss-pv-sel-all')?.addEventListener('click', () => {
+    bar.querySelectorAll('input[data-ss-pv-tid]').forEach((cb) => {
+      cb.checked = true;
+      ssPreviewSelected.add(cb.dataset.ssPvTid);
+      cb.closest('.ss-preview-item')?.classList.add('checked');
+    });
+  });
+  bar.querySelector('#ss-pv-sel-none')?.addEventListener('click', () => {
+    ssPreviewSelected.clear();
+    bar.querySelectorAll('input[data-ss-pv-tid]').forEach((cb) => {
+      cb.checked = false;
+      cb.closest('.ss-preview-item')?.classList.remove('checked');
+    });
+  });
+  bar.querySelector('#ss-pv-add-all-active')?.addEventListener('click', () => applyFromPreview('active', true));
   bar.querySelector('#ss-pv-add-active')?.addEventListener('click', () => applyFromPreview('active'));
   bar.querySelector('#ss-pv-add-complete')?.addEventListener('click', () => applyFromPreview('complete'));
   bar.querySelector('#ss-pv-apply-lvl')?.addEventListener('click', () => applyFromPreview(''));
@@ -3494,7 +3744,7 @@ function buildScreenSyncDiagnosticsText() {
   const meta = getScreenSyncPillMeta(ss);
   const langs = Array.isArray(ss.ocrLanguages) ? ss.ocrLanguages.filter(Boolean).join(', ') : '';
   const lines = [
-    `F*CK RAID v${state.appVersion || '0.6.0'} · OCR диагностика`,
+    `F*CK RAID v${state.appVersion || '0.7.0'} · OCR диагностика`,
     `Статус: ${meta.fullText} (${meta.st})`,
     `Включено: ${state.settings.autoScreenSyncEnabled ? 'да' : 'нет'} | OCR доступен: ${ss.ocrAvailable === false ? 'нет' : 'да'} | Black frame: ${ss.blackFrameWarning ? 'да' : 'нет'}`,
     `Языки OCR: ${langs || 'не указаны'}`,

@@ -31,7 +31,12 @@ public sealed record ScreenSyncStateDto(
     string UndoBatchId,
     string UndoSummary,
     ScreenSyncLastStats LastStats,
-    IReadOnlyList<string> LastOcrLines);
+    IReadOnlyList<string> LastOcrLines,
+    string LastSuccessUtc,
+    string LastSuccessMode,
+    int LastSuccessTasksCount,
+    int LastSuccessLevel,
+    string LastSuccessSummary);
 
 public sealed record ScreenSyncSuggestion(
     string TaskId,
@@ -301,6 +306,11 @@ public sealed class ScreenSyncService : IDisposable
     private string _lastScreen = "";
     private string _lastScanUtc = "";
     private string _lastAppliedUtc = "";
+    private string _lastSuccessUtc = "";
+    private string _lastSuccessMode = "";
+    private int _lastSuccessTasksCount;
+    private int _lastSuccessLevel;
+    private string _lastSuccessSummary = "";
     private bool _lastEftForeground;
     private ScreenSyncLastStats _lastStats = new(0, 0, 0, false);
     private IReadOnlyList<string> _lastOcrLines = Array.Empty<string>();
@@ -486,7 +496,26 @@ public sealed class ScreenSyncService : IDisposable
             UndoBatchId: _undoBatch?.BatchId ?? "",
             UndoSummary: _undoBatch?.Summary ?? "",
             LastStats: _lastStats,
-            LastOcrLines: _lastOcrLines);
+            LastOcrLines: _lastOcrLines,
+            LastSuccessUtc: _lastSuccessUtc,
+            LastSuccessMode: _lastSuccessMode,
+            LastSuccessTasksCount: _lastSuccessTasksCount,
+            LastSuccessLevel: _lastSuccessLevel,
+            LastSuccessSummary: _lastSuccessSummary);
+    }
+
+    private void RecordLastSuccess(string mode, int level, string summary)
+    {
+        var activeCount = _progress.GetMode(mode).ActiveTasks.Count;
+        var nowUtc = DateTime.UtcNow.ToString("o");
+        lock (_stateLock)
+        {
+            _lastSuccessUtc = nowUtc;
+            _lastSuccessMode = mode;
+            _lastSuccessTasksCount = activeCount;
+            _lastSuccessLevel = level;
+            _lastSuccessSummary = summary;
+        }
     }
 
     private void UpdateStatus(string status, string reason, bool? eftForeground = null)
@@ -535,6 +564,11 @@ public sealed class ScreenSyncService : IDisposable
         a.UndoBatchId == b.UndoBatchId &&
         a.UndoSummary == b.UndoSummary &&
         a.LastStats == b.LastStats &&
+        a.LastSuccessUtc == b.LastSuccessUtc &&
+        a.LastSuccessMode == b.LastSuccessMode &&
+        a.LastSuccessTasksCount == b.LastSuccessTasksCount &&
+        a.LastSuccessLevel == b.LastSuccessLevel &&
+        a.LastSuccessSummary == b.LastSuccessSummary &&
         a.OcrLanguages.SequenceEqual(b.OcrLanguages, StringComparer.Ordinal) &&
         a.LastOcrLines.SequenceEqual(b.LastOcrLines, StringComparer.Ordinal);
 
@@ -592,6 +626,8 @@ public sealed class ScreenSyncService : IDisposable
         }
     }
 
+    public void WakeNow() => SignalWake();
+
     private void SignalWake()
     {
         try
@@ -638,7 +674,7 @@ public sealed class ScreenSyncService : IDisposable
                 else if (!IsEftForegroundWindow(out var rect, out var fullRect))
                 {
                     UpdateStatus("waiting_eft", "Жду окно Escape from Tarkov", eftForeground: false);
-                    nextDelayMs = 3000;
+                    nextDelayMs = 700;
                 }
                 else
                 {
@@ -1330,6 +1366,7 @@ public sealed class ScreenSyncService : IDisposable
         if (detectedLevel == oldLevel)
         {
             ClearPendingLevelConfirm();
+            RecordLastSuccess(mode, detectedLevel, $"Ур. {detectedLevel}");
             UpdateStatus("watching", $"Уровень ЧВК актуален ({detectedLevel})", eftForeground: fromImageBytes ? _lastEftForeground : true);
             if (fromImageBytes)
             {
@@ -1414,6 +1451,7 @@ public sealed class ScreenSyncService : IDisposable
 
         // Never overwrite Nickname!
         _settings.Update(s => s.PlayerLevel = Math.Clamp(detectedLevel, 1, 79));
+        RecordLastSuccess(mode, detectedLevel, $"Ур. {detectedLevel}");
 
         var batchId = Guid.NewGuid().ToString("N");
         var summary = $"Уровень ЧВК обновлён: {oldLevel} → {detectedLevel}";
@@ -1641,6 +1679,12 @@ public sealed class ScreenSyncService : IDisposable
 
         if (candidatesToApply.Count == 0)
         {
+            if (parseRes.Matches.Count > 0)
+            {
+                var activeCount = currentSnap.ActiveTasks.Count;
+                RecordLastSuccess(mode, _settings.Current.PlayerLevel, $"{activeCount} кв.");
+            }
+
             string msg;
             if (waitingConfirm)
                 msg = "Найдены задания — повторная проверка на следующем кадре";
@@ -1672,6 +1716,12 @@ public sealed class ScreenSyncService : IDisposable
 
         if (deltas.Count == 0)
         {
+            if (parseRes.Matches.Count > 0)
+            {
+                var activeCount = _progress.GetMode(mode).ActiveTasks.Count;
+                RecordLastSuccess(mode, _settings.Current.PlayerLevel, $"{activeCount} кв.");
+            }
+
             string msg = suggestions.Count > 0
                 ? $"Найдены кандидаты без статуса ({suggestions.Count}) — подтвердите в списке"
                 : "Новых изменений нет";
@@ -1706,6 +1756,8 @@ public sealed class ScreenSyncService : IDisposable
         var batchId = Guid.NewGuid().ToString("N");
         var stats = new ScreenSyncLastStats(addedActive, completed, failed, LevelChanged: false);
         var curLevel = _settings.Current.PlayerLevel;
+        var curActiveCount = _progress.GetMode(mode).ActiveTasks.Count;
+        RecordLastSuccess(mode, curLevel, $"{curActiveCount} кв.");
         lock (_stateLock)
         {
             _lastAppliedUtc = DateTime.UtcNow.ToString("o");

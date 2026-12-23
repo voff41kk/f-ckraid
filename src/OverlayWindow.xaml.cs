@@ -17,12 +17,22 @@ public partial class OverlayWindow : Window
     private const int GWL_EXSTYLE = -20;
     private const int WS_EX_TRANSPARENT = 0x20;
     private const int WS_EX_LAYERED = 0x80000;
+    private static readonly IntPtr HWND_TOPMOST = new(-1);
+    private const uint SWP_NOSIZE = 0x0001;
+    private const uint SWP_NOMOVE = 0x0002;
+    private const uint SWP_NOACTIVATE = 0x0010;
+    private const uint SWP_SHOWWINDOW = 0x0040;
 
     [DllImport("user32.dll")]
     private static extern int GetWindowLong(IntPtr hwnd, int index);
 
     [DllImport("user32.dll")]
     private static extern int SetWindowLong(IntPtr hwnd, int index, int newStyle);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+    public event Action? HiddenByUser;
 
     private static readonly JsonSerializerOptions CamelOpts = new()
     {
@@ -67,7 +77,7 @@ public partial class OverlayWindow : Window
         var (safeLeft, safeTop) = ClampToScreens(_settings.Current.OverlayLeft, _settings.Current.OverlayTop, Width, Height);
         Left = safeLeft;
         Top = safeTop;
-        Opacity = Math.Clamp(_settings.Current.OverlayOpacity, 0.25, 1.0);
+        Opacity = Math.Clamp(_settings.Current.OverlayOpacity, 0.45, 1.0);
         _clickThrough = _settings.Current.OverlayClickThrough;
 
         ApplyThemeChrome(_settings.Current.Theme, _settings.Current.CustomBgColor);
@@ -78,6 +88,7 @@ public partial class OverlayWindow : Window
             Left = l;
             Top = t;
             ApplyClickThrough(_clickThrough);
+            BringToTopNoActivate();
             await InitWebViewAsync();
         };
         LocationChanged += (_, _) => ScheduleSaveBounds();
@@ -156,21 +167,22 @@ public partial class OverlayWindow : Window
         if (!string.IsNullOrWhiteSpace(customBgColor) && TryParseHexColor(customBgColor, out var rawCustom))
         {
             var customCol = System.Windows.Media.Color.FromRgb(rawCustom.R, rawCustom.G, rawCustom.B);
-            double lum = (0.2126 * customCol.R + 0.7152 * customCol.G + 0.0722 * customCol.B) / 255.0;
-            isLight = lum > 0.58;
+            double lum = 0.299 * customCol.R + 0.587 * customCol.G + 0.114 * customCol.B;
+            isLight = lum > 130.0;
             bg = customCol;
             if (isLight)
             {
+                int delta = lum < 205.0 ? 14 : -10;
                 head = System.Windows.Media.Color.FromRgb(
-                    (byte)Math.Max(0, customCol.R - 10),
-                    (byte)Math.Max(0, customCol.G - 10),
-                    (byte)Math.Max(0, customCol.B - 10));
+                    (byte)Math.Clamp(customCol.R + delta, 0, 255),
+                    (byte)Math.Clamp(customCol.G + delta, 0, 255),
+                    (byte)Math.Clamp(customCol.B + delta, 0, 255));
                 border = System.Windows.Media.Color.FromRgb(
                     (byte)Math.Max(0, customCol.R - 36),
                     (byte)Math.Max(0, customCol.G - 36),
                     (byte)Math.Max(0, customCol.B - 36));
-                text = System.Windows.Media.Color.FromRgb(0x1C, 0x1C, 0x1E);
-                muted = System.Windows.Media.Color.FromRgb(0x63, 0x63, 0x66);
+                text = System.Windows.Media.Color.FromRgb(0x16, 0x18, 0x1D);
+                muted = System.Windows.Media.Color.FromRgb(0x3C, 0x42, 0x50);
                 TryParseHexColor(lightAccentHex, out accent);
             }
             else
@@ -214,10 +226,10 @@ public partial class OverlayWindow : Window
         OverlayHeader.BorderBrush = new SolidColorBrush(p.HeaderLine);
 
         OverlayTitle.Foreground = p.IsLight
-            ? new SolidColorBrush(p.Text)
+            ? new SolidColorBrush(System.Windows.Media.Color.FromArgb(0xFF, p.Text.R, p.Text.G, p.Text.B))
             : p.IsLegacy
-                ? new SolidColorBrush(p.Accent)
-                : new SolidColorBrush(System.Windows.Media.Color.FromArgb(0xD8, p.Text.R, p.Text.G, p.Text.B));
+                ? new SolidColorBrush(System.Windows.Media.Color.FromArgb(0xFF, p.Accent.R, p.Accent.G, p.Accent.B))
+                : new SolidColorBrush(System.Windows.Media.Color.FromArgb(0xFF, p.Text.R, p.Text.G, p.Text.B));
         ClickThroughBtn.Foreground = new SolidColorBrush(p.Accent);
         OpacityDownBtn.Foreground = new SolidColorBrush(p.Muted);
         OpacityUpBtn.Foreground = new SolidColorBrush(p.Muted);
@@ -415,6 +427,22 @@ public partial class OverlayWindow : Window
         _pendingMessages.Enqueue(json);
     }
 
+    public void BringToTopNoActivate()
+    {
+        try
+        {
+            var hwnd = new WindowInteropHelper(this).EnsureHandle();
+            if (hwnd != IntPtr.Zero)
+            {
+                SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            }
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"OverlayWindow.BringToTopNoActivate failed: {ex.Message}");
+        }
+    }
+
     public void ToggleClickThrough()
     {
         _clickThrough = !_clickThrough;
@@ -476,7 +504,7 @@ public partial class OverlayWindow : Window
 
     private void OpacityDown_Click(object sender, RoutedEventArgs e)
     {
-        Opacity = Math.Max(0.3, Opacity - 0.1);
+        Opacity = Math.Max(0.45, Opacity - 0.1);
         ScheduleSaveBounds();
     }
 
@@ -490,5 +518,6 @@ public partial class OverlayWindow : Window
     {
         Hide();
         _settings.Update(s => s.OverlayEnabled = false);
+        HiddenByUser?.Invoke();
     }
 }

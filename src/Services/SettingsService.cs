@@ -81,7 +81,7 @@ public sealed class AppSettings
     public HotkeyConfig Hotkeys { get; set; } = new();
 
     // v0.4.0 additions (opt-in EFT menu screen OCR auto-sync)
-    public bool AutoScreenSyncEnabled { get; set; } = false;
+    public bool AutoScreenSyncEnabled { get; set; } = true;
     public bool ScreenSyncLevel { get; set; } = true;
     public bool ScreenSyncQuests { get; set; } = true;
     public bool ScreenSyncShowToasts { get; set; } = true;
@@ -92,14 +92,18 @@ public sealed class AppSettings
 
     // v0.6.0 additions
     public int UiSchemaVersion { get; set; } = 0;
+
+    // v0.7.0 additions
+    public string UiLayout { get; set; } = "ios"; // ios | classic
+    public bool AutoShowOverlayInRaid { get; set; } = false;
 }
 
 public sealed record EftLogsInstall(string Path, string Version, DateTime LastWriteUtc, string SessionName);
 
 public sealed class SettingsService
 {
-    public const string AppVersion = "0.6.0";
-    public const int CurrentUiSchemaVersion = 2;
+    public const string AppVersion = "0.7.0";
+    public const int CurrentUiSchemaVersion = 3;
     // Default GitHub repository so friends get auto-updates out of the box
     public const string DefaultUpdateRepo = "voff41kk/f-ckraid";
 
@@ -141,7 +145,7 @@ public sealed class SettingsService
 
     private static void ApplyMigrations(AppSettings s)
     {
-        if (s.UiSchemaVersion < CurrentUiSchemaVersion)
+        if (s.UiSchemaVersion < 2)
         {
             // One-time migration from legacy default theme ("olive" with no custom bg) to iOS Graphite Dark
             if (string.Equals(s.Theme, "olive", StringComparison.OrdinalIgnoreCase) &&
@@ -149,6 +153,13 @@ public sealed class SettingsService
             {
                 s.Theme = "ios-dark";
             }
+        }
+        if (s.UiSchemaVersion < 3)
+        {
+            s.AutoScreenSyncEnabled = true;
+        }
+        if (s.UiSchemaVersion < CurrentUiSchemaVersion)
+        {
             s.UiSchemaVersion = CurrentUiSchemaVersion;
         }
     }
@@ -157,6 +168,8 @@ public sealed class SettingsService
     {
         if (string.IsNullOrWhiteSpace(s.Theme))
             s.Theme = "ios-dark";
+        var ul = (s.UiLayout ?? "").Trim().ToLowerInvariant();
+        s.UiLayout = ul is "ios" or "classic" ? ul : "ios";
         s.MapLayers ??= new();
         s.LootCategoryFilter ??= new();
         s.HideoutTimers ??= new();
@@ -461,6 +474,10 @@ public sealed class SettingsService
 
         return null;
     }
+
+    internal static bool IsStandardLogsPath(string path) =>
+        !string.IsNullOrWhiteSpace(path) &&
+        GetLogsPathCandidates().Any(c => PathsEqual(c, path));
 
     private static List<string> GetLogsPathCandidates()
     {

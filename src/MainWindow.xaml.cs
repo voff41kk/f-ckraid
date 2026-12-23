@@ -32,9 +32,12 @@ public partial class MainWindow : Window
     private readonly WikiImageService _wiki;
     private readonly ScreenSyncService _screenSync;
     private readonly DispatcherTimer _lastMapSaveTimer;
+    private readonly List<string> _pendingHotkeyWarnings = new();
     private string _pendingLastMap = "";
     private OverlayWindow? _overlay;
     private ItemPopupWindow? _itemPopup;
+    private bool _overlayAutoShown;
+    private bool _overlayDismissedInRaid;
     private bool _webReady;
     private int _isSyncingFlag;
     private bool _startupLogScanDone;
@@ -73,14 +76,17 @@ public partial class MainWindow : Window
         Loaded += async (_, _) =>
         {
             var hkWarnings = _hotkeys.Attach(this, _settings.Current.Hotkeys);
+            UpdateHotkeyChrome();
+            if (hkWarnings.Count > 0)
+            {
+                lock (_pendingHotkeyWarnings)
+                {
+                    _pendingHotkeyWarnings.AddRange(hkWarnings);
+                }
+            }
             await InitWebViewAsync();
             StartWatchers();
             _screenSync.Start();
-            if (hkWarnings.Count > 0)
-            {
-                foreach (var w in hkWarnings)
-                    SendToMain(new { type = "statusToast", text = w, kind = "warn" });
-            }
         };
 
         Closing += (_, _) =>
@@ -129,6 +135,41 @@ public partial class MainWindow : Window
         _logWatcher.RaidEventDetected += ev =>
         {
             SendToAll(new { type = "raidEvent", data = ev });
+            if (ev.IsRaidEnd)
+            {
+                PostToMainDispatcher(() =>
+                {
+                    _overlayDismissedInRaid = false;
+                    if (_overlayAutoShown)
+                        HideOverlay();
+                });
+                _screenSync.WakeNow();
+            }
+            else if (_settings.Current.AutoShowOverlayInRaid)
+            {
+                PostToMainDispatcher(() =>
+                {
+                    if (_overlayDismissedInRaid) return;
+                    if (_overlay is { IsVisible: true })
+                        _overlay.BringToTopNoActivate();
+                    else
+                        ShowOverlay(autoFromRaid: true);
+                });
+            }
+        };
+        _logWatcher.SessionChanged += _ =>
+        {
+            SendToMain(new { type = "watchersState", data = GetWatchersState() });
+        };
+        _logWatcher.LogsRootAttached += newPath =>
+        {
+            if (!string.IsNullOrWhiteSpace(newPath) &&
+                !SettingsService.PathsEqual(_settings.Current.LogsPath, newPath))
+            {
+                _settings.Update(s => s.LogsPath = newPath);
+                SendToAll(new { type = "settingsUpdated", data = _settings.Current });
+            }
+            SendToMain(new { type = "watchersState", data = GetWatchersState() });
         };
         _logWatcher.ModeDetected += mode =>
         {
@@ -241,11 +282,17 @@ public partial class MainWindow : Window
         _ = Dispatcher.BeginInvoke(action);
     }
 
+    private string ResolveLogsRoot()
+    {
+        _settings.AutoDetectPathsIfMissing();
+        return _settings.Current.LogsPath;
+    }
+
     private void StartWatchers()
     {
         _shotWatcher.AutoDelete = _settings.Current.AutoDeleteScreenshots;
         _shotWatcher.Start(_settings.Current.ScreenshotsPath);
-        _logWatcher.Start(_settings.Current.LogsPath);
+        _logWatcher.Start(_settings.Current.LogsPath, ResolveLogsRoot);
     }
 
     private async Task InitWebViewAsync()
@@ -379,7 +426,12 @@ public partial class MainWindow : Window
             switch (action)
             {
                 case "ready":
+                    if (!_webReady) _webReady = true;
                     await SendInitStateAsync();
+                    break;
+
+                case "getHotkeyStatus":
+                    SendToMain(new { type = "hotkeyStatus", statuses = _hotkeys.LastStatuses });
                     break;
 
                 case "syncData":
@@ -418,11 +470,13 @@ public partial class MainWindow : Window
                             bool hasScreenSyncToasts = d.TryGetProperty("screenSyncShowToasts", out _);
                             bool hasOnboardingDismissed = d.TryGetProperty("onboardingDismissed", out _);
                             bool hasPmcFaction = d.TryGetProperty("pmcFaction", out _);
+                            bool hasUiLayout = d.TryGetProperty("uiLayout", out _);
+                            bool hasAutoShowOverlayInRaid = d.TryGetProperty("autoShowOverlayInRaid", out _);
 
                             _settings.Update(s =>
                             {
                                 // GameMode MUST only be changed through setMode so caches & progress stay consistent
-                                // UiSchemaVersion is owned by backend migrations and must not be reset by JS payloads
+                                // UiSchemaVersion is owned by backend migrations and must not be overwritten by JS payloads
                                 if (!string.IsNullOrWhiteSpace(patch.Theme))
                                 {
                                     var t = patch.Theme.Trim().ToLowerInvariant();
@@ -446,7 +500,7 @@ public partial class MainWindow : Window
                                 s.CustomMascotPath = patch.CustomMascotPath ?? "";
                                 s.SquadRelayUrl = patch.SquadRelayUrl ?? "";
                                 s.SquadPort = patch.SquadPort > 1024 && patch.SquadPort < 65535 ? patch.SquadPort : 47651;
-                                s.OverlayOpacity = Math.Clamp(patch.OverlayOpacity, 0.25, 1.0);
+                                s.OverlayOpacity = Math.Clamp(patch.OverlayOpacity, 0.45, 1.0);
                                 if (!string.IsNullOrWhiteSpace(patch.LastMap))
                                     s.LastMap = patch.LastMap;
                                 s.PlayerLevel = Math.Clamp(patch.PlayerLevel, 1, 79);
@@ -471,6 +525,14 @@ public partial class MainWindow : Window
                                     var pf = (patch.PmcFaction ?? "").Trim().ToUpperInvariant();
                                     s.PmcFaction = pf is "USEC" or "BEAR" ? pf : "";
                                 }
+                                if (hasUiLayout)
+                                {
+                                    var ul = (patch.UiLayout ?? "").Trim().ToLowerInvariant();
+                                    if (ul is "ios" or "classic")
+                                        s.UiLayout = ul;
+                                }
+                                if (hasAutoShowOverlayInRaid)
+                                    s.AutoShowOverlayInRaid = patch.AutoShowOverlayInRaid;
                             });
 
                             _screenSync.OnSettingsChanged();
@@ -479,11 +541,15 @@ public partial class MainWindow : Window
                             if (!string.Equals(oldShot, _settings.Current.ScreenshotsPath, StringComparison.OrdinalIgnoreCase))
                                 _shotWatcher.Start(_settings.Current.ScreenshotsPath);
                             if (!string.Equals(oldLogs, _settings.Current.LogsPath, StringComparison.OrdinalIgnoreCase))
-                                _logWatcher.Start(_settings.Current.LogsPath);
+                                _logWatcher.Start(_settings.Current.LogsPath, ResolveLogsRoot);
 
                             if (!oldHotkeys.SameAs(_settings.Current.Hotkeys))
                             {
                                 var warnings = _hotkeys.Rebind(_settings.Current.Hotkeys);
+                                UpdateHotkeyChrome();
+                                if (_overlay is { IsVisible: true })
+                                    _overlay.ApplyClickThrough(_settings.Current.OverlayClickThrough);
+                                SendToMain(new { type = "hotkeyStatus", statuses = _hotkeys.LastStatuses });
                                 foreach (var w in warnings)
                                     SendToMain(new { type = "statusToast", text = w, kind = "warn" });
                             }
@@ -631,7 +697,7 @@ public partial class MainWindow : Window
                         break;
                     }
                     _settings.Update(s => s.LogsPath = path);
-                    _logWatcher.Start(path);
+                    _logWatcher.Start(path, ResolveLogsRoot);
                     SendToMain(new { type = "settingsUpdated", data = _settings.Current });
                     SendToMain(new { type = "watchersState", data = GetWatchersState() });
                     await RunLogScanAsync(80, switchedLogsPath: path);
@@ -881,6 +947,9 @@ public partial class MainWindow : Window
                         logsExists = !string.IsNullOrWhiteSpace(_settings.Current.LogsPath) && System.IO.Directory.Exists(_settings.Current.LogsPath),
                         hasCache = _api.HasCache(_settings.Current.GameMode),
                         updateRepo = _settings.Current.UpdateRepo,
+                        hotkeyStatuses = _hotkeys.LastStatuses,
+                        uiLayout = _settings.Current.UiLayout,
+                        autoShowOverlayInRaid = _settings.Current.AutoShowOverlayInRaid,
                         crashTail = crashTail.Length > 1500 ? crashTail[^1500..] : crashTail
                     });
                     break;
@@ -1141,9 +1210,19 @@ public partial class MainWindow : Window
             squad = _squad.GetState(),
             ocrStatus = ItemOcrService.GetStatusText(),
             screenSync = _screenSync.GetState(),
+            hotkeyStatuses = _hotkeys.LastStatuses,
             lastPosition = lastPos,
             appDataDir = _settings.AppDataDir
         });
+
+        List<string> pendingHkWarnings;
+        lock (_pendingHotkeyWarnings)
+        {
+            pendingHkWarnings = _pendingHotkeyWarnings.ToList();
+            _pendingHotkeyWarnings.Clear();
+        }
+        foreach (var w in pendingHkWarnings)
+            SendToMain(new { type = "statusToast", text = w, kind = "warn" });
 
         if (!string.IsNullOrWhiteSpace(_settings.PendingLogsSwitchNotice))
         {
@@ -1225,6 +1304,7 @@ public partial class MainWindow : Window
             });
             _ocr.Invalidate(mode);
             _screenSync.Invalidate(mode);
+            _screenSync.WakeNow();
             SendToAll(new { type = "dataSynced", mode, result });
         }
         catch (Exception ex)
@@ -1454,16 +1534,53 @@ public partial class MainWindow : Window
         }
     }
 
+    private void UpdateHotkeyChrome()
+    {
+        var hk = _settings.Current.Hotkeys.Normalized();
+        HotkeyHint.Text = (hk.ScreenSync == "F6" && hk.Ocr == "F7" && hk.Overlay == "F8" && hk.ClickThrough == "F9" && hk.Center == "F10")
+            ? "F6–F10 · Ctrl+K"
+            : $"{hk.ScreenSync} · {hk.Ocr} · {hk.Overlay} · {hk.ClickThrough} · {hk.Center} · Ctrl+K";
+        OcrBtn.Content = $"OCR · {hk.Ocr}";
+        OcrBtn.ToolTip = $"Распознать предмет под курсором ({hk.Ocr})";
+        OverlayBtn.Content = $"Мини-карта · {hk.Overlay}";
+        OverlayBtn.ToolTip = $"Показать / скрыть мини-карту поверх игры ({hk.Overlay})";
+    }
+
     private void ToggleOverlay()
+    {
+        if (_overlay is { IsVisible: true })
+        {
+            if (_logWatcher.IsInRaid)
+                _overlayDismissedInRaid = true;
+            HideOverlay();
+            return;
+        }
+        _overlayDismissedInRaid = false;
+        ShowOverlay(autoFromRaid: false);
+    }
+
+    private void HideOverlay()
+    {
+        _overlayAutoShown = false;
+        var palette = OverlayWindow.ResolveThemeChrome(_settings.Current.Theme, _settings.Current.CustomBgColor);
+        if (_overlay is { IsVisible: true })
+            _overlay.Hide();
+        _settings.Update(s => s.OverlayEnabled = false);
+        UpdateOverlayButtonStyle(palette, false);
+    }
+
+    private void ShowOverlay(bool autoFromRaid)
     {
         var palette = OverlayWindow.ResolveThemeChrome(_settings.Current.Theme, _settings.Current.CustomBgColor);
         if (_overlay is { IsVisible: true })
         {
-            _overlay.Hide();
-            _settings.Update(s => s.OverlayEnabled = false);
-            UpdateOverlayButtonStyle(palette, false);
+            if (!autoFromRaid)
+                _overlayAutoShown = false;
+            _overlay.BringToTopNoActivate();
             return;
         }
+
+        _overlayAutoShown = autoFromRaid;
 
         // Always re-enable click interactivity when opening the mini-map so users are never trapped in click-through
         _settings.Update(s =>
@@ -1475,16 +1592,26 @@ public partial class MainWindow : Window
         if (_overlay == null)
         {
             _overlay = new OverlayWindow(_settings);
+            _overlay.HiddenByUser += () =>
+            {
+                _overlayAutoShown = false;
+                if (_logWatcher.IsInRaid)
+                    _overlayDismissedInRaid = true;
+            };
             _overlay.IsVisibleChanged += (_, _) =>
             {
+                var visible = _overlay is { IsVisible: true };
+                if (!visible)
+                    _overlayAutoShown = false;
                 if (!Dispatcher.HasShutdownStarted)
                 {
                     var curPalette = OverlayWindow.ResolveThemeChrome(_settings.Current.Theme, _settings.Current.CustomBgColor);
-                    UpdateOverlayButtonStyle(curPalette, _overlay is { IsVisible: true });
+                    UpdateOverlayButtonStyle(curPalette, visible);
                 }
             };
             _overlay.Closed += (_, _) =>
             {
+                _overlayAutoShown = false;
                 _overlay = null;
                 if (!Dispatcher.HasShutdownStarted)
                 {
@@ -1497,6 +1624,7 @@ public partial class MainWindow : Window
         _overlay.ApplyThemeChrome(_settings.Current.Theme, _settings.Current.CustomBgColor);
         _overlay.ApplyClickThrough(false);
         _overlay.Show();
+        _overlay.BringToTopNoActivate();
         UpdateOverlayButtonStyle(palette, true);
 
         var hk = _settings.Current.Hotkeys.Normalized();
@@ -1515,7 +1643,9 @@ public partial class MainWindow : Window
         SendToMain(new
         {
             type = "statusToast",
-            text = $"Мини-карта открыта — {hk.Overlay} скрыть · {hk.ClickThrough} прокликивание",
+            text = autoFromRaid
+                ? $"Рейд начался — мини-карта открыта ({hk.Overlay} скрыть)"
+                : $"Мини-карта открыта — {hk.Overlay} скрыть · {hk.ClickThrough} прокликивание",
             kind = "info"
         });
     }

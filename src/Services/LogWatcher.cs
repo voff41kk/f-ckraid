@@ -93,7 +93,10 @@ public sealed class LogWatcher : IDisposable
     private Task? _pollTask;
     private readonly object _offsetLock = new();
     private readonly object _stateLock = new();
-    private string _logsRoot = "";
+    private volatile string _logsRoot = "";
+    private Func<string>? _logsRootResolver;
+    private bool _logsRootAttachedFired;
+    private DateTime _lastAutoSwitchCheckUtc = DateTime.MinValue;
     private readonly Dictionary<string, long> _fileOffsets = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _fileCarryOver = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<(string file, string id, string status)> _seenLiveEvents = new();
@@ -112,6 +115,8 @@ public sealed class LogWatcher : IDisposable
     public event Action<string>? ModeDetected;
     public event Action<string, int>? PlayerLevelDetected;
     public event Action<string>? StatusChanged;
+    public event Action<string>? SessionChanged;
+    public event Action<string>? LogsRootAttached;
 
     public int? GetDetectedLevel(string? nickname)
     {
@@ -122,10 +127,13 @@ public sealed class LogWatcher : IDisposable
         }
     }
 
-    public void Start(string logsRoot)
+    public void Start(string logsRoot, Func<string>? logsRootResolver = null)
     {
         Stop();
         _logsRoot = logsRoot ?? "";
+        _logsRootResolver = logsRootResolver;
+        _logsRootAttachedFired = false;
+        _lastAutoSwitchCheckUtc = DateTime.UtcNow;
         _activeLogDir = "";
         CurrentMap = "";
         CurrentMode = "";
@@ -141,10 +149,15 @@ public sealed class LogWatcher : IDisposable
             _detectedLevels.Clear();
         }
 
-        if (string.IsNullOrWhiteSpace(_logsRoot) || !Directory.Exists(_logsRoot))
+        var hasRootOnStart = !string.IsNullOrWhiteSpace(_logsRoot) && Directory.Exists(_logsRoot);
+        if (hasRootOnStart)
         {
-            StatusChanged?.Invoke("Папка логов EFT не найдена");
-            return;
+            _logsRootAttachedFired = true;
+            StatusChanged?.Invoke($"Слежение за логами: {_logsRoot}");
+        }
+        else
+        {
+            StatusChanged?.Invoke("Ожидание папки логов EFT...");
         }
 
         var cts = new CancellationTokenSource();
@@ -153,45 +166,91 @@ public sealed class LogWatcher : IDisposable
         {
             _cts = cts;
         }
-        StatusChanged?.Invoke($"Слежение за логами: {_logsRoot}");
 
         var task = Task.Run(async () =>
         {
-            // Initialize offsets to EOF for existing files in newest session so live tail doesn't replay old spam
-            var initialDir = GetLatestLogDir();
-            if (initialDir != null)
+            if (hasRootOnStart)
             {
-                _activeLogDir = initialDir;
-                try
+                // Initialize offsets to EOF for existing files in newest session so live tail doesn't replay old spam
+                var initialDir = GetLatestLogDir();
+                if (initialDir != null)
                 {
-                    foreach (var f in Directory.EnumerateFiles(initialDir, "*.log"))
+                    _activeLogDir = initialDir;
+                    try
                     {
-                        try
+                        foreach (var f in Directory.EnumerateFiles(initialDir, "*.log"))
                         {
-                            var len = new FileInfo(f).Length;
-                            lock (_offsetLock) { _fileOffsets[f] = len; }
+                            try
+                            {
+                                var len = new FileInfo(f).Length;
+                                lock (_offsetLock) { _fileOffsets[f] = len; }
+                            }
+                            catch { }
                         }
-                        catch { }
                     }
-                }
-                catch { }
+                    catch { }
 
-                RestoreInitialStateFromTail(initialDir);
+                    RestoreInitialStateFromTail(initialDir);
+                }
             }
 
             try
             {
                 while (!token.IsCancellationRequested)
                 {
+                    int delayMs = 1200;
                     try
                     {
-                        PollLatestLogs();
+                        var curRoot = _logsRoot;
+                        if (string.IsNullOrWhiteSpace(curRoot) || !Directory.Exists(curRoot))
+                        {
+                            _logsRootAttachedFired = false;
+                            string resolved = "";
+                            try { resolved = _logsRootResolver?.Invoke() ?? ""; }
+                            catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"LogWatcher resolver error: {ex.Message}"); }
+
+                            if (string.IsNullOrWhiteSpace(resolved) || !Directory.Exists(resolved))
+                            {
+                                if (!string.IsNullOrWhiteSpace(curRoot) && Directory.Exists(curRoot))
+                                    resolved = curRoot;
+                            }
+
+                            if (!string.IsNullOrWhiteSpace(resolved) && Directory.Exists(resolved))
+                            {
+                                SwitchRootLockedState(resolved);
+                                _logsRootAttachedFired = true;
+                                StatusChanged?.Invoke($"Слежение за логами: {resolved}");
+                                LogsRootAttached?.Invoke(resolved);
+                                PollLatestLogs();
+                            }
+                            else
+                            {
+                                delayMs = 3000;
+                            }
+                        }
+                        else
+                        {
+                            if (!_logsRootAttachedFired)
+                            {
+                                _logsRootAttachedFired = true;
+                                StatusChanged?.Invoke($"Слежение за логами: {curRoot}");
+                                LogsRootAttached?.Invoke(curRoot);
+                            }
+
+                            if (!IsInRaid && (DateTime.UtcNow - _lastAutoSwitchCheckUtc) >= TimeSpan.FromSeconds(10))
+                            {
+                                _lastAutoSwitchCheckUtc = DateTime.UtcNow;
+                                TryAutoSwitchToNewerInstall(curRoot);
+                            }
+
+                            PollLatestLogs();
+                        }
                     }
                     catch (Exception ex)
                     {
                         System.Diagnostics.Debug.WriteLine($"LogWatcher poll error: {ex.Message}");
                     }
-                    await Task.Delay(1200, token).ConfigureAwait(false);
+                    await Task.Delay(delayMs, token).ConfigureAwait(false);
                 }
             }
             catch (OperationCanceledException) { }
@@ -204,6 +263,54 @@ public sealed class LogWatcher : IDisposable
         lock (_stateLock)
         {
             _pollTask = task;
+        }
+    }
+
+    private void SwitchRootLockedState(string newRoot)
+    {
+        var endedMap = CurrentMap;
+        var wasInRaid = IsInRaid;
+        _logsRoot = newRoot;
+        _activeLogDir = "";
+        IsInRaid = false;
+        CurrentMap = "";
+        lock (_offsetLock)
+        {
+            _fileOffsets.Clear();
+            _fileCarryOver.Clear();
+            _seenLiveEvents.Clear();
+        }
+        if (wasInRaid)
+            RaidEventDetected?.Invoke(new RaidEvent(endedMap, endedMap, true, DateTime.Now));
+    }
+
+    private void TryAutoSwitchToNewerInstall(string currentRoot)
+    {
+        try
+        {
+            var detected = SettingsService.DetectLogsPath();
+            if (string.IsNullOrWhiteSpace(detected) || !Directory.Exists(detected))
+                return;
+            if (SettingsService.PathsEqual(currentRoot, detected))
+                return;
+
+            var curInfo = SettingsService.InspectLogsDirectory(currentRoot);
+            var isStandard = SettingsService.IsStandardLogsPath(currentRoot);
+            if (curInfo != null && !isStandard)
+                return;
+
+            var candInfo = SettingsService.InspectLogsDirectory(detected);
+            if (curInfo == null || (candInfo != null && (candInfo.LastWriteUtc - curInfo.LastWriteUtc) >= TimeSpan.FromMinutes(10)))
+            {
+                SwitchRootLockedState(detected);
+                _logsRootAttachedFired = true;
+                StatusChanged?.Invoke($"Логи EFT переключены на свежую установку: {detected}");
+                LogsRootAttached?.Invoke(detected);
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"LogWatcher auto-switch check failed: {ex.Message}");
         }
     }
 
@@ -237,10 +344,11 @@ public sealed class LogWatcher : IDisposable
 
     private string? GetLatestLogDir()
     {
+        var root = _logsRoot;
         try
         {
-            if (!Directory.Exists(_logsRoot)) return null;
-            var dirs = Directory.GetDirectories(_logsRoot, "log_*")
+            if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) return null;
+            var dirs = Directory.GetDirectories(root, "log_*")
                 .OrderByDescending(GetLogDirSortKey)
                 .ThenByDescending(d =>
                 {
@@ -250,8 +358,8 @@ public sealed class LogWatcher : IDisposable
                 .ToList();
             if (dirs.Count > 0) return dirs[0];
             // Fallback: maybe user picked a specific log_* folder directly
-            if (Directory.EnumerateFiles(_logsRoot, "*.log").Any())
-                return _logsRoot;
+            if (Directory.EnumerateFiles(root, "*.log").Any())
+                return root;
         }
         catch { }
         return null;
@@ -379,12 +487,24 @@ public sealed class LogWatcher : IDisposable
         if (string.IsNullOrEmpty(_activeLogDir))
         {
             _activeLogDir = dir;
+            SessionChanged?.Invoke(dir);
         }
         else if (!SettingsService.PathsEqual(_activeLogDir, dir))
         {
+            var endedMap = CurrentMap;
+            var wasInRaid = IsInRaid;
             _activeLogDir = dir;
             IsInRaid = false;
             CurrentMap = "";
+            lock (_offsetLock)
+            {
+                _fileOffsets.Clear();
+                _fileCarryOver.Clear();
+                _seenLiveEvents.Clear();
+            }
+            if (wasInRaid)
+                RaidEventDetected?.Invoke(new RaidEvent(endedMap, endedMap, true, DateTime.Now));
+            SessionChanged?.Invoke(dir);
         }
 
         IEnumerable<string> files;
@@ -548,13 +668,14 @@ public sealed class LogWatcher : IDisposable
         var seen = new HashSet<(string taskId, string status, string mode)>();
         lastMode = "";
         summary = "Папка логов EFT не найдена";
-        if (string.IsNullOrWhiteSpace(_logsRoot) || !Directory.Exists(_logsRoot))
+        var root = _logsRoot;
+        if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
             return results;
 
         var dirs = new List<string>();
         try
         {
-            dirs = Directory.GetDirectories(_logsRoot, "log_*")
+            dirs = Directory.GetDirectories(root, "log_*")
                 .OrderBy(GetLogDirSortKey)
                 .ThenBy(d =>
                 {
@@ -563,8 +684,8 @@ public sealed class LogWatcher : IDisposable
                 })
                 .TakeLast(maxFolders)
                 .ToList();
-            if (dirs.Count == 0 && Directory.EnumerateFiles(_logsRoot, "*.log").Any())
-                dirs.Add(_logsRoot);
+            if (dirs.Count == 0 && Directory.EnumerateFiles(root, "*.log").Any())
+                dirs.Add(root);
         }
         catch (Exception ex)
         {
@@ -700,9 +821,10 @@ public sealed class LogWatcher : IDisposable
                 if (RaidEndRegex.IsMatch(line))
                 {
                     var endedMap = CurrentMap;
+                    var wasInRaid = IsInRaid;
                     IsInRaid = false;
                     CurrentMap = "";
-                    if (live && !string.IsNullOrEmpty(endedMap))
+                    if (live && wasInRaid)
                         RaidEventDetected?.Invoke(new RaidEvent(endedMap, endedMap, true, lineTs));
                     continue;
                 }

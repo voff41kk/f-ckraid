@@ -48,6 +48,8 @@ import {
   updateScreenSyncPillInPlace,
   updateScreenSyncSettingsInPlace,
   updateScreenSyncPreviewInPlace,
+  updateOverviewBaseStatusInPlace,
+  updateHotkeyStatusesInPlace,
   submitScreenSyncImageFile,
   clearScreenSyncCountdown,
 } from './views.js';
@@ -116,7 +118,66 @@ const lastTabView = {
   more: 'squad',
 };
 
+const CLASSIC_TAB_LABELS = {
+  home: 'Обзор',
+  maps: 'Карты',
+  progress: 'Прогресс',
+  arsenal: 'Снаряжение',
+  more: 'Ещё',
+};
+
 let companionChibiState = 'dance'; // dance | boost | paused
+let iosCompanionShowChibi = false;
+let currentLayout = 'ios';
+
+function prefersReducedMotion() {
+  try {
+    return !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  } catch {
+    return false;
+  }
+}
+
+function applyLayout(layout) {
+  if (isOverlayMode) return;
+  const next = layout === 'classic' ? 'classic' : 'ios';
+  const changed = next !== currentLayout || document.documentElement.getAttribute('data-layout') !== next;
+  currentLayout = next;
+  document.documentElement.setAttribute('data-layout', next);
+  if (changed) {
+    requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+    setTimeout(() => window.dispatchEvent(new Event('resize')), 120);
+  }
+}
+
+function buildClassicNavSub() {
+  const host = document.getElementById('classic-nav-sub');
+  if (!host || host.dataset.built === '1') return;
+  host.dataset.built = '1';
+
+  const badgeHtmlFor = (view) => {
+    if (view === 'maps') return `<span class="classic-sub-badge" id="classic-maps-badge">13</span>`;
+    if (view === 'quests') return `<span class="classic-sub-badge accent is-zero" id="classic-quests-badge">0</span>`;
+    if (view === 'squad') return `<span class="classic-sub-badge is-off" id="classic-squad-badge">OFF</span>`;
+    return '';
+  };
+
+  host.innerHTML = Object.entries(TAB_SUBVIEWS).map(([tab, items]) => `
+    <div class="classic-sub-group" data-group="${escapeHtml(tab)}">
+      ${items.length > 1 ? `<div class="classic-sub-group-title">${escapeHtml(CLASSIC_TAB_LABELS[tab] || tab)}</div>` : ''}
+      ${items.map((it) => `
+        <button type="button" class="classic-sub-item ${it.view === state.view ? 'active' : ''}" data-subview="${escapeHtml(it.view)}">
+          <span class="classic-sub-label">${escapeHtml(it.label)}</span>
+          ${badgeHtmlFor(it.view)}
+        </button>
+      `).join('')}
+    </div>
+  `).join('');
+
+  host.querySelectorAll('.classic-sub-item[data-subview]').forEach((btn) => {
+    btn.addEventListener('click', () => navTo(btn.dataset.subview));
+  });
+}
 
 const PEER_TTL_MS = 90 * 1000;
 const PING_TTL_MS = 15 * 1000;
@@ -234,10 +295,15 @@ export function showConfirmModal(title, message) {
 
 function updateBadges() {
   const qBadge = document.getElementById('nav-quests-badge');
+  const qCnt = state.progress.activeTasks.length;
   if (qBadge) {
-    const cnt = state.progress.activeTasks.length;
-    qBadge.textContent = String(cnt);
-    qBadge.classList.toggle('is-zero', cnt === 0);
+    qBadge.textContent = String(qCnt);
+    qBadge.classList.toggle('is-zero', qCnt === 0);
+  }
+  const cqBadge = document.getElementById('classic-quests-badge');
+  if (cqBadge) {
+    cqBadge.textContent = String(qCnt);
+    cqBadge.classList.toggle('is-zero', qCnt === 0);
   }
   const kBadge = document.getElementById('nav-kappa-badge');
   if (kBadge) {
@@ -245,16 +311,28 @@ function updateBadges() {
     const found = ids.filter((id) => state.progress.kappaFound[id]).length;
     kBadge.textContent = `${found}/${ids.length || 44}`;
   }
+  const mCnt = String(getPlayableMaps().length || 13);
   const mBadge = document.getElementById('nav-maps-badge');
-  if (mBadge) mBadge.textContent = String(getPlayableMaps().length || 13);
+  if (mBadge) mBadge.textContent = mCnt;
+  const cmBadge = document.getElementById('classic-maps-badge');
+  if (cmBadge) cmBadge.textContent = mCnt;
+  const sOn = !!state.squadLive?.connected;
+  const sPeers = Object.keys(state.squadPeers || {}).length;
+  const sText = sOn ? (sPeers > 0 ? `ON ${sPeers}` : 'ON') : (state.squadConnecting ? '...' : 'OFF');
   const sBadge = document.getElementById('nav-squad-badge');
   if (sBadge) {
-    const on = !!state.squadLive?.connected;
-    const cnt = Object.keys(state.squadPeers || {}).length;
-    sBadge.textContent = on ? (cnt > 0 ? `ON ${cnt}` : 'ON') : (state.squadConnecting ? '...' : 'OFF');
-    sBadge.classList.toggle('accent', on);
-    sBadge.classList.toggle('is-off', !on && !state.squadConnecting);
+    sBadge.textContent = sText;
+    sBadge.classList.toggle('accent', sOn);
+    sBadge.classList.toggle('is-off', !sOn && !state.squadConnecting);
   }
+  const csBadge = document.getElementById('classic-squad-badge');
+  if (csBadge) {
+    csBadge.textContent = sText;
+    csBadge.classList.toggle('accent', sOn);
+    csBadge.classList.toggle('is-off', !sOn && !state.squadConnecting);
+  }
+  const verEl = document.getElementById('classic-brand-ver');
+  if (verEl) verEl.textContent = `v${state.appVersion || '0.7.0'}`;
   updateStatusHealthDot();
 }
 
@@ -276,95 +354,174 @@ function closeStatusPopover() {
 }
 
 function applyMascotsUI() {
-  const widget = document.getElementById('companion-widget');
-  if (!widget) return;
-
   const bossEnabled = state.settings.showBossMascot === true && state.settings.bossMascotId && state.settings.bossMascotId !== 'off';
   const danceEnabled = state.settings.showDancingMascot === true;
-  const showWidget = bossEnabled || danceEnabled;
-  widget.classList.toggle('hidden', !showWidget);
-  if (!showWidget) return;
-
   const chosen = MASCOT_CYCLE.find((x) => x.id === state.settings.bossMascotId) || MASCOT_CYCLE[0];
-  const img = widget.querySelector('#companion-img');
-  const lbl = widget.querySelector('#companion-label');
-  const modeHint = widget.querySelector('#companion-hint');
   const customSrc = safeUrl(state.settings.customMascotPath || '');
+  const reduced = prefersReducedMotion();
+  const effectiveChibiState = reduced && companionChibiState === 'boost' ? 'dance' : companionChibiState;
+  const chibiSrc = customSrc || (effectiveChibiState === 'paused' || reduced ? './assets/mascot_dance.png' : './assets/mascot_dance.gif');
+  const bossIsAnime = chosen.id === 'anime';
+  const bossSrc = bossIsAnime ? chibiSrc : (chosen.src || './assets/boss_tagilla.png');
+  const bossLabel = chosen.label || 'Тагилла';
 
-  widget.classList.toggle('boost', companionChibiState === 'boost');
-  widget.classList.toggle('paused', companionChibiState === 'paused');
+  // 1. iOS corner widget (#companion-widget)
+  const widget = document.getElementById('companion-widget');
+  if (widget) {
+    const showWidget = bossEnabled || danceEnabled;
+    widget.classList.toggle('hidden', !showWidget);
+    if (showWidget) {
+      const showChibiInCorner = (!bossEnabled && danceEnabled) || (bossEnabled && danceEnabled && iosCompanionShowChibi);
+      const img = widget.querySelector('#companion-img');
+      const lbl = widget.querySelector('#companion-label');
+      const modeHint = widget.querySelector('#companion-hint');
+      const cycleBtn = widget.querySelector('#companion-cycle-btn');
 
-  if (bossEnabled && chosen.src) {
-    if (img) {
-      img.src = chosen.src;
-      img.alt = chosen.label;
-    }
-    if (lbl) lbl.textContent = chosen.label;
-    if (modeHint) modeHint.textContent = 'Нажмите, чтобы сменить персонажа';
-  } else if (danceEnabled) {
-    if (img) {
-      img.src = customSrc || (companionChibiState === 'paused' ? './assets/mascot_dance.png' : './assets/mascot_dance.gif');
-      img.alt = 'Компаньон';
-    }
-    if (lbl) lbl.textContent = 'Чиби-компаньон';
-    if (modeHint) {
-      modeHint.textContent = companionChibiState === 'paused'
-        ? 'На паузе — нажмите для танца'
-        : companionChibiState === 'boost'
-          ? 'Турбо-режим — нажмите для паузы'
-          : 'Нажмите для турбо-режима';
+      widget.classList.toggle('boost', showChibiInCorner && effectiveChibiState === 'boost');
+      widget.classList.toggle('paused', showChibiInCorner && effectiveChibiState === 'paused');
+
+      if (showChibiInCorner) {
+        if (img) {
+          img.src = chibiSrc;
+          img.alt = 'Чиби';
+        }
+        if (lbl) lbl.textContent = 'Чиби';
+        const hint = effectiveChibiState === 'paused'
+          ? 'Пауза — нажмите, чтобы продолжить'
+          : effectiveChibiState === 'boost'
+            ? 'Турбо — нажмите для паузы'
+            : (bossEnabled ? 'Нажмите: турбо / пауза / босс' : 'Нажмите: турбо / пауза');
+        if (modeHint) modeHint.textContent = hint;
+        if (cycleBtn) cycleBtn.title = `Чиби · ${hint}`;
+      } else {
+        if (img) {
+          img.src = bossSrc;
+          img.alt = bossLabel;
+        }
+        if (lbl) lbl.textContent = bossLabel;
+        const hint = danceEnabled ? 'Нажмите: показать чиби' : 'Нажмите, чтобы сменить персонажа';
+        if (modeHint) modeHint.textContent = hint;
+        if (cycleBtn) cycleBtn.title = `${bossLabel} · ${hint}`;
+      }
     }
   }
+
+  // 2. Classic sidebar slots (top boss + bottom chibi)
+  const classicBossBtn = document.getElementById('classic-boss-btn');
+  const classicBossImg = document.getElementById('classic-boss-img');
+  const classicBossLbl = document.getElementById('classic-boss-label');
+  if (classicBossBtn) {
+    const showClassicBoss = bossEnabled && !!bossSrc;
+    classicBossBtn.classList.toggle('hidden', !showClassicBoss);
+    if (showClassicBoss) {
+      if (classicBossImg) {
+        classicBossImg.src = bossSrc;
+        classicBossImg.alt = bossLabel;
+      }
+      if (classicBossLbl) classicBossLbl.textContent = bossLabel;
+    }
+  }
+
+  const classicMascot = document.getElementById('classic-mascot-dock');
+  const classicMascotImg = document.getElementById('classic-mascot-img');
+  const classicMascotLbl = document.getElementById('classic-mascot-label');
+  if (classicMascot) {
+    classicMascot.classList.toggle('hidden', !danceEnabled);
+    if (danceEnabled) {
+      classicMascot.classList.toggle('boost', effectiveChibiState === 'boost');
+      classicMascot.classList.toggle('paused', effectiveChibiState === 'paused');
+      if (classicMascotImg) {
+        classicMascotImg.src = chibiSrc;
+        classicMascotImg.alt = 'Чиби';
+      }
+      if (classicMascotLbl) {
+        classicMascotLbl.textContent = effectiveChibiState === 'paused' ? 'Пауза' : (effectiveChibiState === 'boost' ? 'Турбо' : 'Чиби');
+      }
+    }
+  }
+}
+
+function cycleBossMascot() {
+  const activePool = MASCOT_CYCLE.filter((x) => x.id !== 'off' && x.id !== 'anime');
+  const curIdx = activePool.findIndex((x) => x.id === state.settings.bossMascotId);
+  const next = activePool[(curIdx + 1) % activePool.length];
+  state.settings.bossMascotId = next.id;
+  saveSettingsNow();
+  applyMascotsUI();
 }
 
 function bindCompanionWidgetEvents() {
   const widget = document.getElementById('companion-widget');
-  if (!widget || widget.dataset.bound === '1') return;
-  widget.dataset.bound = '1';
+  if (widget && widget.dataset.bound !== '1') {
+    widget.dataset.bound = '1';
 
-  const stage = widget.querySelector('#companion-stage');
-  if (stage) {
-    widget.addEventListener('mousemove', (e) => {
-      const r = stage.getBoundingClientRect();
-      const cx = r.left + r.width / 2;
-      const cy = r.top + r.height / 2;
-      const dx = Math.max(-1, Math.min(1, (e.clientX - cx) / 240));
-      const dy = Math.max(-1, Math.min(1, (e.clientY - cy) / 200));
-      stage.style.transform = `rotateY(${dx * 18}deg) rotateX(${-dy * 14}deg)`;
+    const stage = widget.querySelector('#companion-stage');
+    if (stage) {
+      widget.addEventListener('mousemove', (e) => {
+        if (prefersReducedMotion()) return;
+        const r = stage.getBoundingClientRect();
+        const cx = r.left + r.width / 2;
+        const cy = r.top + r.height / 2;
+        const dx = Math.max(-1, Math.min(1, (e.clientX - cx) / 140));
+        const dy = Math.max(-1, Math.min(1, (e.clientY - cy) / 140));
+        stage.style.transform = `rotateY(${dx * 16}deg) rotateX(${-dy * 14}deg)`;
+      });
+      widget.addEventListener('mouseleave', () => {
+        stage.style.transform = '';
+      });
+    }
+
+    widget.querySelector('#companion-cycle-btn')?.addEventListener('click', () => {
+      const bossEnabled = state.settings.showBossMascot === true && state.settings.bossMascotId && state.settings.bossMascotId !== 'off';
+      const danceEnabled = state.settings.showDancingMascot === true;
+      if (bossEnabled && danceEnabled) {
+        if (!iosCompanionShowChibi) {
+          iosCompanionShowChibi = true;
+          companionChibiState = 'dance';
+        } else if (companionChibiState === 'dance') {
+          companionChibiState = 'boost';
+        } else if (companionChibiState === 'boost') {
+          companionChibiState = 'paused';
+        } else {
+          iosCompanionShowChibi = false;
+          companionChibiState = 'dance';
+        }
+        applyMascotsUI();
+      } else if (bossEnabled) {
+        cycleBossMascot();
+      } else if (danceEnabled) {
+        companionChibiState = companionChibiState === 'dance' ? 'boost' : (companionChibiState === 'boost' ? 'paused' : 'dance');
+        applyMascotsUI();
+      }
     });
-    widget.addEventListener('mouseleave', () => {
-      stage.style.transform = '';
+
+    widget.querySelector('#companion-hide-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      state.settings.showBossMascot = false;
+      state.settings.showDancingMascot = false;
+      saveSettingsNow();
+      applyMascotsUI();
+      toast('Компаньон скрыт — вернуть можно в Настройках', 'info', 2600);
     });
   }
 
-  widget.querySelector('#companion-cycle-btn')?.addEventListener('click', () => {
-    const bossEnabled = state.settings.showBossMascot === true && state.settings.bossMascotId && state.settings.bossMascotId !== 'off';
-    if (bossEnabled) {
-      const activePool = MASCOT_CYCLE.filter((x) => x.id !== 'off' && x.id !== 'anime');
-      const curIdx = activePool.findIndex((x) => x.id === state.settings.bossMascotId);
-      const next = activePool[(curIdx + 1) % activePool.length];
-      state.settings.bossMascotId = next.id;
-      saveSettingsNow();
-      applyMascotsUI();
-      window.dispatchEvent(new CustomEvent('raidcmd:mascots'));
-    } else {
+  const classicBossBtn = document.getElementById('classic-boss-btn');
+  if (classicBossBtn && classicBossBtn.dataset.bound !== '1') {
+    classicBossBtn.dataset.bound = '1';
+    classicBossBtn.addEventListener('click', cycleBossMascot);
+  }
+
+  const classicMascot = document.getElementById('classic-mascot-dock');
+  if (classicMascot && classicMascot.dataset.bound !== '1') {
+    classicMascot.dataset.bound = '1';
+    classicMascot.addEventListener('click', () => {
       companionChibiState = companionChibiState === 'dance' ? 'boost' : (companionChibiState === 'boost' ? 'paused' : 'dance');
       applyMascotsUI();
-    }
-  });
-
-  widget.querySelector('#companion-hide-btn')?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    state.settings.showBossMascot = false;
-    state.settings.showDancingMascot = false;
-    saveSettingsNow();
-    applyMascotsUI();
-    toast('Компаньон скрыт — вернуть можно в Настройках', 'info', 2600);
-  });
+    });
+  }
 }
 
 function initBossCursorTracker() {
-  // Companion widget is rendered inside «Сегодня» only when enabled in settings
   bindCompanionWidgetEvents();
 }
 
@@ -398,6 +555,10 @@ function updateTopbarPos(pos) {
 }
 
 function updateSubnavBar(view) {
+  document.querySelectorAll('#classic-nav-sub .classic-sub-item').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.subview === view);
+  });
+
   const bar = document.getElementById('subnav-bar');
   const pill = document.getElementById('subnav-pill');
   if (!bar || !pill) return;
@@ -440,8 +601,6 @@ function renderCurrentView() {
   switch (state.view) {
     case 'overview':
       renderOverview(container, navTo);
-      bindCompanionWidgetEvents();
-      applyMascotsUI();
       break;
     case 'maps': renderMapWorkspace(container); break;
     case 'needed': renderNeeded(container); break;
@@ -706,6 +865,9 @@ async function handleHostMessage(msg) {
       state.watchers = { ...state.watchers, ...(msg.watchers || {}) };
       state.squadLive = { ...state.squadLive, ...(msg.squad || {}) };
       state.ocrStatus = msg.ocrStatus || state.ocrStatus;
+      if (msg.hotkeyStatuses !== undefined) {
+        state.hotkeyStatuses = msg.hotkeyStatuses;
+      }
       if (msg.screenSync) mergeScreenSyncState(msg.screenSync);
       else if (!isOverlayMode) postHost('getScreenSyncState', {});
       state.progress = normalizeProgress(msg.progress);
@@ -716,6 +878,7 @@ async function handleHostMessage(msg) {
       state.selectedMap = state.settings.lastMap || 'customs';
       document.documentElement.setAttribute('data-theme', state.settings.theme || 'ios-dark');
       applyCustomBgPalette(state.settings.customBgColor || '');
+      applyLayout(state.settings.uiLayout || 'ios');
       applyMascotsUI();
 
       document.querySelectorAll('#mode-switch button').forEach((b) => {
@@ -734,18 +897,46 @@ async function handleHostMessage(msg) {
       break;
     }
 
+    case 'hotkeyStatus': {
+      const incoming = msg.hotkeyStatuses ?? msg.statuses ?? msg.data;
+      if (Array.isArray(incoming) || (incoming && typeof incoming === 'object' && !incoming.action && !incoming.id)) {
+        state.hotkeyStatuses = incoming;
+      } else if (msg.action || msg.id || incoming?.action || incoming?.id) {
+        const entry = incoming && typeof incoming === 'object' ? incoming : msg;
+        const arr = Array.isArray(state.hotkeyStatuses) ? [...state.hotkeyStatuses] : [];
+        const key = String(entry.action || entry.id || '').toLowerCase();
+        const idx = arr.findIndex((x) => String(x?.action || x?.id || '').toLowerCase() === key);
+        if (idx >= 0) arr[idx] = { ...arr[idx], ...entry };
+        else arr.push(entry);
+        state.hotkeyStatuses = arr;
+      }
+      if (!isOverlayMode && state.view === 'settings') {
+        updateHotkeyStatusesInPlace();
+      }
+      break;
+    }
+
     case 'syncProgress': {
+      state.dataSyncing = true;
+      state.dataSyncPct = Math.max(0, Math.min(100, Number(msg.percent) || 0));
+      state.dataSyncMsg = msg.message || 'Синхронизация...';
       const ban = document.getElementById('sync-banner');
       if (ban) {
         ban.classList.remove('hidden');
-        document.getElementById('sync-banner-msg').textContent = msg.message || 'Синхронизация...';
-        document.getElementById('sync-banner-pct').textContent = `${msg.percent || 0}%`;
-        document.getElementById('sync-banner-fill').style.width = `${msg.percent || 0}%`;
+        document.getElementById('sync-banner-msg').textContent = state.dataSyncMsg;
+        document.getElementById('sync-banner-pct').textContent = `${state.dataSyncPct}%`;
+        document.getElementById('sync-banner-fill').style.width = `${state.dataSyncPct}%`;
+      }
+      if (!isOverlayMode && state.view === 'overview') {
+        updateOverviewBaseStatusInPlace();
       }
       break;
     }
 
     case 'dataSynced': {
+      state.dataSyncing = false;
+      state.dataSyncPct = 100;
+      state.dataSyncMsg = '';
       setTimeout(() => document.getElementById('sync-banner')?.classList.add('hidden'), 600);
       if (isOverlayMode) {
         if (!msg.mode || msg.mode === state.settings.gameMode) {
@@ -763,7 +954,13 @@ async function handleHostMessage(msg) {
     }
 
     case 'syncError': {
+      state.dataSyncing = false;
+      state.dataSyncPct = 0;
+      state.dataSyncMsg = '';
       document.getElementById('sync-banner')?.classList.add('hidden');
+      if (!isOverlayMode && state.view === 'overview') {
+        updateOverviewBaseStatusInPlace();
+      }
       toast(`Ошибка обновления базы: ${msg.message}`, 'err', 5000);
       break;
     }
@@ -1007,21 +1204,28 @@ async function handleHostMessage(msg) {
     case 'settingsUpdated': {
       const prevLvl = Number(state.settings.playerLevel || 1);
       const prevFaction = String(state.settings.pmcFaction || '');
+      const prevLayout = state.settings.uiLayout || 'ios';
       const mergedHotkeys = { ...(state.settings.hotkeys || {}), ...(msg.data?.hotkeys || {}) };
       state.settings = { ...state.settings, ...(msg.data || {}), hotkeys: mergedHotkeys };
       const lvlChanged = Number(state.settings.playerLevel || 1) !== prevLvl;
       const factionChanged = String(state.settings.pmcFaction || '') !== prevFaction;
+      const layoutChanged = (state.settings.uiLayout || 'ios') !== prevLayout;
       syncMapPrefsFromSettings();
       document.documentElement.setAttribute('data-theme', state.settings.theme || 'ios-dark');
       applyCustomBgPalette(state.settings.customBgColor || '');
+      applyLayout(state.settings.uiLayout || 'ios');
       applyMascotsUI();
       if (lvlChanged) updateBadges();
       updateScreenSyncPillInPlace();
       if (state.view === 'settings') {
         const ae = document.activeElement;
         const interacting = ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT');
-        if (interacting) updateScreenSyncSettingsInPlace();
-        else renderSettings(document.getElementById('view-container'));
+        if (interacting || layoutChanged) {
+          updateScreenSyncSettingsInPlace();
+          updateHotkeyStatusesInPlace();
+        } else {
+          renderSettings(document.getElementById('view-container'));
+        }
       } else if ((lvlChanged || factionChanged) && (state.view === 'overview' || state.view === 'quests')) {
         const ae = document.activeElement;
         const typing = ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT');
@@ -1109,17 +1313,35 @@ async function handleHostMessage(msg) {
 
     case 'screenSyncApplied': {
       if (isOverlayMode) break;
+      const addedA = Number(msg.tasksAddedActive || 0);
+      const addedC = Number(msg.tasksCompleted || 0);
+      const addedF = Number(msg.tasksFailed || 0);
+      const totalChanged = addedA + addedC + addedF;
+      const lvlChanged = !!msg.levelChanged;
+      const sumParts = [];
+      if (totalChanged > 0) sumParts.push(`${totalChanged} кв.`);
+      if (lvlChanged && state.settings.playerLevel) sumParts.push(`Ур. ${state.settings.playerLevel}`);
+      const successPatch = (totalChanged > 0 || lvlChanged || msg.lastSuccessUtc)
+        ? {
+            lastSuccessUtc: msg.lastSuccessUtc || new Date().toISOString(),
+            lastSuccessMode: msg.lastSuccessMode || state.settings.gameMode,
+            lastSuccessTasksCount: Number(msg.lastSuccessTasksCount ?? totalChanged) || 0,
+            lastSuccessLevel: Number(msg.lastSuccessLevel ?? (lvlChanged ? state.settings.playerLevel : 0)) || 0,
+            lastSuccessSummary: msg.lastSuccessSummary || sumParts.join(' · '),
+          }
+        : {};
       mergeScreenSyncState({
         canUndo: !!msg.canUndo,
         undoBatchId: msg.canUndo ? (msg.batchId || '') : '',
         undoSummary: msg.canUndo ? (msg.summary || '') : '',
         lastScreen: msg.screen || state.screenSync?.lastScreen || '',
         lastAppliedUtc: new Date().toISOString(),
+        ...successPatch,
         lastStats: {
-          tasksAddedActive: Number(msg.tasksAddedActive || 0),
-          tasksCompleted: Number(msg.tasksCompleted || 0),
-          tasksFailed: Number(msg.tasksFailed || 0),
-          levelChanged: !!msg.levelChanged,
+          tasksAddedActive: addedA,
+          tasksCompleted: addedC,
+          tasksFailed: addedF,
+          levelChanged: lvlChanged,
         },
       });
       if (state.settings.screenSyncShowToasts !== false) {
@@ -1342,8 +1564,8 @@ let bugCatLabel = 'Баг';
 function buildBugDiagnosticsText() {
   const d = lastDiagnostics;
   const lines = [
-    `Версия: v${d?.version || state.appVersion || '0.6.0'}`,
-    `Режим: ${d?.mode || state.settings.gameMode}`,
+    `Версия: v${d?.version || state.appVersion || '0.7.0'}`,
+    `Режим: ${d?.mode || state.settings.gameMode} | Интерфейс: ${state.settings.uiLayout || 'ios'}`,
     `Вкладка: ${state.view} | Карта: ${state.selectedMap || '-'}`,
     `ОС: ${d?.os || 'Windows'}`,
     `OCR: ${d?.ocr || state.ocrStatus || '-'}`,
@@ -1426,8 +1648,10 @@ async function bootstrap() {
 
   loadSquadLocal();
   loadModeProgressCounts();
+  buildClassicNavSub();
   await loadMapsMeta();
   initBossCursorTracker();
+  applyLayout(state.settings.uiLayout || 'ios');
 
   document.querySelectorAll('.dock-item').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -1581,6 +1805,7 @@ async function bootstrap() {
 
   window.addEventListener('raidcmd:badges', updateBadges);
   window.addEventListener('raidcmd:mascots', applyMascotsUI);
+  window.addEventListener('raidcmd:layout', (e) => applyLayout(e.detail || state.settings.uiLayout || 'ios'));
   window.addEventListener('raidcmd:openUpdate', openUpdateModal);
   window.addEventListener('raidcmd:installUpdate', startUpdateInstall);
   window.addEventListener('raidcmd:openBugReport', openBugModal);

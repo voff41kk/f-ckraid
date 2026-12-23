@@ -1,4 +1,4 @@
-// Shared reactive state & host bridge (WebView2 <-> C# WPF) — F*CK RAID v0.6.0
+// Shared reactive state & host bridge (WebView2 <-> C# WPF) — F*CK RAID v0.7.0
 
 export const isOverlayMode = new URLSearchParams(location.search).get('mode') === 'overlay';
 export const CACHE_BASE = 'https://raidcmd-cache.local';
@@ -33,9 +33,10 @@ export const DEFAULT_LOOT_FILTER = {
 
 export const state = {
   view: 'overview',
-  appVersion: '0.6.0',
+  appVersion: '0.7.0',
   settings: {
     gameMode: 'regular',
+    uiLayout: 'ios',
     theme: 'ios-dark',
     customBgColor: '',
     nickname: 'Игрок',
@@ -47,8 +48,9 @@ export const state = {
     autoSwitchMap: true,
     autoSwitchFloor: true,
     autoSwitchMode: true,
+    autoShowOverlayInRaid: false,
     autoSyncQuestsFromLogs: true,
-    autoScreenSyncEnabled: false,
+    autoScreenSyncEnabled: true,
     screenSyncLevel: true,
     screenSyncQuests: true,
     screenSyncShowToasts: true,
@@ -80,6 +82,10 @@ export const state = {
     },
   },
   ocrStatus: 'Проверка Windows OCR...',
+  hotkeyStatuses: [],
+  dataSyncing: false,
+  dataSyncPct: 0,
+  dataSyncMsg: '',
   screenSync: {
     enabled: false,
     status: 'disabled',
@@ -87,6 +93,11 @@ export const state = {
     lastScreen: '',
     lastScanUtc: '',
     lastAppliedUtc: '',
+    lastSuccessUtc: '',
+    lastSuccessMode: '',
+    lastSuccessTasksCount: 0,
+    lastSuccessLevel: 0,
+    lastSuccessSummary: '',
     blackFrameWarning: false,
     ocrAvailable: true,
     ocrLanguages: [],

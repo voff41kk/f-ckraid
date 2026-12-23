@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru" data-theme="ios-dark">
+<html lang="ru" data-theme="ios-dark" data-layout="ios">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -123,8 +123,21 @@
     <!-- Main View Content -->
     <main id="view-container" class="view-container"></main>
 
-    <!-- Floating Glass Dock -->
+    <!-- Floating Glass Dock (iOS) / Left Sidebar (Classic) -->
     <nav id="glass-dock" class="glass-dock" aria-label="Основная навигация">
+      <div id="classic-brand-wrap" class="classic-only classic-brand-wrap">
+        <div class="classic-brand-row">
+          <span class="classic-brand-title">F*CK RAID</span>
+          <span class="classic-brand-ver mono" id="classic-brand-ver">v0.7.0</span>
+        </div>
+        <button type="button" id="classic-boss-btn" class="classic-boss-card hidden" title="Нажмите, чтобы сменить персонажа">
+          <img id="classic-boss-img" src="./assets/boss_tagilla.png" alt="Босс" />
+          <span id="classic-boss-label">Тагилла</span>
+        </button>
+      </div>
+
+      <div id="classic-nav-sub" class="classic-only classic-nav-sub" aria-label="Разделы"></div>
+
       <button type="button" class="dock-item active" data-tab="home">
         <svg viewBox="0 0 24 24"><path d="M12 3l9 7h-2v10a1 1 0 0 1-1 1h-4v-6h-4v6H6a1 1 0 0 1-1-1V10H3l9-7z"/></svg>
         <span>Сегодня</span>
@@ -148,7 +161,24 @@
         <span>Ещё</span>
         <span class="dock-badge" id="nav-squad-badge">OFF</span>
       </button>
+
+      <button type="button" id="classic-mascot-dock" class="classic-only classic-mascot-dock hidden" title="Нажмите: танец / турбо / пауза">
+        <img id="classic-mascot-img" src="./assets/mascot_dance.gif" alt="Компаньон" />
+        <span id="classic-mascot-label" class="classic-mascot-label">Чиби</span>
+      </button>
     </nav>
+
+    <!-- Compact Corner Companion Widget (iOS layout only) -->
+    <div id="companion-widget" class="companion-widget hidden">
+      <button type="button" class="companion-corner-hide" id="companion-hide-btn" title="Скрыть компаньона" aria-label="Скрыть компаньона">×</button>
+      <button type="button" class="companion-corner-btn" id="companion-cycle-btn" title="Компаньон">
+        <div class="companion-stage" id="companion-stage">
+          <img id="companion-img" src="./assets/boss_tagilla.png" alt="Компаньон" />
+        </div>
+        <span id="companion-label" class="sr-only">Компаньон</span>
+        <span id="companion-hint" class="sr-only"></span>
+      </button>
+    </div>
   </div>
 
   <!-- Overlay-only minimal layout (strictly outside #app) -->
@@ -196,7 +226,7 @@
       <div class="update-modal-head">
         <div>
           <div class="update-modal-title" id="upd-modal-title">Обновление F*CK RAID</div>
-          <div class="update-modal-sub mono" id="upd-modal-sub">v0.5.0 → v0.6.0</div>
+          <div class="update-modal-sub mono" id="upd-modal-sub">v0.6.0 → v0.7.0</div>
         </div>
         <button type="button" class="btn sm" id="upd-modal-close">Закрыть</button>
       </div>

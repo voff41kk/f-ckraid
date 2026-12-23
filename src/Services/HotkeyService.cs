@@ -4,6 +4,8 @@ using System.Windows.Interop;
 
 namespace RaidCommand.Services;
 
+public sealed record HotkeyBindingStatus(string Action, string Label, string Key, bool Ok, int ErrorCode, string Message);
+
 public sealed class HotkeyService : IDisposable
 {
     private const int WM_HOTKEY = 0x0312;
@@ -16,9 +18,11 @@ public sealed class HotkeyService : IDisposable
     private const uint MOD_ALT = 0x0001;
     private const uint MOD_CONTROL = 0x0002;
     private const uint MOD_SHIFT = 0x0004;
+    private const uint MOD_NOREPEAT = 0x4000;
     private const uint MOD_NONE = 0x0000;
+    private const int ERROR_HOTKEY_ALREADY_REGISTERED = 1409;
 
-    [DllImport("user32.dll")]
+    [DllImport("user32.dll", SetLastError = true)]
     private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
 
     [DllImport("user32.dll")]
@@ -26,6 +30,8 @@ public sealed class HotkeyService : IDisposable
 
     private HwndSource? _source;
     private IntPtr _hwnd;
+
+    public IReadOnlyList<HotkeyBindingStatus> LastStatuses { get; private set; } = Array.Empty<HotkeyBindingStatus>();
 
     public event Action? OcrItemPressed;
     public event Action? ToggleOverlayPressed;
@@ -45,40 +51,68 @@ public sealed class HotkeyService : IDisposable
     public List<string> Rebind(HotkeyConfig config)
     {
         var warnings = new List<string>();
-        if (_hwnd == IntPtr.Zero) return warnings;
+        var statuses = new List<HotkeyBindingStatus>(5);
+        if (_hwnd == IntPtr.Zero)
+        {
+            LastStatuses = statuses;
+            return warnings;
+        }
 
         UnregisterAll();
         var cfg = (config ?? new HotkeyConfig()).Normalized();
 
-        TryBind(ID_OCR_ITEM, cfg.Ocr, "F7", "OCR", warnings);
-        TryBind(ID_TOGGLE_OVERLAY, cfg.Overlay, "F8", "Оверлей", warnings);
-        TryBind(ID_TOGGLE_CLICKTHROUGH, cfg.ClickThrough, "F9", "Прокликивание", warnings);
-        TryBind(ID_CENTER_PLAYER, cfg.Center, "F10", "Центр игрока", warnings);
-        TryBind(ID_SCREEN_SYNC, cfg.ScreenSync, "F6", "OCR-скан меню", warnings);
+        TryBind(ID_SCREEN_SYNC, cfg.ScreenSync, "F6", "screenSync", "OCR-скан меню", warnings, statuses);
+        TryBind(ID_OCR_ITEM, cfg.Ocr, "F7", "ocr", "OCR", warnings, statuses);
+        TryBind(ID_TOGGLE_OVERLAY, cfg.Overlay, "F8", "overlay", "Оверлей", warnings, statuses);
+        TryBind(ID_TOGGLE_CLICKTHROUGH, cfg.ClickThrough, "F9", "clickThrough", "Прокликивание", warnings, statuses);
+        TryBind(ID_CENTER_PLAYER, cfg.Center, "F10", "center", "Центр игрока", warnings, statuses);
 
+        LastStatuses = statuses;
         return warnings;
     }
 
-    private void TryBind(int id, string raw, string fallback, string label, List<string> warnings)
+    private void TryBind(
+        int id,
+        string raw,
+        string fallback,
+        string action,
+        string label,
+        List<string> warnings,
+        List<HotkeyBindingStatus> statuses)
     {
+        var displayKey = raw;
+        var invalidMsg = "";
         try
         {
             if (!TryParseHotkey(raw, out var mods, out var vk))
             {
-                warnings.Add($"Некорректная клавиша для «{label}»: {raw} (использую {fallback})");
+                invalidMsg = $"Некорректная клавиша для «{label}»: {raw} (использую {fallback})";
+                warnings.Add(invalidMsg);
+                displayKey = fallback;
                 TryParseHotkey(fallback, out mods, out vk);
             }
 
-            if (!RegisterHotKey(_hwnd, id, mods, vk))
+            if (!RegisterHotKey(_hwnd, id, mods | MOD_NOREPEAT, vk))
             {
-                System.Diagnostics.Debug.WriteLine($"Hotkey busy: {label} -> {raw}");
-                warnings.Add($"Клавиша {raw} занята другой программой ({label})");
+                var err = Marshal.GetLastWin32Error();
+                var msg = err == ERROR_HOTKEY_ALREADY_REGISTERED
+                    ? $"Клавиша {displayKey} занята другой программой"
+                    : $"Не удалось назначить клавишу {displayKey} (код {err})";
+                System.Diagnostics.Debug.WriteLine($"Hotkey busy ({err}): {label} -> {displayKey}");
+                warnings.Add($"{msg} ({label})");
+                statuses.Add(new HotkeyBindingStatus(action, label, displayKey, false, err, msg));
+            }
+            else
+            {
+                statuses.Add(new HotkeyBindingStatus(action, label, displayKey, true, 0, invalidMsg));
             }
         }
         catch (Exception ex)
         {
+            var msg = $"Ошибка привязки {label}: {ex.Message}";
             System.Diagnostics.Debug.WriteLine($"Hotkey register failed ({label}): {ex.Message}");
-            warnings.Add($"Ошибка привязки {label}: {ex.Message}");
+            warnings.Add(msg);
+            statuses.Add(new HotkeyBindingStatus(action, label, displayKey, false, ex.HResult, msg));
         }
     }
 
