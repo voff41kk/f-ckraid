@@ -289,10 +289,10 @@ export function renderCultistCircle(mount) {
           <span>0 ₽</span><span>350 001 ₽ (14 ч)</span><span>400 000 ₽ (25% 6 ч)</span>
         </div>
 
-        <div class="switch-row" style="margin-bottom:8px">
-          <span>Священный амулет (+15% к basePrice жертв)</span>
+        <label class="check-row" style="margin-bottom:8px;cursor:pointer">
           <input type="checkbox" id="cc-amulet" ${cultistAmulet ? 'checked' : ''} />
-        </div>
+          <span>Священный амулет (+15% к basePrice жертв)</span>
+        </label>
 
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button class="btn primary" id="cc-autopick">Подобрать дешёвые жертвы</button>

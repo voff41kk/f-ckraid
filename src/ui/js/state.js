@@ -63,6 +63,7 @@ export const state = {
     lootCategoryFilter: null,
     updateRepo: '',
     autoCheckUpdates: true,
+    autoSyncDataOnStart: true,
     hideoutTimers: {},
     hotkeys: {
       ocr: 'F7',

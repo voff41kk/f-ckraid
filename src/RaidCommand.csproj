@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -9,7 +9,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>FuckRaid</AssemblyName>
     <RootNamespace>RaidCommand</RootNamespace>
-    <Version>0.3.1</Version>
+    <Version>0.3.2</Version>
     <Authors>F*CK RAID</Authors>
     <Company>F*CK RAID</Company>
     <Product>F*CK RAID — Помощник Escape from Tarkov</Product>

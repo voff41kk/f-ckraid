@@ -318,6 +318,7 @@ public partial class MainWindow : Window
                             bool hasLootFilter = d.TryGetProperty("lootCategoryFilter", out _);
                             bool hasUpdateRepo = d.TryGetProperty("updateRepo", out _);
                             bool hasAutoCheckUpdates = d.TryGetProperty("autoCheckUpdates", out _);
+                            bool hasAutoSyncDataOnStart = d.TryGetProperty("autoSyncDataOnStart", out _);
                             bool hasHideoutTimers = d.TryGetProperty("hideoutTimers", out _);
 
                             _settings.Update(s =>
@@ -352,6 +353,7 @@ public partial class MainWindow : Window
                                 if (hasLootFilter) s.LootCategoryFilter = patch.LootCategoryFilter ?? new();
                                 if (hasUpdateRepo) s.UpdateRepo = (patch.UpdateRepo ?? "").Trim();
                                 if (hasAutoCheckUpdates) s.AutoCheckUpdates = patch.AutoCheckUpdates;
+                                if (hasAutoSyncDataOnStart) s.AutoSyncDataOnStart = patch.AutoSyncDataOnStart;
                                 if (hasHideoutTimers) s.HideoutTimers = patch.HideoutTimers ?? new();
                                 if (hasHotkeys) s.Hotkeys = (patch.Hotkeys ?? new HotkeyConfig()).Normalized();
                             });
@@ -851,7 +853,17 @@ public partial class MainWindow : Window
         });
 
         if (!hasCache)
+        {
             await RunDataSyncAsync(mode);
+        }
+        else if (_settings.Current.AutoSyncDataOnStart)
+        {
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(1200);
+                await RunDataSyncAsync(_settings.Current.GameMode);
+            });
+        }
 
         if (_settings.Current.AutoCheckUpdates && !string.IsNullOrWhiteSpace(_settings.Current.UpdateRepo))
         {

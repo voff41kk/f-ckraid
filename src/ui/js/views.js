@@ -39,9 +39,18 @@ const BOSS_INFO = {
   pmcBot: { hp: 540, tip: 'Рейдеры (Лаборатория, Резерв). Работают группой с гранатами и хорошими патронами — принимай из-за углов по одному.' },
 };
 
+function parseTsMs(ts) {
+  if (!ts) return NaN;
+  if (typeof ts === 'string' && /^\d+$/.test(ts.trim())) {
+    const n = Number(ts.trim());
+    return n < 1e12 ? n * 1000 : n;
+  }
+  if (typeof ts === 'number') return ts < 1e12 ? ts * 1000 : ts;
+  return Date.parse(ts);
+}
+
 function formatAgo(ts) {
-  if (!ts) return '';
-  const tMs = typeof ts === 'string' ? Date.parse(ts) : (ts < 1e12 ? ts * 1000 : ts);
+  const tMs = parseTsMs(ts);
   if (!Number.isFinite(tMs)) return '';
   const diffMin = Math.max(0, Math.floor((Date.now() - tMs) / 60000));
   if (diffMin < 1) return 'только что';
@@ -54,11 +63,7 @@ function formatAgo(ts) {
 function getLatestGoonReport() {
   const arr = state.meta?.goonReports;
   if (!Array.isArray(arr) || arr.length === 0) return null;
-  const sorted = [...arr].sort((a, b) => {
-    const ta = typeof a.timestamp === 'string' ? Date.parse(a.timestamp) : Number(a.timestamp || 0);
-    const tb = typeof b.timestamp === 'string' ? Date.parse(b.timestamp) : Number(b.timestamp || 0);
-    return tb - ta;
-  });
+  const sorted = [...arr].sort((a, b) => (parseTsMs(b.timestamp) || 0) - (parseTsMs(a.timestamp) || 0));
   return sorted[0] || null;
 }
 
@@ -967,7 +972,7 @@ export function renderBosses(container, navTo) {
           <h1 class="page-title">БОССЫ <span>3D И ТАКТИКА</span></h1>
           <div class="page-sub">11 3D-моделей + особые враги (Лабиринт, Сектанты, Отступники, Рейдеры) · Актуальные шансы спавна</div>
         </div>
-        ${goon ? `<button class="btn brass" id="bs-goon-btn">Головорезы сейчас: ${escapeHtml(goonMapObj?.name || goon.map || goon.mapNorm)} (${escapeHtml(formatAgo(goon.timestamp))})</button>` : ''}
+        ${goon ? `<button class="btn brass" id="bs-goon-btn">Головорезы сейчас: ${escapeHtml(goonMapObj?.name || goon.map || goon.mapNorm)}${formatAgo(goon.timestamp) ? ` (${escapeHtml(formatAgo(goon.timestamp))})` : ''}</button>` : ''}
       </div>
       <div class="boss-grid">
         ${Object.entries(BOSS_INFO).map(([mob, info]) => {
@@ -986,7 +991,7 @@ export function renderBosses(container, navTo) {
                   ${mascotId ? `<button class="btn sm boss-mascot-btn ${isMascotActive ? 'brass active' : ''}" data-set-mascot="${escapeHtml(mascotId)}" aria-pressed="${isMascotActive ? 'true' : 'false'}" title="${isMascotActive ? 'Сейчас выбран маскотом в левом верхнем углу' : 'Поставить маскотом в левый верхний угол'}">${isMascotActive ? 'Активен' : 'В угол'}</button>` : ''}
                 </div>
               </div>
-              ${isGoon ? `<div class="tag danger" style="align-self:flex-start">Репорт: ${escapeHtml(goonMapObj?.name || goon.map)} · ${escapeHtml(formatAgo(goon.timestamp))}</div>` : ''}
+              ${isGoon ? `<div class="tag danger" style="align-self:flex-start">Репорт: ${escapeHtml(goonMapObj?.name || goon.map)}${formatAgo(goon.timestamp) ? ` · ${escapeHtml(formatAgo(goon.timestamp))}` : ''}</div>` : ''}
               <div style="display:flex;flex-wrap:wrap;gap:5px">
                 ${spawns.map((s) => `<button class="btn sm" data-boss-map="${escapeHtml(s.norm)}">${escapeHtml(s.mapName)} <b style="color:var(--brass-strong)">${s.chance}%</b></button>`).join('') || '<span class="tag">Событие / Нет данных</span>'}
               </div>
@@ -1894,6 +1899,10 @@ export function renderSettings(container) {
             <span>Звуковые радио-пинги и таймер Круга сектантов</span>
             <input type="checkbox" id="st-sound-pings" ${s.soundPingsEnabled !== false ? 'checked' : ''} />
           </div>
+          <div class="switch-row">
+            <span>Автообновление базы tarkov.dev при каждом запуске</span>
+            <input type="checkbox" id="st-autosync-start" ${s.autoSyncDataOnStart !== false ? 'checked' : ''} />
+          </div>
           <div style="font-size:11px;color:var(--green);margin-top:6px">${escapeHtml(state.ocrStatus || '')}</div>
           <div class="field-row" style="margin-top:8px">
             <input class="input" id="st-ocr-test-txt" placeholder="Тест карточки (напр. Ледоруб, LEDX)" />
@@ -2055,6 +2064,7 @@ export function renderSettings(container) {
   bindToggle('st-autosync', 'autoSyncQuestsFromLogs');
   bindToggle('st-ocr-en', 'enableOcrHotkey');
   bindToggle('st-sound-pings', 'soundPingsEnabled');
+  bindToggle('st-autosync-start', 'autoSyncDataOnStart');
   bindToggle('st-auto-upd', 'autoCheckUpdates');
 
   document.getElementById('st-opacity')?.addEventListener('input', (e) => {

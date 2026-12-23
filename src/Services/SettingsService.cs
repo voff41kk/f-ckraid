@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
@@ -73,13 +73,14 @@ public sealed class AppSettings
     public List<string> LootCategoryFilter { get; set; } = new();
     public string UpdateRepo { get; set; } = "";
     public bool AutoCheckUpdates { get; set; } = true;
+    public bool AutoSyncDataOnStart { get; set; } = true;
     public List<HideoutTimer> HideoutTimers { get; set; } = new();
     public HotkeyConfig Hotkeys { get; set; } = new();
 }
 
 public sealed class SettingsService
 {
-    public const string AppVersion = "0.3.1";
+    public const string AppVersion = "0.3.2";
     // Default GitHub repository so friends get auto-updates out of the box
     public const string DefaultUpdateRepo = "voff41kk/f-ckraid";
 
