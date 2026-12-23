@@ -55,20 +55,68 @@ import { renderAmmo, updatePriceHistoryModal } from './ammo.js';
 import { renderGunsmith, resetGunsmithCache } from './gunsmith.js';
 
 const MASCOT_CYCLE = [
-  { id: 'tagilla', label: 'ТАГИЛЛА · СЛЕДИТ', src: './assets/boss_tagilla.png' },
-  { id: 'killa', label: 'КИЛЛА · СЛЕДИТ', src: './assets/boss_killa.png' },
-  { id: 'shturman', label: 'ШТУРМАН · СЛЕДИТ', src: './assets/boss_shturman.png' },
-  { id: 'reshala', label: 'РЕШАЛА · СЛЕДИТ', src: './assets/boss_reshala.png' },
-  { id: 'glukhar', label: 'ГЛУХАРЬ · СЛЕДИТ', src: './assets/boss_glukhar.png' },
-  { id: 'sanitar', label: 'САНИТАР · СЛЕДИТ', src: './assets/boss_sanitar.png' },
-  { id: 'kaban', label: 'КАБАН · СЛЕДИТ', src: './assets/boss_kaban.png' },
-  { id: 'zryachiy', label: 'ЗРЯЧИЙ · СЛЕДИТ', src: './assets/boss_zryachiy.png' },
-  { id: 'kollontay', label: 'КОЛЛОНТАЙ · СЛЕДИТ', src: './assets/boss_kollontay.png' },
-  { id: 'partisan', label: 'ПАРТИЗАН · СЛЕДИТ', src: './assets/boss_partisan.png' },
-  { id: 'knight', label: 'НАЙТ · СЛЕДИТ', src: './assets/boss_knight.png' },
-  { id: 'anime', label: 'ЧИБИ · СЛЕДИТ', src: './assets/mascot_dance.gif' },
-  { id: 'off', label: 'F*CK RAID', src: '' },
+  { id: 'tagilla', label: 'Тагилла', src: './assets/boss_tagilla.png' },
+  { id: 'killa', label: 'Килла', src: './assets/boss_killa.png' },
+  { id: 'shturman', label: 'Штурман', src: './assets/boss_shturman.png' },
+  { id: 'reshala', label: 'Решала', src: './assets/boss_reshala.png' },
+  { id: 'glukhar', label: 'Глухарь', src: './assets/boss_glukhar.png' },
+  { id: 'sanitar', label: 'Санитар', src: './assets/boss_sanitar.png' },
+  { id: 'kaban', label: 'Кабан', src: './assets/boss_kaban.png' },
+  { id: 'zryachiy', label: 'Зрячий', src: './assets/boss_zryachiy.png' },
+  { id: 'kollontay', label: 'Коллонтай', src: './assets/boss_kollontay.png' },
+  { id: 'partisan', label: 'Партизан', src: './assets/boss_partisan.png' },
+  { id: 'knight', label: 'Найт', src: './assets/boss_knight.png' },
+  { id: 'anime', label: 'Чиби', src: './assets/mascot_dance.gif' },
+  { id: 'off', label: 'Выкл', src: '' },
 ];
+
+const VIEW_TO_TAB = {
+  overview: 'home',
+  maps: 'maps',
+  bosses: 'maps',
+  quests: 'progress',
+  needed: 'progress',
+  kappa: 'progress',
+  hideout: 'progress',
+  items: 'arsenal',
+  gunsmith: 'arsenal',
+  ammo: 'arsenal',
+  squad: 'more',
+  settings: 'more',
+};
+
+const TAB_SUBVIEWS = {
+  home: [{ view: 'overview', label: 'Сегодня' }],
+  maps: [
+    { view: 'maps', label: 'Карты' },
+    { view: 'bosses', label: 'Боссы' },
+  ],
+  progress: [
+    { view: 'quests', label: 'Квесты' },
+    { view: 'needed', label: 'Что сохранить' },
+    { view: 'kappa', label: 'Каппа' },
+    { view: 'hideout', label: 'Убежище' },
+  ],
+  arsenal: [
+    { view: 'items', label: 'Цены' },
+    { view: 'gunsmith', label: 'Оружейник' },
+    { view: 'ammo', label: 'Патроны' },
+  ],
+  more: [
+    { view: 'squad', label: 'Отряд' },
+    { view: 'settings', label: 'Настройки' },
+  ],
+};
+
+const lastTabView = {
+  home: 'overview',
+  maps: 'maps',
+  progress: 'quests',
+  arsenal: 'items',
+  more: 'squad',
+};
+
+let companionChibiState = 'dance'; // dance | boost | paused
 
 const PEER_TTL_MS = 90 * 1000;
 const PING_TTL_MS = 15 * 1000;
@@ -186,7 +234,11 @@ export function showConfirmModal(title, message) {
 
 function updateBadges() {
   const qBadge = document.getElementById('nav-quests-badge');
-  if (qBadge) qBadge.textContent = String(state.progress.activeTasks.length);
+  if (qBadge) {
+    const cnt = state.progress.activeTasks.length;
+    qBadge.textContent = String(cnt);
+    qBadge.classList.toggle('is-zero', cnt === 0);
+  }
   const kBadge = document.getElementById('nav-kappa-badge');
   if (kBadge) {
     const ids = state.meta?.collectorItems || [];
@@ -199,84 +251,121 @@ function updateBadges() {
   if (sBadge) {
     const on = !!state.squadLive?.connected;
     const cnt = Object.keys(state.squadPeers || {}).length;
-    sBadge.textContent = on ? `ON ${cnt}` : (state.squadConnecting ? '...' : 'OFF');
-    sBadge.classList.toggle('brass', on);
+    sBadge.textContent = on ? (cnt > 0 ? `ON ${cnt}` : 'ON') : (state.squadConnecting ? '...' : 'OFF');
+    sBadge.classList.toggle('accent', on);
+    sBadge.classList.toggle('is-off', !on && !state.squadConnecting);
   }
+  updateStatusHealthDot();
+}
+
+function updateStatusHealthDot() {
+  const healthDot = document.getElementById('status-health-dot');
+  if (!healthDot) return;
+  const shotOk = !!state.watchers.screenshotsWatching;
+  const logOk = !!state.watchers.logsWatching;
+  const ssWarn = state.screenSync?.status === 'black_frame' || state.screenSync?.status === 'error';
+  healthDot.classList.remove('ok', 'warn', 'off', 'pulse');
+  if (shotOk && logOk && !ssWarn) healthDot.classList.add('ok');
+  else if (shotOk || logOk) healthDot.classList.add('warn');
+  else healthDot.classList.add('off');
+}
+
+function closeStatusPopover() {
+  document.getElementById('status-popover')?.classList.add('hidden');
+  document.getElementById('btn-status-menu')?.setAttribute('aria-expanded', 'false');
 }
 
 function applyMascotsUI() {
-  const stage = document.getElementById('boss-mascot-stage');
-  const img = document.getElementById('boss-mascot-img');
-  const lbl = document.getElementById('boss-mascot-label');
-  const chosen = MASCOT_CYCLE.find((x) => x.id === state.settings.bossMascotId) || MASCOT_CYCLE[0];
-  if (stage && img && lbl) {
-    if (chosen.id === 'off' || !chosen.src) {
-      stage.style.display = 'none';
-      lbl.textContent = 'ПОМОЩНИК В РЕЙДАХ';
-    } else {
-      stage.style.display = 'flex';
-      img.src = chosen.src;
-      lbl.textContent = chosen.label;
-    }
-  }
+  const widget = document.getElementById('companion-widget');
+  if (!widget) return;
 
-  const dock = document.getElementById('mascot-dock');
-  const danceImg = document.getElementById('mascot-dance-img');
-  if (dock && danceImg) {
-    dock.classList.toggle('hidden', state.settings.showDancingMascot === false);
-    const customSrc = safeUrl(state.settings.customMascotPath || '');
-    const paused = dock.classList.contains('paused');
-    danceImg.src = customSrc || (paused ? './assets/mascot_dance.png' : './assets/mascot_dance.gif');
+  const bossEnabled = state.settings.showBossMascot === true && state.settings.bossMascotId && state.settings.bossMascotId !== 'off';
+  const danceEnabled = state.settings.showDancingMascot === true;
+  const showWidget = bossEnabled || danceEnabled;
+  widget.classList.toggle('hidden', !showWidget);
+  if (!showWidget) return;
+
+  const chosen = MASCOT_CYCLE.find((x) => x.id === state.settings.bossMascotId) || MASCOT_CYCLE[0];
+  const img = widget.querySelector('#companion-img');
+  const lbl = widget.querySelector('#companion-label');
+  const modeHint = widget.querySelector('#companion-hint');
+  const customSrc = safeUrl(state.settings.customMascotPath || '');
+
+  widget.classList.toggle('boost', companionChibiState === 'boost');
+  widget.classList.toggle('paused', companionChibiState === 'paused');
+
+  if (bossEnabled && chosen.src) {
+    if (img) {
+      img.src = chosen.src;
+      img.alt = chosen.label;
+    }
+    if (lbl) lbl.textContent = chosen.label;
+    if (modeHint) modeHint.textContent = 'Нажмите, чтобы сменить персонажа';
+  } else if (danceEnabled) {
+    if (img) {
+      img.src = customSrc || (companionChibiState === 'paused' ? './assets/mascot_dance.png' : './assets/mascot_dance.gif');
+      img.alt = 'Компаньон';
+    }
+    if (lbl) lbl.textContent = 'Чиби-компаньон';
+    if (modeHint) {
+      modeHint.textContent = companionChibiState === 'paused'
+        ? 'На паузе — нажмите для танца'
+        : companionChibiState === 'boost'
+          ? 'Турбо-режим — нажмите для паузы'
+          : 'Нажмите для турбо-режима';
+    }
   }
 }
 
-function initBossCursorTracker() {
-  const stage = document.getElementById('boss-mascot-stage');
-  const glare = document.getElementById('boss-stage-glare');
-  const wrap = document.getElementById('brand-mascot-wrap');
-  const dock = document.getElementById('mascot-dock');
-  if (!stage || !wrap) return;
+function bindCompanionWidgetEvents() {
+  const widget = document.getElementById('companion-widget');
+  if (!widget || widget.dataset.bound === '1') return;
+  widget.dataset.bound = '1';
 
-  window.addEventListener('mousemove', (e) => {
-    const r = stage.getBoundingClientRect();
-    const cx = r.left + r.width / 2;
-    const cy = r.top + r.height / 2;
-    const dx = Math.max(-1, Math.min(1, (e.clientX - cx) / 520));
-    const dy = Math.max(-1, Math.min(1, (e.clientY - cy) / 420));
-    stage.style.transform = `rotateY(${dx * 28}deg) rotateX(${-dy * 22}deg)`;
-    if (glare) {
-      glare.style.background = `radial-gradient(circle at ${50 + dx * 38}% ${40 + dy * 38}%, rgba(255,244,210,0.32), transparent 60%)`;
+  const stage = widget.querySelector('#companion-stage');
+  if (stage) {
+    widget.addEventListener('mousemove', (e) => {
+      const r = stage.getBoundingClientRect();
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      const dx = Math.max(-1, Math.min(1, (e.clientX - cx) / 240));
+      const dy = Math.max(-1, Math.min(1, (e.clientY - cy) / 200));
+      stage.style.transform = `rotateY(${dx * 18}deg) rotateX(${-dy * 14}deg)`;
+    });
+    widget.addEventListener('mouseleave', () => {
+      stage.style.transform = '';
+    });
+  }
+
+  widget.querySelector('#companion-cycle-btn')?.addEventListener('click', () => {
+    const bossEnabled = state.settings.showBossMascot === true && state.settings.bossMascotId && state.settings.bossMascotId !== 'off';
+    if (bossEnabled) {
+      const activePool = MASCOT_CYCLE.filter((x) => x.id !== 'off' && x.id !== 'anime');
+      const curIdx = activePool.findIndex((x) => x.id === state.settings.bossMascotId);
+      const next = activePool[(curIdx + 1) % activePool.length];
+      state.settings.bossMascotId = next.id;
+      saveSettingsNow();
+      applyMascotsUI();
+      window.dispatchEvent(new CustomEvent('raidcmd:mascots'));
+    } else {
+      companionChibiState = companionChibiState === 'dance' ? 'boost' : (companionChibiState === 'boost' ? 'paused' : 'dance');
+      applyMascotsUI();
     }
   });
 
-  wrap.addEventListener('click', () => {
-    const curIdx = MASCOT_CYCLE.findIndex((x) => x.id === state.settings.bossMascotId);
-    const next = MASCOT_CYCLE[(curIdx + 1) % MASCOT_CYCLE.length];
-    state.settings.bossMascotId = next.id;
+  widget.querySelector('#companion-hide-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    state.settings.showBossMascot = false;
+    state.settings.showDancingMascot = false;
     saveSettingsNow();
-    window.dispatchEvent(new CustomEvent('raidcmd:mascots'));
+    applyMascotsUI();
+    toast('Компаньон скрыт — вернуть можно в Настройках', 'info', 2600);
   });
+}
 
-  if (dock) {
-    // 3-state chibi cycle: real GIF dance -> bounce vibe -> paused static frame
-    dock.addEventListener('click', () => {
-      const customSrc = safeUrl(state.settings.customMascotPath || '');
-      const danceImg = document.getElementById('mascot-dance-img');
-      if (dock.classList.contains('paused')) {
-        dock.classList.remove('paused', 'boost');
-        if (danceImg && !customSrc) danceImg.src = './assets/mascot_dance.gif';
-        dock.title = 'Чиби-гифка: обычная (клик — подпрыгивать → пауза)';
-      } else if (dock.classList.contains('boost')) {
-        dock.classList.remove('boost');
-        dock.classList.add('paused');
-        if (danceImg && !customSrc) danceImg.src = './assets/mascot_dance.png';
-        dock.title = 'Чиби: пауза (клик — снова танец)';
-      } else {
-        dock.classList.add('boost');
-        dock.title = 'Чиби: турбо-танец (клик — пауза)';
-      }
-    });
-  }
+function initBossCursorTracker() {
+  // Companion widget is rendered inside «Сегодня» only when enabled in settings
+  bindCompanionWidgetEvents();
 }
 
 function updateWatcherUI() {
@@ -292,6 +381,7 @@ function updateWatcherUI() {
     logEl.innerHTML = `<span class="dot ${ok ? 'ok' : 'off'}"></span><span>Логи EFT: ${ok ? 'активно' : 'не найдено'}</span>`;
     logEl.title = state.watchers.logsPath || '';
   }
+  updateStatusHealthDot();
 }
 
 function updateTopbarPos(pos) {
@@ -307,12 +397,38 @@ function updateTopbarPos(pos) {
   txt.textContent = `${pos.x.toFixed(0)}, ${pos.z.toFixed(0)} · h${pos.y.toFixed(0)}`;
 }
 
-function navTo(view) {
-  if (state.view === 'maps' && view !== 'maps') destroyMap();
-  state.view = view;
-  document.querySelectorAll('.nav-item').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.view === view);
+function updateSubnavBar(view) {
+  const bar = document.getElementById('subnav-bar');
+  const pill = document.getElementById('subnav-pill');
+  if (!bar || !pill) return;
+  const tab = VIEW_TO_TAB[view] || 'home';
+  const items = TAB_SUBVIEWS[tab] || [];
+  if (items.length <= 1) {
+    bar.classList.add('hidden');
+    pill.innerHTML = '';
+    return;
+  }
+  bar.classList.remove('hidden');
+  pill.innerHTML = items.map((it) => `
+    <button type="button" class="subnav-btn ${it.view === view ? 'active' : ''}" data-subview="${escapeHtml(it.view)}">${escapeHtml(it.label)}</button>
+  `).join('');
+  pill.querySelectorAll('.subnav-btn').forEach((btn) => {
+    btn.addEventListener('click', () => navTo(btn.dataset.subview));
   });
+}
+
+function navTo(view) {
+  const target = VIEW_TO_TAB[view] ? view : 'overview';
+  if (state.view === 'maps' && target !== 'maps') destroyMap();
+  state.view = target;
+  const tab = VIEW_TO_TAB[target] || 'home';
+  lastTabView[tab] = target;
+
+  document.querySelectorAll('.dock-item').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.tab === tab);
+  });
+  updateSubnavBar(target);
+  closeStatusPopover();
   renderCurrentView();
 }
 
@@ -320,8 +436,13 @@ function renderCurrentView() {
   if (isOverlayMode) return;
   const container = document.getElementById('view-container');
   if (!container) return;
+  updateSubnavBar(state.view);
   switch (state.view) {
-    case 'overview': renderOverview(container, navTo); break;
+    case 'overview':
+      renderOverview(container, navTo);
+      bindCompanionWidgetEvents();
+      applyMascotsUI();
+      break;
     case 'maps': renderMapWorkspace(container); break;
     case 'needed': renderNeeded(container); break;
     case 'quests': renderQuests(container, navTo); break;
@@ -370,9 +491,29 @@ function renderCmdResults(query) {
   const q = query.trim().toLowerCase();
   const rows = [];
 
+  const quickSections = [
+    { title: 'Сегодня', sub: 'Главный экран и активные квесты', view: 'overview' },
+    { title: 'Карты', sub: 'Интерактивные карты и слои', view: 'maps' },
+    { title: 'Боссы', sub: 'Шансы спавна и тактика', view: 'bosses' },
+    { title: 'Квесты', sub: 'Прогресс, цепочки и скан экрана', view: 'quests' },
+    { title: 'Что сохранить', sub: 'Нужные предметы для квестов и убежища', view: 'needed' },
+    { title: 'Каппа', sub: 'Предметы Коллекционера', view: 'kappa' },
+    { title: 'Убежище', sub: 'Станции, крафты и круг сектантов', view: 'hideout' },
+    { title: 'Цены', sub: 'Барахолка, бартеры и ключи', view: 'items' },
+    { title: 'Оружейник', sub: 'Квесты Механика и конструктор', view: 'gunsmith' },
+    { title: 'Патроны', sub: 'Пробитие классов брони', view: 'ammo' },
+    { title: 'Отряд', sub: 'Комната с друзьями и метки', view: 'squad' },
+    { title: 'Настройки', sub: 'Темы, папки, клавиши и обновления', view: 'settings' },
+  ];
+  for (const s of quickSections) {
+    if (q && (s.title.toLowerCase().includes(q) || s.sub.toLowerCase().includes(q))) {
+      rows.push({ type: 'Раздел', title: s.title, sub: s.sub, go: () => navTo(s.view) });
+    }
+  }
+
   for (const m of getPlayableMaps()) {
     if (!q || m.name.toLowerCase().includes(q)) {
-      rows.push({ type: 'КАРТА', title: m.name, sub: `${m.raidDuration} мин`, go: () => { state.selectedMap = m.normalizedName; navTo('maps'); } });
+      rows.push({ type: 'Карта', title: m.name, sub: `${m.raidDuration} мин`, go: () => { state.selectedMap = m.normalizedName; navTo('maps'); } });
     }
   }
 
@@ -384,7 +525,7 @@ function renderCmdResults(query) {
       const bName = getBossNameRu(b.mob);
       if (q && bName.toLowerCase().includes(q)) {
         seenBosses.add(b.mob);
-        rows.push({ type: 'БОСС', title: bName, sub: `3D и тактика · ${m.name}`, go: () => navTo('bosses') });
+        rows.push({ type: 'Босс', title: bName, sub: `Тактика и спавн · ${m.name}`, go: () => navTo('bosses') });
       }
     }
   }
@@ -392,7 +533,7 @@ function renderCmdResults(query) {
   // Hideout stations search
   for (const st of state.hideout || []) {
     if (q && (st.name || '').toLowerCase().includes(q)) {
-      rows.push({ type: 'УБЕЖИЩЕ', title: st.name, sub: `Уровень ${state.progress.hideoutLevels?.[st.id] || 0}/${st.levels?.length || 0}`, go: () => navTo('hideout') });
+      rows.push({ type: 'Убежище', title: st.name, sub: `Уровень ${state.progress.hideoutLevels?.[st.id] || 0}/${st.levels?.length || 0}`, go: () => navTo('hideout') });
     }
   }
 
@@ -402,7 +543,7 @@ function renderCmdResults(query) {
       const mId = t.map || t.maps?.[0];
       const mapObj = state.mapsById[mId];
       rows.push({
-        type: 'КВЕСТ',
+        type: 'Квест',
         title: t.name,
         sub: `${state.tradersById[t.trader]?.name || ''}${mapObj ? ' · ' + mapObj.name : ''}`,
         go: () => {
@@ -423,7 +564,7 @@ function renderCmdResults(query) {
     let addedAmmo = 0;
     for (const a of state.ammo || []) {
       if ((a.n || '').toLowerCase().includes(q) || (a.sn || '').toLowerCase().includes(q)) {
-        rows.push({ type: 'ПАТРОН', title: a.n || a.sn, sub: `Урон ${a.dmg} · Проб. ${a.pen}`, go: () => navTo('ammo') });
+        rows.push({ type: 'Патрон', title: a.n || a.sn, sub: `Урон ${a.dmg} · Проб. ${a.pen}`, go: () => navTo('ammo') });
         if (++addedAmmo >= 4) break;
       }
     }
@@ -435,7 +576,7 @@ function renderCmdResults(query) {
     for (const it of Object.values(state.itemsById)) {
       if ((it.n || '').toLowerCase().includes(q) || (it.s || '').toLowerCase().includes(q)) {
         rows.push({
-          type: 'ПРЕДМЕТ',
+          type: 'Предмет',
           title: it.n,
           sub: formatRub(it.p || it.t),
           go: () => {
@@ -573,7 +714,7 @@ async function handleHostMessage(msg) {
       }
       recordModeProgressCount(state.settings.gameMode, state.progress);
       state.selectedMap = state.settings.lastMap || 'customs';
-      document.documentElement.setAttribute('data-theme', state.settings.theme || 'olive');
+      document.documentElement.setAttribute('data-theme', state.settings.theme || 'ios-dark');
       applyCustomBgPalette(state.settings.customBgColor || '');
       applyMascotsUI();
 
@@ -871,7 +1012,7 @@ async function handleHostMessage(msg) {
       const lvlChanged = Number(state.settings.playerLevel || 1) !== prevLvl;
       const factionChanged = String(state.settings.pmcFaction || '') !== prevFaction;
       syncMapPrefsFromSettings();
-      document.documentElement.setAttribute('data-theme', state.settings.theme || 'olive');
+      document.documentElement.setAttribute('data-theme', state.settings.theme || 'ios-dark');
       applyCustomBgPalette(state.settings.customBgColor || '');
       applyMascotsUI();
       if (lvlChanged) updateBadges();
@@ -1076,12 +1217,18 @@ async function handleHostMessage(msg) {
       break;
     }
 
-    case 'serverStatus': {
+      case 'serverStatus': {
       try {
         const parsed = JSON.parse(msg.raw);
         const st = parsed?.data?.generalStatus?.statusCode || 'OK';
+        state.serverStatus = st;
         const el = document.getElementById('eft-status-line');
-        if (el) el.innerHTML = `Серверы EFT: <b style="color:${st === 'OK' ? '#5fc27c' : '#d29b58'}">${escapeHtml(st)}</b>`;
+        if (el) el.innerHTML = `Серверы EFT: <b style="color:${st === 'OK' ? 'var(--ok)' : 'var(--warn)'}">${escapeHtml(st)}</b>`;
+        const ovEl = document.getElementById('ov-server-status');
+        if (ovEl) {
+          ovEl.textContent = st;
+          ovEl.style.color = st === 'OK' ? 'var(--ok)' : 'var(--warn)';
+        }
       } catch {}
       break;
     }
@@ -1141,7 +1288,7 @@ function renderUpdateUI() {
   const mGh = document.getElementById('upd-modal-github');
   if (info && mSub && mNotes && mInst) {
     const mb = info.assetSize ? ` · ${(info.assetSize / 1048576).toFixed(1)} МБ` : '';
-    if (mTitle) mTitle.textContent = hasUpd ? `ОБНОВЛЕНИЕ F*CK RAID v${info.latestVersion}` : 'ОБНОВЛЕНИЯ F*CK RAID';
+    if (mTitle) mTitle.textContent = hasUpd ? `Обновление F*CK RAID v${info.latestVersion}` : 'Обновления F*CK RAID';
     mSub.textContent = hasUpd ? `v${info.currentVersion} → v${info.latestVersion}${mb}` : `Текущая версия: v${info.currentVersion}`;
     mNotes.textContent = info.notes || 'Описание изменений не указано.';
     if (mGh) mGh.classList.toggle('hidden', !safeUrl(info.releaseUrl));
@@ -1195,7 +1342,7 @@ let bugCatLabel = 'Баг';
 function buildBugDiagnosticsText() {
   const d = lastDiagnostics;
   const lines = [
-    `Версия: v${d?.version || state.appVersion || '0.5.0'}`,
+    `Версия: v${d?.version || state.appVersion || '0.6.0'}`,
     `Режим: ${d?.mode || state.settings.gameMode}`,
     `Вкладка: ${state.view} | Карта: ${state.selectedMap || '-'}`,
     `ОС: ${d?.os || 'Windows'}`,
@@ -1282,9 +1429,27 @@ async function bootstrap() {
   await loadMapsMeta();
   initBossCursorTracker();
 
-  document.querySelectorAll('.nav-item').forEach((btn) => {
-    btn.addEventListener('click', () => navTo(btn.dataset.view));
+  document.querySelectorAll('.dock-item').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tab = btn.dataset.tab || 'home';
+      const targetView = lastTabView[tab] || (TAB_SUBVIEWS[tab]?.[0]?.view) || 'overview';
+      navTo(targetView);
+    });
   });
+
+  // Status popover toggle & close
+  const statusBtn = document.getElementById('btn-status-menu');
+  const statusPop = document.getElementById('status-popover');
+  statusBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const open = statusPop?.classList.contains('hidden');
+    if (statusPop) statusPop.classList.toggle('hidden', !open);
+    statusBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  });
+  statusPop?.addEventListener('click', (e) => e.stopPropagation());
+  document.addEventListener('click', () => closeStatusPopover());
+  document.getElementById('popover-open-settings')?.addEventListener('click', () => navTo('settings'));
+  document.getElementById('btn-quick-settings')?.addEventListener('click', () => navTo('settings'));
 
   document.getElementById('mode-switch')?.querySelectorAll('button').forEach((btn) => {
     btn.addEventListener('click', () => postHost('setMode', { mode: btn.dataset.mode }));
@@ -1338,6 +1503,7 @@ async function bootstrap() {
       openCmdPalette();
     } else if (e.key === 'Escape') {
       closeCmdPalette();
+      closeStatusPopover();
       document.getElementById('img-lightbox')?.classList.add('hidden');
       document.getElementById('price-history-modal')?.classList.add('hidden');
       document.getElementById('update-modal')?.classList.add('hidden');
@@ -1345,7 +1511,10 @@ async function bootstrap() {
     }
   });
 
-  document.getElementById('btn-open-bugreport')?.addEventListener('click', openBugModal);
+  document.getElementById('btn-open-bugreport')?.addEventListener('click', () => {
+    closeStatusPopover();
+    openBugModal();
+  });
   document.getElementById('bug-modal-close')?.addEventListener('click', () => {
     document.getElementById('bug-modal')?.classList.add('hidden');
   });

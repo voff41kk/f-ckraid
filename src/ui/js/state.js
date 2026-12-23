@@ -1,4 +1,4 @@
-// Shared reactive state & host bridge (WebView2 <-> C# WPF) — F*CK RAID v0.5.0
+// Shared reactive state & host bridge (WebView2 <-> C# WPF) — F*CK RAID v0.6.0
 
 export const isOverlayMode = new URLSearchParams(location.search).get('mode') === 'overlay';
 export const CACHE_BASE = 'https://raidcmd-cache.local';
@@ -33,10 +33,10 @@ export const DEFAULT_LOOT_FILTER = {
 
 export const state = {
   view: 'overview',
-  appVersion: '0.5.0',
+  appVersion: '0.6.0',
   settings: {
     gameMode: 'regular',
-    theme: 'olive',
+    theme: 'ios-dark',
     customBgColor: '',
     nickname: 'Игрок',
     pmcFaction: '',
@@ -53,9 +53,9 @@ export const state = {
     screenSyncQuests: true,
     screenSyncShowToasts: true,
     enableOcrHotkey: true,
-    showBossMascot: true,
+    showBossMascot: false,
     bossMascotId: 'tagilla',
-    showDancingMascot: true,
+    showDancingMascot: false,
     customMascotPath: '',
     squadRelayUrl: '',
     squadPort: 47651,
@@ -589,68 +589,116 @@ export async function loadModeCache(mode) {
 }
 
 export const NEUTRAL_BG_PRESETS = [
-  { hex: '#0a0f0c', name: 'Олива' },
-  { hex: '#0c0d0e', name: 'Графит' },
-  { hex: '#111315', name: 'Сланец' },
-  { hex: '#0f110e', name: 'Тёмный мох' },
-  { hex: '#141310', name: 'Хаки' },
-  { hex: '#0c1014', name: 'Ночной' },
-  { hex: '#161414', name: 'Пепел' },
-  { hex: '#181816', name: 'Матовый' },
+  { hex: '#0a0b0f', name: 'Графит' },
+  { hex: '#05070b', name: 'Полночь' },
+  { hex: '#111317', name: 'Сланец' },
+  { hex: '#12100e', name: 'Тёплый' },
+  { hex: '#0e1311', name: 'Шалфей' },
+  { hex: '#15141c', name: 'Индиго' },
+  { hex: '#f2f2f7', name: 'Светлый' },
+  { hex: '#f5f3ee', name: 'Бумага' },
 ];
 
-function shiftHex(hex, delta) {
-  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
-  if (!m) return hex;
+function hexToRgb(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '').trim());
+  if (!m) return null;
   const n = parseInt(m[1], 16);
+  return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+}
+
+function shiftHex(hex, delta) {
+  const rgb = hexToRgb(hex);
+  if (!rgb) return hex;
   const cl = (v) => Math.max(0, Math.min(255, Math.round(v)));
-  const r = cl(((n >> 16) & 255) + delta);
-  const g = cl(((n >> 8) & 255) + delta);
-  const b = cl((n & 255) + delta);
+  const r = cl(rgb.r + delta);
+  const g = cl(rgb.g + delta);
+  const b = cl(rgb.b + delta);
   return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
 }
 
 export function applyCustomBgPalette(hex) {
   const root = document.documentElement;
   const props = [
-    '--bg', '--bg-elevated', '--panel', '--panel-2', '--panel-3',
-    '--line', '--line-strong', '--text', '--text-muted', '--text-dim',
-    '--brass', '--brass-strong', '--brass-soft', '--green', '--green-soft',
-    '--amber', '--danger', '--danger-soft',
+    '--bg', '--surface', '--surface-2', '--surface-3',
+    '--surface-glass', '--surface-glass-strong',
+    '--border', '--border-strong',
+    '--text', '--text-muted', '--text-dim',
+    '--accent', '--accent-strong', '--accent-soft', '--accent-ink',
+    '--ok', '--ok-soft', '--warn', '--danger', '--danger-soft', '--info',
+    '--bg-elevated', '--panel', '--panel-2', '--panel-3',
+    '--line', '--line-strong',
+    '--brass', '--brass-strong', '--brass-soft',
+    '--green', '--green-soft', '--amber', '--blue',
   ];
   if (!hex || !/^#[0-9a-f]{6}$/i.test(hex)) {
     props.forEach((p) => root.style.removeProperty(p));
     root.removeAttribute('data-light-bg');
     return;
   }
-  const m = parseInt(hex.slice(1), 16);
-  const luma = 0.299 * ((m >> 16) & 255) + 0.587 * ((m >> 8) & 255) + 0.114 * (m & 255);
-  const isLight = luma > 110;
-  const dir = isLight ? -1 : 1;
-
-  root.style.setProperty('--bg', hex);
-  root.style.setProperty('--bg-elevated', shiftHex(hex, dir * 6));
-  root.style.setProperty('--panel', shiftHex(hex, dir * 12));
-  root.style.setProperty('--panel-2', shiftHex(hex, dir * 19));
-  root.style.setProperty('--panel-3', shiftHex(hex, dir * 28));
-  root.style.setProperty('--line', shiftHex(hex, dir * 38));
-  root.style.setProperty('--line-strong', shiftHex(hex, dir * 56));
+  const rgb = hexToRgb(hex);
+  const luma = 0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b;
+  const isLight = luma > 130;
 
   if (isLight) {
+    const surface = '#ffffff';
+    const surface2 = shiftHex(hex, -8);
+    const surface3 = shiftHex(hex, -17);
     root.setAttribute('data-light-bg', '1');
-    root.style.setProperty('--text', '#131915');
-    root.style.setProperty('--text-muted', '#334037');
-    root.style.setProperty('--text-dim', '#4f5e53');
-    root.style.setProperty('--brass', '#7b5f20');
-    root.style.setProperty('--brass-strong', '#5e4612');
-    root.style.setProperty('--brass-soft', 'rgba(123, 95, 32, 0.14)');
-    root.style.setProperty('--green', '#2d6338');
-    root.style.setProperty('--green-soft', 'rgba(45, 99, 56, 0.14)');
-    root.style.setProperty('--amber', '#8a5210');
-    root.style.setProperty('--danger', '#8f3026');
-    root.style.setProperty('--danger-soft', 'rgba(143, 48, 38, 0.14)');
+    root.style.setProperty('--bg', hex);
+    root.style.setProperty('--surface', surface);
+    root.style.setProperty('--surface-2', surface2);
+    root.style.setProperty('--surface-3', surface3);
+    root.style.setProperty('--surface-glass', 'rgba(255, 255, 255, 0.78)');
+    root.style.setProperty('--surface-glass-strong', 'rgba(255, 255, 255, 0.90)');
+    root.style.setProperty('--border', 'rgba(17, 24, 39, 0.10)');
+    root.style.setProperty('--border-strong', 'rgba(17, 24, 39, 0.18)');
+    root.style.setProperty('--text', '#111318');
+    root.style.setProperty('--text-muted', '#434b5c');
+    root.style.setProperty('--text-dim', '#5a6375');
+    root.style.setProperty('--accent', '#0066cc');
+    root.style.setProperty('--accent-strong', '#004ea3');
+    root.style.setProperty('--accent-soft', 'rgba(0, 102, 204, 0.12)');
+    root.style.setProperty('--accent-ink', '#ffffff');
+    root.style.setProperty('--ok', '#1d8338');
+    root.style.setProperty('--ok-soft', 'rgba(29, 131, 56, 0.12)');
+    root.style.setProperty('--warn', '#a85f00');
+    root.style.setProperty('--danger', '#c42b24');
+    root.style.setProperty('--danger-soft', 'rgba(196, 43, 36, 0.12)');
+    root.style.setProperty('--info', '#006ea8');
+    // Compatibility aliases
+    root.style.setProperty('--bg-elevated', surface2);
+    root.style.setProperty('--panel', surface);
+    root.style.setProperty('--panel-2', surface2);
+    root.style.setProperty('--panel-3', surface3);
+    root.style.setProperty('--line', 'rgba(17, 24, 39, 0.10)');
+    root.style.setProperty('--line-strong', 'rgba(17, 24, 39, 0.18)');
+    root.style.setProperty('--brass', '#0066cc');
+    root.style.setProperty('--brass-strong', '#004ea3');
+    root.style.setProperty('--brass-soft', 'rgba(0, 102, 204, 0.12)');
+    root.style.setProperty('--green', '#1d8338');
+    root.style.setProperty('--green-soft', 'rgba(29, 131, 56, 0.12)');
+    root.style.setProperty('--amber', '#a85f00');
+    root.style.setProperty('--blue', '#006ea8');
   } else {
+    const surface = shiftHex(hex, 11);
+    const surface2 = shiftHex(hex, 19);
+    const surface3 = shiftHex(hex, 29);
+    const glassRgb = hexToRgb(surface) || rgb;
     root.removeAttribute('data-light-bg');
-    ['--text', '--text-muted', '--text-dim', '--brass', '--brass-strong', '--brass-soft', '--green', '--green-soft', '--amber', '--danger', '--danger-soft'].forEach((p) => root.style.removeProperty(p));
+    root.style.setProperty('--bg', hex);
+    root.style.setProperty('--surface', surface);
+    root.style.setProperty('--surface-2', surface2);
+    root.style.setProperty('--surface-3', surface3);
+    root.style.setProperty('--surface-glass', `rgba(${glassRgb.r}, ${glassRgb.g}, ${glassRgb.b}, 0.76)`);
+    root.style.setProperty('--surface-glass-strong', `rgba(${glassRgb.r}, ${glassRgb.g}, ${glassRgb.b}, 0.88)`);
+    root.style.setProperty('--border', 'rgba(255, 255, 255, 0.08)');
+    root.style.setProperty('--border-strong', 'rgba(255, 255, 255, 0.16)');
+    root.style.setProperty('--bg-elevated', surface);
+    root.style.setProperty('--panel', surface);
+    root.style.setProperty('--panel-2', surface2);
+    root.style.setProperty('--panel-3', surface3);
+    root.style.setProperty('--line', 'rgba(255, 255, 255, 0.08)');
+    root.style.setProperty('--line-strong', 'rgba(255, 255, 255, 0.16)');
+    ['--text', '--text-muted', '--text-dim', '--accent', '--accent-strong', '--accent-soft', '--accent-ink', '--ok', '--ok-soft', '--warn', '--danger', '--danger-soft', '--info', '--brass', '--brass-strong', '--brass-soft', '--green', '--green-soft', '--amber', '--blue'].forEach((p) => root.style.removeProperty(p));
   }
 }

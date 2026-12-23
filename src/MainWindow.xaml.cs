@@ -68,6 +68,7 @@ public partial class MainWindow : Window
         };
 
         WireEvents();
+        ApplyThemeChrome(_settings.Current.Theme, _settings.Current.CustomBgColor);
 
         Loaded += async (_, _) =>
         {
@@ -421,8 +422,15 @@ public partial class MainWindow : Window
                             _settings.Update(s =>
                             {
                                 // GameMode MUST only be changed through setMode so caches & progress stay consistent
-                                s.Theme = patch.Theme ?? s.Theme;
-                                s.CustomBgColor = patch.CustomBgColor ?? "";
+                                // UiSchemaVersion is owned by backend migrations and must not be reset by JS payloads
+                                if (!string.IsNullOrWhiteSpace(patch.Theme))
+                                {
+                                    var t = patch.Theme.Trim().ToLowerInvariant();
+                                    if (t is "ios-dark" or "midnight" or "slate" or "warm" or "sage" or "olive" or "multicam" or "metal" or "telnyashka")
+                                        s.Theme = t;
+                                }
+                                var bg = (patch.CustomBgColor ?? "").Trim();
+                                s.CustomBgColor = System.Text.RegularExpressions.Regex.IsMatch(bg, "^#[0-9a-fA-F]{6}$") ? bg : "";
                                 s.Nickname = patch.Nickname ?? s.Nickname;
                                 s.ScreenshotsPath = patch.ScreenshotsPath ?? "";
                                 s.LogsPath = patch.LogsPath ?? "";
@@ -480,14 +488,16 @@ public partial class MainWindow : Window
                                     SendToMain(new { type = "statusToast", text = w, kind = "warn" });
                             }
 
+                            bool themeChanged = !string.Equals(oldTheme, _settings.Current.Theme, StringComparison.OrdinalIgnoreCase) ||
+                                                !string.Equals(oldBg, _settings.Current.CustomBgColor, StringComparison.OrdinalIgnoreCase);
+                            if (themeChanged)
+                                ApplyThemeChrome(_settings.Current.Theme, _settings.Current.CustomBgColor);
+
                             if (_overlay != null)
                             {
                                 _overlay.Opacity = _settings.Current.OverlayOpacity;
-                                if (!string.Equals(oldTheme, _settings.Current.Theme, StringComparison.OrdinalIgnoreCase) ||
-                                    !string.Equals(oldBg, _settings.Current.CustomBgColor, StringComparison.OrdinalIgnoreCase))
-                                {
+                                if (themeChanged)
                                     _overlay.ApplyThemeChrome(_settings.Current.Theme, _settings.Current.CustomBgColor);
-                                }
                             }
 
                             SendToOverlay(new { type = "settingsUpdated", data = _settings.Current });
@@ -1361,13 +1371,97 @@ public partial class MainWindow : Window
         }
     }
 
+    public void ApplyThemeChrome(string? theme, string? customBgColor)
+    {
+        var p = OverlayWindow.ResolveThemeChrome(theme, customBgColor);
+        var bgBrush = new System.Windows.Media.SolidColorBrush(p.Bg);
+        var headBrush = new System.Windows.Media.SolidColorBrush(p.Head);
+        var lineBrush = new System.Windows.Media.SolidColorBrush(p.HeaderLine);
+        var textBrush = new System.Windows.Media.SolidColorBrush(p.Text);
+        var mutedBrush = new System.Windows.Media.SolidColorBrush(p.Muted);
+        var accentBrush = new System.Windows.Media.SolidColorBrush(p.Accent);
+
+        double accentLum = (0.2126 * p.Accent.R + 0.7152 * p.Accent.G + 0.0722 * p.Accent.B) / 255.0;
+        var badgeFg = accentLum > 0.60
+            ? System.Windows.Media.Color.FromRgb(0x11, 0x13, 0x18)
+            : System.Windows.Media.Colors.White;
+
+        Background = bgBrush;
+        RootBorder.Background = bgBrush;
+        RootBorder.BorderBrush = new System.Windows.Media.SolidColorBrush(p.Border);
+        TitleBar.Background = headBrush;
+        TitleBar.BorderBrush = lineBrush;
+        BrandBadge.Background = accentBrush;
+        BrandLetter.Foreground = new System.Windows.Media.SolidColorBrush(badgeFg);
+        BrandTitle.Foreground = textBrush;
+        HotkeyHint.Foreground = mutedBrush;
+        BootOverlay.Background = bgBrush;
+        BootTitle.Foreground = textBrush;
+        BootStatus.Foreground = mutedBrush;
+        MinBtn.Foreground = mutedBrush;
+        MaxBtn.Foreground = mutedBrush;
+        CloseBtn.Foreground = mutedBrush;
+
+        Resources["PillBgBrush"] = new System.Windows.Media.SolidColorBrush(p.IsLight
+            ? System.Windows.Media.Color.FromArgb(0x0E, 0x00, 0x00, 0x00)
+            : System.Windows.Media.Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF));
+        Resources["PillBorderBrush"] = new System.Windows.Media.SolidColorBrush(p.IsLight
+            ? System.Windows.Media.Color.FromArgb(0x18, 0x00, 0x00, 0x00)
+            : System.Windows.Media.Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF));
+        Resources["PillHoverBrush"] = new System.Windows.Media.SolidColorBrush(p.IsLight
+            ? System.Windows.Media.Color.FromArgb(0x1A, 0x00, 0x00, 0x00)
+            : System.Windows.Media.Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF));
+        Resources["PillPressedBrush"] = new System.Windows.Media.SolidColorBrush(p.IsLight
+            ? System.Windows.Media.Color.FromArgb(0x28, 0x00, 0x00, 0x00)
+            : System.Windows.Media.Color.FromArgb(0x32, 0xFF, 0xFF, 0xFF));
+        Resources["ChromeHoverBrush"] = new System.Windows.Media.SolidColorBrush(p.IsLight
+            ? System.Windows.Media.Color.FromArgb(0x14, 0x00, 0x00, 0x00)
+            : System.Windows.Media.Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF));
+        Resources["ChromePressedBrush"] = new System.Windows.Media.SolidColorBrush(p.IsLight
+            ? System.Windows.Media.Color.FromArgb(0x22, 0x00, 0x00, 0x00)
+            : System.Windows.Media.Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
+
+        OcrBtn.Foreground = mutedBrush;
+        OcrBtn.SetResourceReference(BackgroundProperty, "PillBgBrush");
+        OcrBtn.SetResourceReference(BorderBrushProperty, "PillBorderBrush");
+        UpdateOverlayButtonStyle(p, _overlay is { IsVisible: true });
+
+        try
+        {
+            MainWebView.DefaultBackgroundColor = System.Drawing.Color.FromArgb(255, p.Bg.R, p.Bg.G, p.Bg.B);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"MainWebView DefaultBackgroundColor failed: {ex.Message}");
+        }
+    }
+
+    private void UpdateOverlayButtonStyle(OverlayWindow.ThemeChromePalette p, bool active)
+    {
+        if (active)
+        {
+            OverlayBtn.Foreground = new System.Windows.Media.SolidColorBrush(p.Accent);
+            OverlayBtn.Background = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromArgb(0x24, p.Accent.R, p.Accent.G, p.Accent.B));
+            OverlayBtn.BorderBrush = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromArgb(0x66, p.Accent.R, p.Accent.G, p.Accent.B));
+        }
+        else
+        {
+            OverlayBtn.Foreground = new System.Windows.Media.SolidColorBrush(p.Muted);
+            OverlayBtn.SetResourceReference(BackgroundProperty, "PillBgBrush");
+            OverlayBtn.SetResourceReference(BorderBrushProperty, "PillBorderBrush");
+        }
+    }
+
     private void ToggleOverlay()
     {
+        var palette = OverlayWindow.ResolveThemeChrome(_settings.Current.Theme, _settings.Current.CustomBgColor);
         if (_overlay is { IsVisible: true })
         {
             _overlay.Hide();
             _settings.Update(s => s.OverlayEnabled = false);
-            OverlayBtn.Foreground = System.Windows.Media.Brushes.LightGray;
+            UpdateOverlayButtonStyle(palette, false);
             return;
         }
 
@@ -1381,13 +1475,29 @@ public partial class MainWindow : Window
         if (_overlay == null)
         {
             _overlay = new OverlayWindow(_settings);
-            _overlay.Closed += (_, _) => _overlay = null;
+            _overlay.IsVisibleChanged += (_, _) =>
+            {
+                if (!Dispatcher.HasShutdownStarted)
+                {
+                    var curPalette = OverlayWindow.ResolveThemeChrome(_settings.Current.Theme, _settings.Current.CustomBgColor);
+                    UpdateOverlayButtonStyle(curPalette, _overlay is { IsVisible: true });
+                }
+            };
+            _overlay.Closed += (_, _) =>
+            {
+                _overlay = null;
+                if (!Dispatcher.HasShutdownStarted)
+                {
+                    var curPalette = OverlayWindow.ResolveThemeChrome(_settings.Current.Theme, _settings.Current.CustomBgColor);
+                    UpdateOverlayButtonStyle(curPalette, false);
+                }
+            };
         }
 
         _overlay.ApplyThemeChrome(_settings.Current.Theme, _settings.Current.CustomBgColor);
         _overlay.ApplyClickThrough(false);
         _overlay.Show();
-        OverlayBtn.Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xC4, 0xA6, 0x65));
+        UpdateOverlayButtonStyle(palette, true);
 
         var hk = _settings.Current.Hotkeys.Normalized();
         _overlay.SendJson(new

@@ -41,7 +41,7 @@ public sealed class HotkeyConfig
 public sealed class AppSettings
 {
     public string GameMode { get; set; } = "regular"; // regular | pve | pvp-season
-    public string Theme { get; set; } = "olive"; // olive | multicam | metal | telnyashka
+    public string Theme { get; set; } = "ios-dark"; // ios-dark | midnight | slate | warm | sage (legacy: olive | multicam | metal | telnyashka)
     public string CustomBgColor { get; set; } = ""; // optional hex override like #101214
     public string Nickname { get; set; } = "Оператор";
     public string ScreenshotsPath { get; set; } = "";
@@ -52,9 +52,9 @@ public sealed class AppSettings
     public bool AutoSwitchMode { get; set; } = true;
     public bool AutoSyncQuestsFromLogs { get; set; } = true;
     public bool EnableOcrHotkey { get; set; } = true;
-    public bool ShowBossMascot { get; set; } = true;
+    public bool ShowBossMascot { get; set; } = false;
     public string BossMascotId { get; set; } = "tagilla"; // tagilla | killa | shturman | reshala | anime | off
-    public bool ShowDancingMascot { get; set; } = true;
+    public bool ShowDancingMascot { get; set; } = false;
     public string CustomMascotPath { get; set; } = "";
     public string SquadRelayUrl { get; set; } = "";
     public int SquadPort { get; set; } = 47651;
@@ -89,13 +89,17 @@ public sealed class AppSettings
     // v0.5.0 additions
     public bool OnboardingDismissed { get; set; } = false;
     public string PmcFaction { get; set; } = ""; // "" | "USEC" | "BEAR"
+
+    // v0.6.0 additions
+    public int UiSchemaVersion { get; set; } = 0;
 }
 
 public sealed record EftLogsInstall(string Path, string Version, DateTime LastWriteUtc, string SessionName);
 
 public sealed class SettingsService
 {
-    public const string AppVersion = "0.5.0";
+    public const string AppVersion = "0.6.0";
+    public const int CurrentUiSchemaVersion = 2;
     // Default GitHub repository so friends get auto-updates out of the box
     public const string DefaultUpdateRepo = "voff41kk/f-ckraid";
 
@@ -129,13 +133,30 @@ public sealed class SettingsService
         Directory.CreateDirectory(AppDataDir);
         Directory.CreateDirectory(CacheDir);
         Current = Load();
+        ApplyMigrations(Current);
         EnsureDefaults(Current);
         AutoDetectPathsIfMissing();
         Save();
     }
 
+    private static void ApplyMigrations(AppSettings s)
+    {
+        if (s.UiSchemaVersion < CurrentUiSchemaVersion)
+        {
+            // One-time migration from legacy default theme ("olive" with no custom bg) to iOS Graphite Dark
+            if (string.Equals(s.Theme, "olive", StringComparison.OrdinalIgnoreCase) &&
+                string.IsNullOrWhiteSpace(s.CustomBgColor))
+            {
+                s.Theme = "ios-dark";
+            }
+            s.UiSchemaVersion = CurrentUiSchemaVersion;
+        }
+    }
+
     private static void EnsureDefaults(AppSettings s)
     {
+        if (string.IsNullOrWhiteSpace(s.Theme))
+            s.Theme = "ios-dark";
         s.MapLayers ??= new();
         s.LootCategoryFilter ??= new();
         s.HideoutTimers ??= new();

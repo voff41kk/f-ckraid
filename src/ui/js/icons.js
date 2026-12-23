@@ -206,14 +206,14 @@ export function questIconHtml(focused = false) {
   const sz = focused ? 28 : 22;
   return `<div class="svg-pin quest-pin ${focused ? 'focused' : ''}" style="width:${sz}px;height:${sz}px">
     <svg viewBox="0 0 24 24" width="${Math.round(sz * 0.7)}" height="${Math.round(sz * 0.7)}">
-      <polygon points="12,2 22,12 12,22 2,12" fill="#dfbd70" stroke="#fff6d6" stroke-width="1.6"/>
-      <text x="12" y="16" text-anchor="middle" fill="#10130e" font-size="13" font-weight="900">!</text>
+      <polygon points="12,2 22,12 12,22 2,12" fill="var(--accent-strong, #85b8ff)" stroke="#ffffff" stroke-width="1.6"/>
+      <text x="12" y="16" text-anchor="middle" fill="#0a0b0f" font-size="13" font-weight="900">!</text>
     </svg>
   </div>`;
 }
 
-export function customFlagIconHtml(color = '#c4a665') {
-  const safeColor = /^#[0-9a-f]{3,8}$/i.test(String(color || '')) ? color : '#c4a665';
-  return wrapPin('#1a170e', safeColor,
+export function customFlagIconHtml(color = '#5ea0ff') {
+  const safeColor = /^#[0-9a-f]{3,8}$/i.test(String(color || '')) ? color : '#5ea0ff';
+  return wrapPin('#111520', safeColor,
     `<path d="M6 3v18M6 4h11l-2.5 4L17 12H6" fill="${safeColor}" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/>`, 21);
 }

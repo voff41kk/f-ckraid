@@ -11,7 +11,7 @@ import {
   copyText,
 } from './state.js';
 
-let gsTab = 'builder'; // builder | quests
+let gsTab = 'quests'; // quests | builder
 let selectedWeaponId = '';
 let equipped = {}; // slotKey (path) -> modId
 let activeSlotKey = '';
@@ -320,12 +320,12 @@ export function renderGunsmith(container) {
     <div class="page">
       <div class="page-header">
         <div>
-          <h1 class="page-title">ОРУЖЕЙНИК <span>И СБОРКИ</span></h1>
-          <div class="page-sub">Послотовый конструктор · Скрины всех 26 квестов · Сравнение A vs B · ${wCount} ${pluralRu(wCount, 'ствол', 'ствола', 'стволов')}</div>
+          <h1 class="page-title">Оружейник и сборки</h1>
+          <div class="page-sub">Скриншоты всех 26 квестов · Конструктор модов · ${wCount} ${pluralRu(wCount, 'ствол', 'ствола', 'стволов')}</div>
         </div>
         <div class="pill-tabs" id="gs-tabs">
+          <button class="pill-tab ${gsTab === 'quests' ? 'active' : ''}" data-t="quests">Квесты Оружейника (26)</button>
           <button class="pill-tab ${gsTab === 'builder' ? 'active' : ''}" data-t="builder">Конструктор сборок</button>
-          <button class="pill-tab ${gsTab === 'quests' ? 'active' : ''}" data-t="quests">Квесты и скрины (26)</button>
         </div>
       </div>
       <div id="gs-body"></div>
@@ -402,7 +402,7 @@ function renderBuilder(body, weaponList, db, paintBody) {
       <!-- Column 1: Weapon Picker, Stats & Presets -->
       <div class="card" style="display:flex;flex-direction:column;gap:9px;max-height:calc(100vh - 180px);overflow-y:auto">
         <div class="card-title" style="margin-bottom:2px">
-          <span>ВЫБОР ОРУЖИЯ</span>
+          <span>Выбор оружия</span>
           ${hasBase ? `<span class="tag active" title="Сравнение относительно эталона A">vs A</span>` : `<span class="tag">vs Сток</span>`}
         </div>
         <input class="input" id="gs-w-search" placeholder="Найти ствол (M4A1, АК-74М, MP5...)" value="${escapeHtml(weaponSearch)}" />
@@ -418,7 +418,7 @@ function renderBuilder(body, weaponList, db, paintBody) {
           ${weaponImg ? `<img src="${escapeHtml(weaponImg)}" alt="" />` : ''}
           <div style="min-width:0">
             <div style="font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${escapeHtml(weapon.n)}">${escapeHtml(weapon.n)}</div>
-            <div class="mono" style="font-size:10px;color:var(--brass)">${escapeHtml(weapon.cal || '')} · ${weapon.rpm || 0} выстр/мин · ${weapon.eff || 0} м</div>
+            <div class="mono" style="font-size:11.5px;color:var(--brass)">${escapeHtml(weapon.cal || '')} · ${weapon.rpm || 0} выстр/мин · ${weapon.eff || 0} м</div>
           </div>
         </div>
 
@@ -430,7 +430,7 @@ function renderBuilder(body, weaponList, db, paintBody) {
           <div class="gs-stat"><span>Вес</span><b class="mono">${cur.weight.toFixed(2)} кг ${deltaHtml(cur.weight, refStats.weight, true)}</b></div>
           <div class="gs-stat"><span>Скорость пули</span><b class="mono">${cur.velPct > 0 ? '+' : ''}${cur.velPct}%</b></div>
           <div class="gs-stat total">
-            <span>ИТОГО (${escapeHtml(refLabel)})</span>
+            <span>Итого (${escapeHtml(refLabel)})</span>
             <b class="mono" style="color:var(--brass-strong)">${formatRub(cur.totalBest)} ${deltaHtml(cur.totalBest, refStats.totalBest, true, ' ₽')}</b>
           </div>
         </div>
@@ -444,11 +444,11 @@ function renderBuilder(body, weaponList, db, paintBody) {
 
         <div style="border-top:1px dashed var(--line);padding-top:8px;display:flex;flex-direction:column;gap:6px">
           <div style="display:flex;justify-content:space-between;align-items:center">
-            <span class="mono" style="font-size:10px;color:var(--brass)">МОИ СБОРКИ (${presets.length})</span>
-            <div style="display:flex;gap:4px">
-              <button class="btn sm" id="gs-save-preset" title="Сохранить текущую сборку">+ Сохр.</button>
-              <button class="btn sm" id="gs-export-gs1" title="Скопировать код сборки GS1:...">GS1↑</button>
-              <button class="btn sm" id="gs-import-gs1" title="Загрузить сборку из кода GS1:...">GS1↓</button>
+            <span class="mono" style="font-size:11.5px;color:var(--accent-strong);font-weight:600">Мои сборки (${presets.length})</span>
+            <div style="display:flex;gap:4px;flex-wrap:wrap">
+              <button class="btn sm" id="gs-save-preset" title="Сохранить текущую сборку">Сохранить</button>
+              <button class="btn sm" id="gs-export-gs1" title="Скопировать код сборки для друга">Поделиться</button>
+              <button class="btn sm" id="gs-import-gs1" title="Загрузить сборку по коду">Вставить код</button>
             </div>
           </div>
           ${presets.length > 0 ? `
@@ -469,14 +469,14 @@ function renderBuilder(body, weaponList, db, paintBody) {
 
         ${cheaperBarters.length > 0 ? `
           <div class="gs-barter-box">
-            <div class="mono" style="font-size:10px;color:#8fd4a4;margin-bottom:3px">ДЕШЕВЛЕ БАРТЕРОМ (${cheaperBarters.length}):</div>
+            <div class="mono" style="font-size:11.5px;color:#8fd4a4;margin-bottom:3px">ДЕШЕВЛЕ БАРТЕРОМ (${cheaperBarters.length}):</div>
             ${cheaperBarters.slice(0, 4).map((pt) => `<div style="font-size:11px;color:var(--text-muted)">• ${escapeHtml(pt.n)} — <b style="color:#8fd4a4">−${formatRub(pt.barter.save)}</b> (${escapeHtml(pt.barter.trader)} УЛ${pt.barter.lvl})</div>`).join('')}
           </div>` : ''}
       </div>
 
       <!-- Column 2: Slot Tree -->
       <div class="card" style="display:flex;flex-direction:column;min-height:0;max-height:calc(100vh - 200px)">
-        <div class="card-title"><span>СЛОТЫ МОДУЛЕЙ (${slotRows.length})</span></div>
+        <div class="card-title"><span>Слоты модулей (${slotRows.length})</span></div>
         <div class="gs-slots-scroll">
           ${slotRows.map((row) => {
             const modPrice = row.mod ? bestUnitPrice(row.mod) : 0;
@@ -488,7 +488,7 @@ function renderBuilder(body, weaponList, db, paintBody) {
                 <div class="gs-slot-mod">${row.mod ? escapeHtml(row.mod.n) : '<span style="color:var(--text-dim)">Пусто</span>'}</div>
               </div>
               <div class="gs-slot-right">
-                ${row.mod ? `<span class="mono" style="font-size:10px;color:var(--brass)">${formatRub(modPrice)}</span>` : ''}
+                ${row.mod ? `<span class="mono" style="font-size:11.5px;color:var(--brass)">${formatRub(modPrice)}</span>` : ''}
                 ${row.mod && !row.sl.req ? `<button class="btn sm danger" data-unequip="${escapeHtml(row.key)}" style="padding:1px 6px">×</button>` : ''}
               </div>
             </div>`;
@@ -498,7 +498,7 @@ function renderBuilder(body, weaponList, db, paintBody) {
 
       <!-- Column 3: Compatible Mods Picker -->
       <div class="card" style="display:flex;flex-direction:column;min-height:0;max-height:calc(100vh - 200px)">
-        <div class="card-title"><span>${activeSlotDef ? `МОДУЛИ: ${escapeHtml(slotLabel(activeSlotDef.name))}` : 'ВЫБЕРИТЕ СЛОТ'}</span></div>
+        <div class="card-title"><span>${activeSlotDef ? `Модули: ${escapeHtml(slotLabel(activeSlotDef.name))}` : 'Выберите слот'}</span></div>
         ${activeSlotDef ? `
           <input class="input" id="gs-m-search" placeholder="Фильтр модулей..." value="${escapeHtml(modSearch)}" style="margin-bottom:8px" />
           <div class="gs-mods-scroll" id="gs-mods-list"></div>
@@ -693,7 +693,7 @@ function renderBuilder(body, weaponList, db, paintBody) {
         .sort((a, b) => (a.rec || 0) - (b.rec || 0) || (b.ergo || 0) - (a.ergo || 0));
 
       const note = compat.length > 80
-        ? `<div class="mono" style="font-size:10px;color:var(--text-dim);padding:2px 4px">Показано 80 из ${compat.length} (уточните поиск)</div>`
+        ? `<div class="mono" style="font-size:11.5px;color:var(--text-dim);padding:2px 4px">Показано 80 из ${compat.length} (уточните поиск)</div>`
         : '';
 
       box.innerHTML = note + (compat.slice(0, 80).map((m) => {
@@ -708,14 +708,14 @@ function renderBuilder(body, weaponList, db, paintBody) {
             ${imgSrc ? `<img src="${escapeHtml(imgSrc)}" alt="" loading="lazy" />` : ''}
             <div style="flex:1;min-width:0">
               <div style="font-weight:600;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(m.n)}</div>
-              <div class="mono" style="font-size:10px;color:var(--text-muted)">
+              <div class="mono" style="font-size:11px;color:var(--text-muted)">
                 Эрго ${m.ergo >= 0 ? '+' : ''}${m.ergo || 0} · Отд ${m.rec > 0 ? '+' : ''}${m.rec || 0}%${m.cap ? ` · ${m.cap} патр.` : ''}
               </div>
-              ${barter ? `<div class="mono" style="font-size:9.5px;color:#8fd4a4">Бартер дешевле: −${formatRub(barter.save)} (${escapeHtml(barter.trader)})</div>` : ''}
+              ${barter ? `<div style="font-size:11px;color:var(--ok)">Бартер дешевле: −${formatRub(barter.save)} (${escapeHtml(barter.trader)})</div>` : ''}
             </div>
             <div style="text-align:right;flex-shrink:0">
-              <div class="mono" style="font-size:11px;color:var(--brass-strong)">${formatRub(price)}</div>
-              <div style="font-size:9.5px;color:var(--text-dim)">${escapeHtml(src)}</div>
+              <div class="mono" style="font-size:12px;color:var(--accent-strong)">${formatRub(price)}</div>
+              <div style="font-size:11px;color:var(--text-dim)">${escapeHtml(src)}</div>
             </div>
           </div>`;
       }).join('') || `<div class="empty-state" style="padding:18px">Нет подходящих деталей</div>`);
@@ -799,7 +799,7 @@ function renderGunsmithQuests(body, db, weaponList, paintBody) {
     <div class="gs-q-layout">
       <!-- Left Quest Picker -->
       <div class="card gs-q-list-card">
-        <div class="card-title" style="margin-bottom:2px"><span>ВСЕ КВЕСТЫ (${allGs.length})</span></div>
+        <div class="card-title" style="margin-bottom:2px"><span>Все квесты (${allGs.length})</span></div>
         <div class="gs-q-filters" id="gs-q-filters">
           <button class="btn sm ${gsQuestFilter === 'all' ? 'primary' : ''}" data-qf="all">Все</button>
           <button class="btn sm ${gsQuestFilter === 'named' ? 'primary' : ''}" data-qf="named">Именные (13)</button>
@@ -854,7 +854,7 @@ function renderGunsmithQuests(body, db, weaponList, paintBody) {
           <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
             ${gunGroups.length > 1 ? gunGroups.map((g, gi) => `
               <button class="btn sm ${gi === gsActiveGunIdx ? 'primary' : ''}" data-gun-idx="${gi}">${escapeHtml(g.label)}</button>
-            `).join('') : `<span class="mono" style="font-size:10.5px;color:var(--brass)">СКРИНШОТЫ СБОРКИ (EFT WIKI · ОФФЛАЙН)</span>`}
+            `).join('') : `<span style="font-size:12px;color:var(--text-muted)">Скриншоты сборки (оффлайн)</span>`}
           </div>
           <div style="display:flex;gap:4px">
             <button class="btn sm ${gsShotMode === 'both' ? 'primary' : ''}" data-sm="both">Оба</button>
@@ -866,7 +866,7 @@ function renderGunsmithQuests(body, db, weaponList, paintBody) {
         ${shotsHtml}
 
         <div class="gs-q-objs">
-          <div class="mono" style="font-size:10px;color:var(--brass);margin-bottom:5px">ТРЕБОВАНИЯ МЕХАНИКА</div>
+          <div style="font-size:11.5px;font-weight:600;color:var(--accent-strong);margin-bottom:5px">Требования Механика</div>
           ${(curTask.objs || []).map((o) => `<div>• ${escapeHtml(o.desc)}</div>`).join('') || '<div>Нет описания целей</div>'}
         </div>
       </div>

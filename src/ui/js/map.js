@@ -138,6 +138,26 @@ let resizeObserver = null;
 let lootAllFloors = false;
 let lastLootRenderStats = { shown: 0, total: 0, clustered: false };
 let pingMenuEl = null;
+let questsPanelCollapsed = false;
+
+function getAccentPalette() {
+  try {
+    const cs = getComputedStyle(document.documentElement);
+    const accent = cs.getPropertyValue('--accent').trim() || '#5ea0ff';
+    const accentStrong = cs.getPropertyValue('--accent-strong').trim() || '#85b8ff';
+    const bg = cs.getPropertyValue('--bg').trim() || '#0a0b0f';
+    return { accent, accentStrong, bg };
+  } catch {
+    return { accent: '#5ea0ff', accentStrong: '#85b8ff', bg: '#0a0b0f' };
+  }
+}
+
+function closeMapPopovers() {
+  document.getElementById('map-picker-popover')?.classList.add('hidden');
+  document.getElementById('layers-popover')?.classList.add('hidden');
+  document.getElementById('btn-map-picker')?.setAttribute('aria-expanded', 'false');
+  document.getElementById('btn-layers-popover')?.setAttribute('aria-expanded', 'false');
+}
 
 function closePingMenu() {
   if (pingMenuEl) {
@@ -148,6 +168,7 @@ function closePingMenu() {
 
 export function destroyMap() {
   closePingMenu();
+  closeMapPopovers();
   if (resizeObserver) { resizeObserver.disconnect(); resizeObserver = null; }
   if (leafletMap) {
     leafletMap.remove();
@@ -169,11 +190,11 @@ export function destroyMap() {
 
 function getDynamicPopupOpts() {
   const topBar = document.querySelector('.map-float-top');
-  const topH = topBar ? Math.max(68, Math.round(topBar.getBoundingClientRect().height + 24)) : 92;
+  const topH = topBar ? Math.max(72, Math.round(topBar.getBoundingClientRect().height + 20)) : 72;
   return {
     maxWidth: 296,
-    autoPanPaddingTopLeft: [24, topH],
-    autoPanPaddingBottomRight: [24, 68],
+    autoPanPaddingTopLeft: [20, topH],
+    autoPanPaddingBottomRight: [20, 92],
   };
 }
 
@@ -183,68 +204,84 @@ export function renderMapWorkspace(container) {
     state.selectedMap = playable[0].normalizedName;
   }
   const counts = countActiveTasksByMap();
+  const { accent } = getAccentPalette();
 
   container.classList.add('map-mode');
   container.innerHTML = `
-    <div class="map-workspace">
-      <aside class="map-sidebar-left">
-        <div class="panel-header">
-          <span>ЛОКАЦИИ</span>
-          <span class="mono" style="font-size:10px;color:var(--text-dim)">${playable.length}</span>
-        </div>
-        <div class="map-list" id="map-list">
-          ${playable.map((m) => `
-            <button class="map-btn ${m.normalizedName === state.selectedMap ? 'active' : ''}" data-map="${escapeHtml(m.normalizedName)}">
-              <span>${escapeHtml(m.name)}</span>
-              <span class="cnt">${counts[m.normalizedName] || 0}</span>
-            </button>
-          `).join('')}
-        </div>
-
-        <details class="map-collapse" open>
-          <summary class="panel-header map-collapse-sum">СЛОИ КАРТЫ</summary>
-          <div class="layers-box" id="map-layers-box">
-            ${layerBtn('quests', 'Квесты', '#d4a644')}
-            ${layerBtn('extracts', 'Выходы', '#2f8b57')}
-            ${layerBtn('bosses', 'Боссы', '#b93d35')}
-            ${layerBtn('spawns', 'Спавны', '#546670')}
-            ${layerBtn('locks', 'Ключи', '#7f57a8')}
-            ${layerBtn('switches', 'Рубильн.', '#c97f2b')}
-            ${layerBtn('transits', 'Переходы', '#35769c')}
-            ${layerBtn('hazards', 'Опасные', '#bd3c3c')}
-            ${layerBtn('loot', 'Ящики', '#b58d57')}
-            ${layerBtn('custom', 'Метки', '#c4a665')}
-          </div>
-        </details>
-
-        <details class="map-collapse ${state.mapLayers.loot ? '' : 'hidden'}" id="loot-filter-details" open>
-          <summary class="panel-header map-collapse-sum">
-            <span>ФИЛЬТР ЛУТА</span>
-            <span class="mono" id="loot-limit-badge" style="font-size:9.5px;color:var(--brass)"></span>
-          </summary>
-          <div class="loot-floor-row">
-            <label style="display:flex;align-items:center;gap:5px;cursor:pointer;font-size:10.5px;color:var(--text-muted)">
-              <input type="checkbox" id="loot-all-floors" ${lootAllFloors ? 'checked' : ''} style="accent-color:var(--brass)" />
-              <span>Все этажи</span>
-            </label>
-          </div>
-          <div id="loot-filter-wrap" class="loot-filter-box"></div>
-        </details>
-      </aside>
-
+    <div class="map-workspace ${questsPanelCollapsed ? 'quests-collapsed' : ''}" id="map-workspace">
       <section class="map-center">
         <div id="leaflet-map"></div>
 
         <div class="map-float-top">
           <div class="map-float-group">
-            <span class="map-chip" id="map-title-chip" style="cursor:default;font-weight:700;color:var(--brass-strong)">—</span>
+            <div class="map-popover-anchor">
+              <button type="button" class="map-chip map-picker-btn" id="btn-map-picker" aria-haspopup="true" aria-expanded="false" aria-controls="map-picker-popover" title="Выбрать локацию">
+                <span id="map-title-chip" class="map-picker-title">—</span>
+                <span class="map-picker-chev">▾</span>
+              </button>
+              <div class="map-picker-popover hidden" id="map-picker-popover" role="dialog" aria-label="Выбор локации">
+                <div class="map-popover-head">
+                  <span>Локации</span>
+                  <span class="mono map-popover-count">${playable.length}</span>
+                </div>
+                <div class="map-list" id="map-list">
+                  ${playable.map((m) => `
+                    <button type="button" class="map-btn ${m.normalizedName === state.selectedMap ? 'active' : ''}" data-map="${escapeHtml(m.normalizedName)}">
+                      <span>${escapeHtml(m.name)}</span>
+                      <span class="cnt">${counts[m.normalizedName] || 0}</span>
+                    </button>
+                  `).join('')}
+                </div>
+              </div>
+            </div>
+
+            <div class="map-popover-anchor">
+              <button type="button" class="map-chip" id="btn-layers-popover" aria-haspopup="true" aria-expanded="false" aria-controls="layers-popover" title="Слои и фильтр лута">
+                <span>Слои</span>
+                <span class="map-picker-chev">▾</span>
+              </button>
+              <div class="map-picker-popover layers-popover hidden" id="layers-popover" role="dialog" aria-label="Слои карты">
+                <div class="map-popover-head">
+                  <span>Слои карты</span>
+                </div>
+                <div class="layers-box" id="map-layers-box">
+                  ${layerBtn('quests', 'Квесты', accent)}
+                  ${layerBtn('extracts', 'Выходы', '#34c759')}
+                  ${layerBtn('bosses', 'Боссы', '#ff453a')}
+                  ${layerBtn('spawns', 'Спавны', '#64748b')}
+                  ${layerBtn('locks', 'Ключи', '#a78bfa')}
+                  ${layerBtn('switches', 'Рубильн.', '#ff9f0a')}
+                  ${layerBtn('transits', 'Переходы', '#38bdf8')}
+                  ${layerBtn('hazards', 'Опасные', '#ef4444')}
+                  ${layerBtn('loot', 'Ящики', '#d4a373')}
+                  ${layerBtn('custom', 'Метки', accent)}
+                </div>
+
+                <details class="map-collapse ${state.mapLayers.loot ? '' : 'hidden'}" id="loot-filter-details" open>
+                  <summary class="panel-header map-collapse-sum">
+                    <span>Фильтр лута</span>
+                    <span class="mono" id="loot-limit-badge" style="font-size:11px;color:var(--accent-strong)"></span>
+                  </summary>
+                  <div class="loot-floor-row">
+                    <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;color:var(--text-muted)">
+                      <input type="checkbox" id="loot-all-floors" ${lootAllFloors ? 'checked' : ''} style="accent-color:var(--accent)" />
+                      <span>Все этажи</span>
+                    </label>
+                  </div>
+                  <div id="loot-filter-wrap" class="loot-filter-box"></div>
+                </details>
+              </div>
+            </div>
+
             <div class="floor-tabs" id="floor-tabs"></div>
           </div>
-          <div class="map-float-group">
-            <button class="map-chip" id="btn-map-style" title="Переключить спутник / векторная схема">Спутник</button>
-            <button class="map-chip" id="btn-ruler" title="Линейка для замера дистанции (в метрах)">Линейка</button>
-            <button class="map-chip" id="btn-center-player" title="Центрировать на последней позиции (F10)">Я на карте</button>
-            <button class="map-chip" id="btn-toggle-overlay-map" title="Открыть мини-карту поверх игры (F8)">Оверлей</button>
+
+          <div class="map-float-group map-float-actions">
+            <button type="button" class="map-chip" id="btn-map-style" title="Переключить спутник / векторная схема">Спутник</button>
+            <button type="button" class="map-chip" id="btn-ruler" title="Линейка для замера дистанции (в метрах)">Линейка</button>
+            <button type="button" class="map-chip" id="btn-center-player" title="Центрировать на последней позиции (F10)">Я на карте</button>
+            <button type="button" class="map-chip" id="btn-toggle-overlay-map" title="Открыть мини-карту поверх игры (F8)">Оверлей</button>
+            <button type="button" class="map-chip ${questsPanelCollapsed ? '' : 'active'}" id="btn-toggle-quests-panel" title="Показать / скрыть список квестов на карте">Квесты</button>
           </div>
         </div>
 
@@ -258,27 +295,74 @@ export function renderMapWorkspace(container) {
         </div>
       </section>
 
-      <aside class="map-sidebar-right">
+      <aside class="map-sidebar-right ${questsPanelCollapsed ? 'collapsed' : ''}" id="map-sidebar-right">
         <div class="panel-header">
-          <span>КВЕСТЫ НА КАРТЕ</span>
+          <span>Квесты на карте</span>
           <span class="mono" id="mq-count-badge" style="color:var(--text-muted)">0</span>
         </div>
         <div class="map-quests-filter" id="mq-filter">
-          <button data-f="active" class="${state.mapQuestFilter === 'active' ? 'active' : ''}">Активные</button>
-          <button data-f="kappa" class="${state.mapQuestFilter === 'kappa' ? 'active' : ''}">Каппа</button>
-          <button data-f="all" class="${state.mapQuestFilter === 'all' ? 'active' : ''}">Доступные</button>
+          <button type="button" data-f="active" class="${state.mapQuestFilter === 'active' ? 'active' : ''}">Активные</button>
+          <button type="button" data-f="kappa" class="${state.mapQuestFilter === 'kappa' ? 'active' : ''}">Каппа</button>
+          <button type="button" data-f="all" class="${state.mapQuestFilter === 'all' ? 'active' : ''}">Доступные</button>
         </div>
         <div class="map-quests-scroll" id="map-quests-list"></div>
       </aside>
     </div>
   `;
 
-  // Wire left map selector
+  // Popover toggles (collapsed by default so map gets ~80%+ width!)
+  const mapPickerBtn = document.getElementById('btn-map-picker');
+  const mapPickerPop = document.getElementById('map-picker-popover');
+  const layersBtn = document.getElementById('btn-layers-popover');
+  const layersPop = document.getElementById('layers-popover');
+
+  mapPickerBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const willOpen = mapPickerPop?.classList.contains('hidden');
+    closeMapPopovers();
+    if (willOpen) {
+      mapPickerPop?.classList.remove('hidden');
+      mapPickerBtn.setAttribute('aria-expanded', 'true');
+    }
+  });
+  layersBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const willOpen = layersPop?.classList.contains('hidden');
+    closeMapPopovers();
+    if (willOpen) {
+      layersPop?.classList.remove('hidden');
+      layersBtn.setAttribute('aria-expanded', 'true');
+    }
+  });
+  mapPickerPop?.addEventListener('click', (e) => e.stopPropagation());
+  layersPop?.addEventListener('click', (e) => e.stopPropagation());
+
+  if (!window.__mapPopoverCloseBound) {
+    window.__mapPopoverCloseBound = true;
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest?.('.map-popover-anchor')) closeMapPopovers();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeMapPopovers();
+    });
+  }
+
+  // Toggle right quests panel
+  document.getElementById('btn-toggle-quests-panel')?.addEventListener('click', () => {
+    questsPanelCollapsed = !questsPanelCollapsed;
+    document.getElementById('map-workspace')?.classList.toggle('quests-collapsed', questsPanelCollapsed);
+    document.getElementById('map-sidebar-right')?.classList.toggle('collapsed', questsPanelCollapsed);
+    document.getElementById('btn-toggle-quests-panel')?.classList.toggle('active', !questsPanelCollapsed);
+    setTimeout(() => leafletMap?.invalidateSize(), 120);
+  });
+
+  // Wire map selector inside popover
   container.querySelectorAll('#map-list .map-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.selectedMap = btn.dataset.map;
       state.focusedTaskId = null;
       container.querySelectorAll('#map-list .map-btn').forEach((b) => b.classList.toggle('active', b === btn));
+      closeMapPopovers();
       loadSelectedMap();
     });
   });
@@ -396,8 +480,9 @@ export function loadSelectedMap() {
 
   const titleChip = document.getElementById('map-title-chip');
   if (titleChip) {
-    const lvlInfo = currentMapObj.minPlayerLevel ? ` · УР.${currentMapObj.minPlayerLevel}+` : '';
-    titleChip.textContent = `${currentMapObj.name.toUpperCase()} · ${currentMapObj.raidDuration || '—'} МИН · ${currentMapObj.players || '—'} ЧВК${lvlInfo}`;
+    const lvlInfo = currentMapObj.minPlayerLevel ? ` · Ур. ${currentMapObj.minPlayerLevel}+` : '';
+    titleChip.textContent = `${currentMapObj.name} · ${currentMapObj.raidDuration || '—'} мин${lvlInfo}`;
+    titleChip.title = `${currentMapObj.name} · ${currentMapObj.raidDuration || '—'} мин · ${currentMapObj.players || '—'} ЧВК${lvlInfo}`;
   }
 
   const styleBtn = document.getElementById('btn-map-style');
@@ -450,13 +535,14 @@ export function loadSelectedMap() {
       ? await window.__promptModal('Личная метка на карте', 'Название метки (тайник, ориентир, точка сбора):', 'Тайник / ориентир')
       : null;
     if (label && label.trim()) {
+      const { accent } = getAccentPalette();
       state.progress.customMarkers.push({
         id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()),
         map: state.selectedMap,
         x: Math.round(w.x * 10) / 10,
         z: Math.round(w.z * 10) / 10,
         label: label.trim(),
-        color: '#c4a665',
+        color: accent,
       });
       scheduleSaveProgress();
       renderOverlays();
@@ -477,12 +563,12 @@ export function loadSelectedMap() {
 }
 
 const PING_TYPES = [
-  { label: 'Враг', color: '#e05a4f', freq: 1080 },
-  { label: 'Босс', color: '#f07b3f', freq: 720 },
-  { label: 'Лут', color: '#dfbd70', freq: 940 },
-  { label: 'Квест', color: '#8ad4ff', freq: 860 },
-  { label: 'Выход', color: '#5fc27c', freq: 680 },
-  { label: 'Труп', color: '#a8b5b8', freq: 560 },
+  { label: 'Враг', color: '#ff453a', freq: 1080 },
+  { label: 'Босс', color: '#ff9f0a', freq: 720 },
+  { label: 'Лут', color: '#5ea0ff', freq: 940 },
+  { label: 'Квест', color: '#64d2ff', freq: 860 },
+  { label: 'Выход', color: '#34c759', freq: 680 },
+  { label: 'Труп', color: '#94a3b8', freq: 560 },
 ];
 
 function openQuickPingMenu(containerPt, worldX, worldZ) {
@@ -622,18 +708,31 @@ function buildFloorTabs() {
     : translateFloorName(currentMeta.layerLabel || 'Основной', state.selectedMap);
 
   if (effectiveLayers.length > 5) {
-    // Compact <select> for multi-deck maps like Icebreaker
+    // Compact <select> + ▲/▼ steppers for multi-deck maps like Icebreaker
     wrap.classList.add('select-mode');
+    const applyFloorIdx = (nextIdx) => {
+      const clamped = Math.max(-1, Math.min(effectiveLayers.length - 1, nextIdx));
+      if (clamped === activeFloorIndex) return;
+      activeFloorIndex = clamped;
+      const sel = wrap.querySelector('#floor-select');
+      if (sel) sel.value = String(clamped);
+      applyBaseLayer();
+      if (state.mapLayers.loot && !lootAllFloors) renderLootLayer();
+    };
     wrap.innerHTML = `
+      <button type="button" class="floor-step-btn" id="floor-step-down" title="Ниже">▼</button>
       <select class="floor-select" id="floor-select" title="Выбор палубы / этажа">
         <option value="-1" ${activeFloorIndex === -1 ? 'selected' : ''}>${escapeHtml(mainName)}</option>
         ${effectiveLayers.map((ly, idx) => `<option value="${idx}" ${activeFloorIndex === idx ? 'selected' : ''}>${escapeHtml(translateFloorName(ly.name, state.selectedMap))}</option>`).join('')}
-      </select>`;
+      </select>
+      <button type="button" class="floor-step-btn" id="floor-step-up" title="Выше">▲</button>`;
     wrap.querySelector('#floor-select')?.addEventListener('change', (e) => {
       activeFloorIndex = Number(e.target.value);
       applyBaseLayer();
       if (state.mapLayers.loot && !lootAllFloors) renderLootLayer();
     });
+    wrap.querySelector('#floor-step-down')?.addEventListener('click', () => applyFloorIdx(activeFloorIndex - 1));
+    wrap.querySelector('#floor-step-up')?.addEventListener('click', () => applyFloorIdx(activeFloorIndex + 1));
     return;
   }
 
@@ -706,10 +805,11 @@ function buildFilteredSvgElement(svgText, baseLayerId, targetLayer, pureSvgMode)
         const cloned = garageEl.cloneNode(true);
         cloned.style.display = '';
         cloned.style.opacity = '0.96';
+        const { accentStrong } = getAccentPalette();
         cloned.querySelectorAll('path,rect,polygon').forEach((sh) => {
-          sh.style.stroke = '#dfbd70';
+          sh.style.stroke = accentStrong;
           sh.style.strokeWidth = '1.2';
-          sh.style.fill = '#253138';
+          sh.style.fill = '#1e2636';
           sh.style.fillOpacity = '0.88';
         });
         wrapper.appendChild(cloned);
@@ -745,10 +845,11 @@ function buildFilteredSvgElement(svgText, baseLayerId, targetLayer, pureSvgMode)
   if (targetLayer?.highlightInsideGround && targetId) {
     const garageEl = svgEl.querySelector(`#${CSS.escape(targetId)}`);
     if (garageEl) {
+      const { accentStrong } = getAccentPalette();
       garageEl.querySelectorAll('path,rect,polygon').forEach((sh) => {
-        sh.style.stroke = '#dfbd70';
+        sh.style.stroke = accentStrong;
         sh.style.strokeWidth = '1.3';
-        sh.style.fill = '#2e414a';
+        sh.style.fill = '#232e42';
       });
     }
   }
@@ -923,15 +1024,15 @@ function makeWikiPopupHtml(key, title, subtitle, pos, rawKey, kind, fallbackImag
   } else if (cached) {
     shotHtml = `<div class="wiki-shot-status">Фото не найдено${cachedPage ? ` · <a href="#" data-external-url="${escapeHtml(cachedPage)}" style="color:var(--brass-strong)">Открыть EFT Wiki</a>` : ''}</div>`;
   }
-  const posText = pos ? `<div class="mono" style="font-size:10px;color:var(--text-dim);margin-top:2px">X:${pos[0]} Y:${pos[1]} Z:${pos[2]}</div>` : '';
+  const posText = pos ? `<div class="mono" style="font-size:11.5px;color:var(--text-dim);margin-top:2px">X:${pos[0]} Y:${pos[1]} Z:${pos[2]}</div>` : '';
   return `<div style="min-width:248px">
     <div style="font-weight:700;font-size:13px">${safeTitle}</div>
     <div style="color:var(--text-muted);font-size:11.5px">${escapeHtml(subtitle)}</div>
     ${posText}
     <div class="${wrapClass}" id="wiki-slot-${safeKey}">${shotHtml}</div>
     <div style="margin-top:6px;display:flex;justify-content:space-between;align-items:center;gap:8px">
-      <button class="btn sm" style="padding:2px 7px;font-size:10px" data-attach-poi-key="${safeKey}" data-attach-poi-title="${safeTitle}" data-attach-poi-map="${escapeHtml(mapNorm)}" data-attach-poi-kind="${escapeHtml(kind)}">+ Своё фото</button>
-      ${cachedPage ? `<a href="#" data-external-url="${escapeHtml(cachedPage)}" style="font-size:10.5px;color:var(--brass)">EFT Wiki →</a>` : ''}
+      <button class="btn sm" style="padding:2px 7px;font-size:11.5px" data-attach-poi-key="${safeKey}" data-attach-poi-title="${safeTitle}" data-attach-poi-map="${escapeHtml(mapNorm)}" data-attach-poi-kind="${escapeHtml(kind)}">+ Своё фото</button>
+      ${cachedPage ? `<a href="#" data-external-url="${escapeHtml(cachedPage)}" style="font-size:11.5px;color:var(--brass)">EFT Wiki →</a>` : ''}
     </div>
   </div>`;
 }
@@ -1086,14 +1187,14 @@ function renderLootLayer() {
           <div>
             <div style="font-weight:700;font-size:13px">${safeName}</div>
             <div style="color:var(--text-muted);font-size:11px">${escapeHtml(cat.label)}${flLabel ? ` · ${escapeHtml(flLabel)}` : ''}</div>
-            <div class="mono" style="font-size:9.5px;color:var(--text-dim)">X:${lc[0]} Y:${lc[1]} Z:${lc[2]}</div>
+            <div class="mono" style="font-size:11.5px;color:var(--text-dim)">X:${lc[0]} Y:${lc[1]} Z:${lc[2]}</div>
           </div>
         </div>
         ${near ? `<div class="nearest-ex-line">↳ Выход рядом: <b>${escapeHtml(near.name)}</b> · ${near.dist} м (${escapeHtml(near.dir)})</div>` : ''}
         ${customBlock}
         <div style="margin-top:6px;display:flex;gap:5px;flex-wrap:wrap">
-          <button class="btn sm" style="padding:2px 7px;font-size:10px" data-attach-poi-key="${safeSpot}" data-attach-poi-title="${safeName}" data-attach-poi-map="${safeMapNorm}" data-attach-poi-kind="loot">+ Своё фото точки</button>
-          ${stashGuide && cat.id === 'stash' ? `<button class="btn sm primary" style="padding:2px 7px;font-size:10px" data-lightbox-src="${escapeHtml(stashGuide)}" data-lightbox-title="Фото-карта тайников: ${escapeHtml(currentMapObj.name)}">Фото-карта тайников</button>` : ''}
+          <button class="btn sm" style="padding:2px 7px;font-size:11.5px" data-attach-poi-key="${safeSpot}" data-attach-poi-title="${safeName}" data-attach-poi-map="${safeMapNorm}" data-attach-poi-kind="loot">+ Своё фото точки</button>
+          ${stashGuide && cat.id === 'stash' ? `<button class="btn sm primary" style="padding:2px 7px;font-size:11.5px" data-lightbox-src="${escapeHtml(stashGuide)}" data-lightbox-title="Фото-карта тайников: ${escapeHtml(currentMapObj.name)}">Фото-карта тайников</button>` : ''}
         </div>
       </div>`;
     }, getDynamicPopupOpts());
@@ -1344,6 +1445,7 @@ export function renderOverlays() {
   // Active/filtered Quest Markers & Zones
   if (state.mapLayers.quests) {
     const g = makeGroup('quests');
+    const { accent, accentStrong } = getAccentPalette();
     const tasks = getTasksForMap(currentMapObj.id, state.mapQuestFilter);
     for (const t of tasks) {
       const trader = state.tradersById[t.trader]?.name || 'Торговец';
@@ -1354,8 +1456,8 @@ export function renderOverlays() {
           if (Array.isArray(z.outline) && z.outline.length >= 3) {
             const poly = z.outline.map((pt) => worldToLatLng(pt[0], pt[1], currentMeta));
             L.polygon(poly, {
-              color: isFocused ? '#ffdf85' : '#c4a665',
-              fillColor: isFocused ? '#ffdf85' : '#c4a665',
+              color: isFocused ? accentStrong : accent,
+              fillColor: isFocused ? accentStrong : accent,
               fillOpacity: isFocused ? 0.3 : 0.16,
               weight: isFocused ? 2.5 : 1.5,
             }).bindPopup(() => buildQuestPopup(t, ob, trader), popOpts).addTo(g);
@@ -1382,10 +1484,11 @@ export function renderOverlays() {
     for (const cm of state.progress.customMarkers.filter((x) => x.map === state.selectedMap)) {
       const ll = worldToLatLng(cm.x, cm.z, currentMeta);
       const safeId = escapeHtml(cm.id);
+      const { accent } = getAccentPalette();
       L.marker(ll, {
         icon: L.divIcon({
           className: '',
-          html: customFlagIconHtml(cm.color || '#c4a665'),
+          html: customFlagIconHtml(cm.color || accent),
           iconSize: [21, 21],
           iconAnchor: [10.5, 10.5],
         }),
@@ -1421,7 +1524,7 @@ export function renderSquadLayer() {
             <path d="M32,32 L60,18 A30,30 0 0,1 60,46 Z" fill="rgba(108,194,232,0.38)" />
           </svg>
           <div style="position:absolute;left:25px;top:25px;width:14px;height:14px;border-radius:50%;background:#59b8e6;border:2px solid #fff;box-shadow:0 0 12px #59b8e6;"></div>
-          <div style="position:absolute;left:50%;top:42px;transform:translateX(-50%);white-space:nowrap;font-size:10px;background:color-mix(in srgb, var(--bg) 88%, transparent);border:1px solid #59b8e6;color:#bde6f7;padding:1px 5px;border-radius:3px;">${escapeHtml(peer.nickname || peerId)}</div>
+          <div style="position:absolute;left:50%;top:42px;transform:translateX(-50%);white-space:nowrap;font-size:11.5px;background:color-mix(in srgb, var(--bg) 88%, transparent);border:1px solid #59b8e6;color:#bde6f7;padding:1px 5px;border-radius:3px;">${escapeHtml(peer.nickname || peerId)}</div>
         </div>`,
         iconSize: [64, 64],
         iconAnchor: [32, 32],
@@ -1440,7 +1543,7 @@ export function renderSquadLayer() {
         className: '',
         html: `<div style="position:relative;display:flex;align-items:center;justify-content:center;width:24px;height:24px">
           <div class="sq-ping-ring"></div>
-          <div style="position:absolute;top:-16px;white-space:nowrap;font-size:10px;font-weight:700;color:var(--brass-strong);text-shadow:0 1px 4px #000">${escapeHtml(ping.nickname || '')}: ${escapeHtml(ping.label || '!')}</div>
+          <div style="position:absolute;top:-16px;white-space:nowrap;font-size:11.5px;font-weight:700;color:var(--brass-strong);text-shadow:0 1px 4px #000">${escapeHtml(ping.nickname || '')}: ${escapeHtml(ping.label || '!')}</div>
         </div>`,
         iconSize: [24, 24],
         iconAnchor: [12, 12],
@@ -1494,15 +1597,15 @@ function buildQuestPopup(task, ob, trader, wKey = '') {
     : '';
   return `
     <div style="min-width:240px">
-      <div style="font-size:10px;color:var(--brass);text-transform:uppercase">${escapeHtml(trader)}${task.kappa ? ' · КАППА' : ''}${task.lk ? ' · СМОТРИТЕЛЬ' : ''}</div>
+      <div style="font-size:11.5px;font-weight:600;color:var(--accent-strong)">${escapeHtml(trader)}${task.kappa ? ' · Каппа' : ''}${task.lk ? ' · Смотритель' : ''}</div>
       <div style="font-weight:700;font-size:13px;margin:2px 0 4px">${safeTaskName}</div>
       <div style="color:var(--text-muted);font-size:11.5px">${escapeHtml(ob.desc || '')}</div>
       ${keyRows.join('')}
-      ${ob.fir ? `<div style="margin-top:4px;font-size:10.5px;color:var(--amber)">★ Найдено в рейде</div>` : ''}
+      ${ob.fir ? `<div style="margin-top:4px;font-size:11.5px;color:var(--amber)">★ Найдено в рейде</div>` : ''}
       ${shotHtml}
       ${safeWiki ? `<div style="margin-top:6px;display:flex;justify-content:space-between;align-items:center">
-        ${wKey ? `<button class="btn sm" style="padding:2px 7px;font-size:10px" data-attach-poi-key="${safeKey}" data-attach-poi-title="${safeTaskName}" data-attach-poi-map="${escapeHtml(currentMapObj?.normalizedName || '')}" data-attach-poi-kind="quest">+ Своё фото</button>` : '<span></span>'}
-        <a href="#" data-external-url="${escapeHtml(safeWiki)}" style="font-size:10.5px;color:var(--brass)">EFT Wiki →</a>
+        ${wKey ? `<button class="btn sm" style="padding:2px 7px;font-size:11.5px" data-attach-poi-key="${safeKey}" data-attach-poi-title="${safeTaskName}" data-attach-poi-map="${escapeHtml(currentMapObj?.normalizedName || '')}" data-attach-poi-kind="quest">+ Своё фото</button>` : '<span></span>'}
+        <a href="#" data-external-url="${escapeHtml(safeWiki)}" style="font-size:11.5px;color:var(--brass)">EFT Wiki →</a>
       </div>` : ''}
     </div>`;
 }
@@ -1642,19 +1745,20 @@ export function updatePlayerMarker(pos, panTo = true) {
     }
   }
 
+  const { accentStrong } = getAccentPalette();
   const iconHtml = `
     <div class="mk-player-wrap">
       <svg class="mk-player-cone" style="transform:rotate(${angle}deg)" viewBox="0 0 64 64">
         <defs>
           <radialGradient id="fovG" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stop-color="#5fc27c" stop-opacity="0.7"/>
-            <stop offset="100%" stop-color="#5fc27c" stop-opacity="0"/>
+            <stop offset="0%" stop-color="#34c759" stop-opacity="0.65"/>
+            <stop offset="100%" stop-color="#34c759" stop-opacity="0"/>
           </radialGradient>
         </defs>
         <path d="M32,32 L62,16 A32,32 0 0,1 62,48 Z" fill="url(#fovG)" />
-        <polygon points="44,32 34,27 36,32 34,37" fill="#dfbd70" />
+        <polygon points="44,32 34,27 36,32 34,37" fill="${accentStrong}" />
       </svg>
-      <div style="position:absolute;left:25px;top:25px;width:14px;height:14px;border-radius:50%;background:#5fc27c;border:2.5px solid #fff;box-shadow:0 0 14px #5fc27c;"></div>
+      <div style="position:absolute;left:25px;top:25px;width:14px;height:14px;border-radius:50%;background:#34c759;border:2.5px solid #fff;box-shadow:0 0 14px rgba(52,199,89,0.85);"></div>
     </div>`;
 
   const icon = L.divIcon({
@@ -1695,12 +1799,13 @@ function drawRuler() {
   if (rulerPoints.length === 0) return;
 
   rulerLayer = L.layerGroup().addTo(leafletMap);
+  const { accentStrong, bg } = getAccentPalette();
   const latLngs = rulerPoints.map((p) => p.latLng);
-  L.polyline(latLngs, { color: '#dfbd70', weight: 2.5, dashArray: '6 4' }).addTo(rulerLayer);
+  L.polyline(latLngs, { color: accentStrong, weight: 2.5, dashArray: '6 4' }).addTo(rulerLayer);
 
   let total = 0;
   for (let i = 0; i < rulerPoints.length; i++) {
-    L.circleMarker(rulerPoints[i].latLng, { radius: 4, color: '#dfbd70', fillColor: '#0a0f0c', fillOpacity: 1, weight: 2 }).addTo(rulerLayer);
+    L.circleMarker(rulerPoints[i].latLng, { radius: 4.5, color: accentStrong, fillColor: bg, fillOpacity: 1, weight: 2 }).addTo(rulerLayer);
     if (i > 0) {
       const d = distanceMeters(rulerPoints[i - 1].x, rulerPoints[i - 1].z, rulerPoints[i].x, rulerPoints[i].z);
       total += d;
@@ -1821,7 +1926,7 @@ export function initOverlayMap(mapNorm) {
   ovMap.fitBounds(getLatLngBounds(meta.bounds, meta));
 
   const titleEl = document.getElementById('overlay-map-name');
-  if (titleEl) titleEl.textContent = mapObj.name.toUpperCase();
+  if (titleEl) titleEl.textContent = mapObj.name;
 
   // Floor switcher inside overlay top bar
   const flSel = document.getElementById('overlay-floor-select');
@@ -1864,6 +1969,7 @@ export function refreshOverlayQuests(mapObj) {
   if (ovQuestLayer) ovMap.removeLayer(ovQuestLayer);
   ovQuestLayer = L.layerGroup().addTo(ovMap);
 
+  const { accentStrong } = getAccentPalette();
   const tasks = getTasksForMap(mapObj.id, 'active');
   for (const t of tasks) {
     for (const ob of t.objs || []) {
@@ -1873,8 +1979,8 @@ export function refreshOverlayQuests(mapObj) {
         if (z.map && z.map !== mapObj.id && state.mapsById[z.map]?.normalizedName !== mapObj.normalizedName) continue;
         L.circleMarker(worldToLatLng(z.pos[0], z.pos[2], ovMeta), {
           radius: 5,
-          color: '#fff3c4',
-          fillColor: '#dfbd70',
+          color: '#ffffff',
+          fillColor: accentStrong,
           fillOpacity: 0.92,
           weight: 1.5,
         }).bindTooltip(escapeHtml(t.name), { direction: 'top', offset: [0, -5], opacity: 0.9 }).addTo(ovQuestLayer);
@@ -1909,7 +2015,7 @@ export function renderOverlaySquadLayer() {
         className: '',
         html: `<div style="position:relative;display:flex;align-items:center;justify-content:center;width:18px;height:18px">
           <div class="sq-ping-ring" style="width:18px;height:18px;border-width:2px"></div>
-          <div style="position:absolute;top:-13px;white-space:nowrap;font-size:9px;font-weight:700;color:var(--brass-strong);text-shadow:0 1px 3px #000">${escapeHtml(ping.label || '!')}</div>
+          <div style="position:absolute;top:-13px;white-space:nowrap;font-size:11.5px;font-weight:700;color:var(--brass-strong);text-shadow:0 1px 3px #000">${escapeHtml(ping.label || '!')}</div>
         </div>`,
         iconSize: [18, 18],
         iconAnchor: [9, 9],
@@ -1923,14 +2029,15 @@ export function updateOverlayPlayer(pos) {
   const ll = worldToLatLng(pos.x, pos.z, ovMeta);
   const angle = computeScreenHeadingDeg(ovMap, pos.x, pos.z, pos.forwardX ?? 0, pos.forwardZ ?? 1, ovMeta);
 
+  const { accentStrong } = getAccentPalette();
   const icon = L.divIcon({
     className: '',
     html: `<div class="mk-player-wrap">
       <svg class="mk-player-cone" style="transform:rotate(${angle}deg)" viewBox="0 0 64 64">
-        <path d="M32,32 L62,16 A32,32 0 0,1 62,48 Z" fill="rgba(95,194,124,0.45)" />
-        <polygon points="44,32 34,27 36,32 34,37" fill="#dfbd70" />
+        <path d="M32,32 L62,16 A32,32 0 0,1 62,48 Z" fill="rgba(52,199,89,0.42)" />
+        <polygon points="44,32 34,27 36,32 34,37" fill="${accentStrong}" />
       </svg>
-      <div style="position:absolute;left:26px;top:26px;width:12px;height:12px;border-radius:50%;background:#5fc27c;border:2px solid #fff;"></div>
+      <div style="position:absolute;left:26px;top:26px;width:12px;height:12px;border-radius:50%;background:#34c759;border:2px solid #fff;"></div>
     </div>`,
     iconSize: [64, 64],
     iconAnchor: [32, 32],

@@ -1,4 +1,4 @@
-// Ammo Chart, Cultist Circle Calculator & SVG Price History Modal (F*CK RAID v0.3.0)
+// Ammo Chart, Cultist Circle Calculator & SVG Price History Modal (F*CK RAID v0.6.0)
 import {
   state,
   escapeHtml,
@@ -44,7 +44,7 @@ export function renderAmmo(container) {
     <div class="page">
       <div class="page-header">
         <div>
-          <h1 class="page-title">ТАБЛИЦА <span>ПАТРОНОВ</span></h1>
+          <h1 class="page-title">Таблица патронов</h1>
           <div class="page-sub">Баллистика и пробитие 1–6 классов брони · ${listAll.length} боеприпасов в базе</div>
         </div>
         <div class="ammo-legend">
@@ -158,7 +158,7 @@ export function renderAmmo(container) {
                   ${a.nf ? '<span class="tag danger">NO FLEA</span>' : ''}
                   ${a.trc ? '<span class="tag fir" title="Трассер">Тр.</span>' : ''}
                 </div>
-                <div class="mono" style="font-size:10px;color:var(--text-dim)">${escapeHtml(calLabel)}${a.sn ? ` · ${escapeHtml(a.sn)}` : ''}${a.acc ? ` · Точн ${a.acc > 0 ? '+' : ''}${a.acc}` : ''}${a.rec ? ` · Отд ${a.rec > 0 ? '+' : ''}${a.rec}` : ''}</div>
+                <div class="mono" style="font-size:11.5px;color:var(--text-dim)">${escapeHtml(calLabel)}${a.sn ? ` · ${escapeHtml(a.sn)}` : ''}${a.acc ? ` · Точн ${a.acc > 0 ? '+' : ''}${a.acc}` : ''}${a.rec ? ` · Отд ${a.rec > 0 ? '+' : ''}${a.rec}` : ''}</div>
               </div>
             </div>
           </td>
@@ -167,10 +167,10 @@ export function renderAmmo(container) {
           ${penCells}
           <td class="mono">${a.armDmg ?? '—'}%</td>
           <td class="mono" style="color:var(--text-muted)">${a.spd ? `${Math.round(a.spd)} м/с` : '—'}</td>
-          <td class="mono" style="font-size:10.5px">${bleedParts.join(' · ') || '<span style="color:var(--text-dim)">—</span>'}</td>
+          <td class="mono" style="font-size:11.5px">${bleedParts.join(' · ') || '<span style="color:var(--text-dim)">—</span>'}</td>
           <td>
             <div class="mono" style="color:var(--brass-strong)">${buyPrice > 0 ? formatRub(buyPrice) : '—'}</div>
-            <div style="font-size:10px;color:var(--text-dim)">${traderName ? `${escapeHtml(traderName)}${a.trLvl ? ` УЛ${a.trLvl}` : ''}` : (a.nf ? 'Только рейд/крафт' : 'Барахолка')}</div>
+            <div style="font-size:11.5px;color:var(--text-dim)">${traderName ? `${escapeHtml(traderName)}${a.trLvl ? ` УЛ${a.trLvl}` : ''}` : (a.nf ? 'Только рейд/крафт' : 'Барахолка')}</div>
           </td>
         </tr>`;
     }).join('') || `<tr><td colspan="13" class="empty-state">Патроны не найдены</td></tr>`;
@@ -244,7 +244,7 @@ export function renderCultistCircle(mount) {
     <div class="settings-grid">
       <div class="card">
         <div class="card-title">
-          <span>КРУГ СЕКТАНТОВ (5 СЛОТОВ ПО BASE PRICE)</span>
+          <span>Круг сектантов · 5 слотов</span>
           <span class="${tierClass}">${effectiveSum >= THRESH_QUEST ? '400K+!' : effectiveSum >= THRESH_RARE ? '350K+!' : `${pct}%`}</span>
         </div>
 
@@ -261,7 +261,7 @@ export function renderCultistCircle(mount) {
                 ${it ? `
                   ${iconSrc ? `<img src="${escapeHtml(iconSrc)}" alt="" onerror="this.style.visibility='hidden'" />` : ''}
                   <div class="cultist-slot-name">${escapeHtml(it.s || it.n)}</div>
-                  <div class="mono" style="font-size:10px;color:var(--brass-strong)">${bp0 > 0 ? formatRub(bp0) : 'нет bp0'}</div>
+                  <div class="mono" style="font-size:11.5px;color:var(--brass-strong)">${bp0 > 0 ? formatRub(bp0) : 'нет bp0'}</div>
                   <span class="cultist-slot-x" title="Убрать">×</span>
                 ` : `<span style="color:var(--text-dim);font-size:11px">Слот ${i + 1}</span>`}
               </div>`;
@@ -277,7 +277,7 @@ export function renderCultistCircle(mount) {
           <div style="text-align:right">
             <div style="font-size:11px;color:var(--text-muted)">Примерная цена покупки</div>
             <div class="mono" style="font-size:14px;color:var(--text)">${buyCostSum > 0 ? formatRub(buyCostSum) : '—'}</div>
-            <div class="mono" style="font-size:10px;color:var(--text-dim)">Коэфф.: ${buyCostSum > 0 ? (effectiveSum / buyCostSum).toFixed(2) + '×' : '—'}</div>
+            <div class="mono" style="font-size:11.5px;color:var(--text-dim)">Коэфф.: ${buyCostSum > 0 ? (effectiveSum / buyCostSum).toFixed(2) + '×' : '—'}</div>
           </div>
         </div>
 
@@ -285,7 +285,7 @@ export function renderCultistCircle(mount) {
           <div class="cultist-bar-fill" style="width:${pct}%"></div>
           <div class="cultist-bar-mark" style="left:${Math.round((THRESH_RARE / THRESH_QUEST) * 100)}%" title="350 001 ₽ (14 ч)"></div>
         </div>
-        <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--text-dim);margin-bottom:10px" class="mono">
+        <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--text-dim);margin-bottom:10px" class="mono">
           <span>0 ₽</span><span>350 001 ₽ (14 ч)</span><span>400 000 ₽ (25% 6 ч)</span>
         </div>
 
@@ -301,7 +301,7 @@ export function renderCultistCircle(mount) {
 
         <div class="cultist-timer-box">
           <div class="card-title" style="margin-bottom:6px">
-            <span>ТАЙМЕР КРУГА</span>
+            <span>Таймер круга</span>
             <span class="mono" id="cc-timer-val" style="color:${remText === 'ГОТОВО!' ? '#6ad48a' : 'var(--brass-strong)'}">${remText || 'Не запущен'}</span>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
@@ -310,12 +310,12 @@ export function renderCultistCircle(mount) {
             <button class="btn sm" data-cc-timer="12">Старт 12 ч</button>
             ${endUtc ? `<button class="btn sm danger" id="cc-timer-stop">Сброс</button>` : ''}
           </div>
-          ${state.settings.cultistMode ? `<div style="font-size:10.5px;color:var(--text-dim);margin-top:4px">Режим: ${escapeHtml(state.settings.cultistMode)}</div>` : ''}
+          ${state.settings.cultistMode ? `<div style="font-size:11.5px;color:var(--text-dim);margin-top:4px">Режим: ${escapeHtml(state.settings.cultistMode)}</div>` : ''}
         </div>
       </div>
 
       <div class="card">
-        <div class="card-title"><span>ДОБАВИТЬ ПРЕДМЕТ В КРУГ</span></div>
+        <div class="card-title"><span>Добавить предмет</span></div>
         <input class="input" id="cc-search" placeholder="Поиск (SSD, SAS, Diary, Slim Diary, VPX...)" value="${escapeHtml(cultistSearch)}" style="width:100%;margin-bottom:8px" />
         <div class="cultist-item-list" id="cc-item-list"></div>
       </div>
@@ -348,7 +348,7 @@ export function renderCultistCircle(mount) {
           ${iconSrc ? `<img src="${escapeHtml(iconSrc)}" loading="lazy" alt="" onerror="this.style.visibility='hidden'" />` : ''}
           <div style="flex:1;min-width:0">
             <div style="font-weight:600;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(it.n)}</div>
-            <div class="mono" style="font-size:10px;color:var(--text-dim)">bp0: ${formatRub(it.bp0)} · Покупка: ${it.buy > 0 ? formatRub(it.buy) : '—'}</div>
+            <div class="mono" style="font-size:11.5px;color:var(--text-dim)">bp0: ${formatRub(it.bp0)} · Покупка: ${it.buy > 0 ? formatRub(it.buy) : '—'}</div>
           </div>
           <span class="tag ${ratio >= 1.8 ? 'done' : ratio >= 1.2 ? 'active' : ''}">${ratio > 0 ? ratio.toFixed(2) + '×' : '—'}</span>
         </div>`;
@@ -534,7 +534,7 @@ function buildPriceSvgChart(points, days) {
     const y = py(val).toFixed(1);
     return `
       <line x1="${PL}" y1="${y}" x2="${W - PR}" y2="${y}" stroke="currentColor" stroke-opacity="0.14" stroke-dasharray="3 3" />
-      <text x="${PL - 6}" y="${Number(y) + 3}" text-anchor="end" font-size="9.5" fill="currentColor" opacity="0.65">${val.toLocaleString('ru-RU')}</text>`;
+      <text x="${PL - 6}" y="${Number(y) + 3}" text-anchor="end" font-size="11.5" fill="currentColor" opacity="0.65">${val.toLocaleString('ru-RU')}</text>`;
   }).join('');
 
   const avgY = py(avgP).toFixed(1);
@@ -544,7 +544,7 @@ function buildPriceSvgChart(points, days) {
   const step = Math.max(1, Math.floor(arr.length / 24));
   const dots = arr.filter((_, i) => i % step === 0 || i === arr.length - 1).map((pt) => {
     const dt = new Date(pt.t).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-    return `<circle cx="${px(pt.t).toFixed(1)}" cy="${py(pt.p).toFixed(1)}" r="2.8" fill="#dfbd70"><title>${escapeHtml(dt)}: ${formatRub(pt.p)}</title></circle>`;
+    return `<circle cx="${px(pt.t).toFixed(1)}" cy="${py(pt.p).toFixed(1)}" r="2.8" fill="var(--accent-strong)"><title>${escapeHtml(dt)}: ${formatRub(pt.p)}</title></circle>`;
   }).join('');
 
   return `
@@ -557,17 +557,17 @@ function buildPriceSvgChart(points, days) {
     <svg class="price-chart-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
       <defs>
         <linearGradient id="rcPriceGrad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#c4a665" stop-opacity="0.38" />
-          <stop offset="100%" stop-color="#c4a665" stop-opacity="0.02" />
+          <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.38" />
+          <stop offset="100%" stop-color="var(--accent)" stop-opacity="0.02" />
         </linearGradient>
       </defs>
       ${gridLines}
-      <line x1="${PL}" y1="${avgY}" x2="${W - PR}" y2="${avgY}" stroke="#7fa183" stroke-opacity="0.7" stroke-dasharray="5 4" />
+      <line x1="${PL}" y1="${avgY}" x2="${W - PR}" y2="${avgY}" stroke="var(--ok)" stroke-opacity="0.7" stroke-dasharray="5 4" />
       <path d="${areaPath}" fill="url(#rcPriceGrad)" />
-      <path d="${linePath}" fill="none" stroke="#dfbd70" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+      <path d="${linePath}" fill="none" stroke="var(--accent-strong)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
       ${dots}
-      <text x="${PL}" y="${H - 8}" font-size="10" fill="currentColor" opacity="0.65">${escapeHtml(dStart)}</text>
-      <text x="${W - PR}" y="${H - 8}" text-anchor="end" font-size="10" fill="currentColor" opacity="0.65">${escapeHtml(dEnd)}</text>
+      <text x="${PL}" y="${H - 8}" font-size="11.5" fill="currentColor" opacity="0.65">${escapeHtml(dStart)}</text>
+      <text x="${W - PR}" y="${H - 8}" text-anchor="end" font-size="11.5" fill="currentColor" opacity="0.65">${escapeHtml(dEnd)}</text>
     </svg>
   `;
 }
@@ -603,7 +603,7 @@ export function openPriceHistoryModal(itemId) {
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px">
           <div>
             <div id="price-modal-title" style="font-weight:700;font-size:15px;color:var(--brass-strong)"></div>
-            <div id="price-modal-sub" class="mono" style="font-size:10.5px;color:var(--text-muted)"></div>
+            <div id="price-modal-sub" class="mono" style="font-size:11.5px;color:var(--text-muted)"></div>
           </div>
           <div style="display:flex;gap:6px;align-items:center">
             <div class="pill-tabs" id="price-range-tabs">

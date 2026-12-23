@@ -8,7 +8,110 @@
         WindowStartupLocation="CenterScreen"
         WindowStyle="None"
         ResizeMode="CanResize"
-        Background="#0A0F0C">
+        Background="#0A0B0F"
+        FontFamily="Segoe UI">
+  <Window.Resources>
+    <SolidColorBrush x:Key="PillBgBrush" Color="#14FFFFFF" />
+    <SolidColorBrush x:Key="PillBorderBrush" Color="#1FFFFFFF" />
+    <SolidColorBrush x:Key="PillHoverBrush" Color="#24FFFFFF" />
+    <SolidColorBrush x:Key="PillPressedBrush" Color="#32FFFFFF" />
+    <SolidColorBrush x:Key="ChromeHoverBrush" Color="#1AFFFFFF" />
+    <SolidColorBrush x:Key="ChromePressedBrush" Color="#28FFFFFF" />
+
+    <Style x:Key="TitlePillButton" TargetType="Button">
+      <Setter Property="Height" Value="24" />
+      <Setter Property="Padding" Value="10,0" />
+      <Setter Property="Margin" Value="0,0,6,0" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="Background" Value="{DynamicResource PillBgBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource PillBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Foreground" Value="#B4BAC8" />
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="FontWeight" Value="Medium" />
+      <Setter Property="FontFamily" Value="Segoe UI" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Focusable" Value="False" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="pill"
+                    Background="{TemplateBinding Background}"
+                    BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}"
+                    CornerRadius="12"
+                    Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="pill" Property="Background" Value="{DynamicResource PillHoverBrush}" />
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="pill" Property="Background" Value="{DynamicResource PillPressedBrush}" />
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style x:Key="TitleChromeButton" TargetType="Button">
+      <Setter Property="Width" Value="44" />
+      <Setter Property="Height" Value="38" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Foreground" Value="#8E95A6" />
+      <Setter Property="FontFamily" Value="Segoe UI" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Focusable" Value="False" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="bd" Background="{TemplateBinding Background}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="bd" Property="Background" Value="{DynamicResource ChromeHoverBrush}" />
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="bd" Property="Background" Value="{DynamicResource ChromePressedBrush}" />
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style x:Key="TitleCloseButton" TargetType="Button" BasedOn="{StaticResource TitleChromeButton}">
+      <Setter Property="Width" Value="46" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="bd" Background="{TemplateBinding Background}">
+              <TextBlock x:Name="glyph" Text="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}"
+                         Foreground="{TemplateBinding Foreground}"
+                         FontSize="{TemplateBinding FontSize}"
+                         FontFamily="{TemplateBinding FontFamily}"
+                         HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="bd" Property="Background" Value="#E5484D" />
+                <Setter TargetName="glyph" Property="Foreground" Value="#FFFFFF" />
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="bd" Property="Background" Value="#C9373C" />
+                <Setter TargetName="glyph" Property="Foreground" Value="#FFFFFF" />
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Window.Resources>
+
   <WindowChrome.WindowChrome>
     <WindowChrome CaptionHeight="38"
                   ResizeBorderThickness="5"
@@ -16,15 +119,15 @@
                   GlassFrameThickness="0" />
   </WindowChrome.WindowChrome>
 
-  <Border BorderBrush="#2B3A30" BorderThickness="1" Background="#0A0F0C">
+  <Border x:Name="RootBorder" BorderBrush="#2A2E3A" BorderThickness="1" Background="#0A0B0F">
     <Grid>
       <Grid.RowDefinitions>
         <RowDefinition Height="38" />
         <RowDefinition Height="*" />
       </Grid.RowDefinitions>
 
-      <!-- Custom Tactical Titlebar -->
-      <Border Grid.Row="0" Background="#0D1410" BorderBrush="#223026" BorderThickness="0,0,0,1">
+      <!-- Custom iOS Graphite Dark Titlebar -->
+      <Border x:Name="TitleBar" Grid.Row="0" Background="#12141C" BorderBrush="#1EFFFFFF" BorderThickness="0,0,0,1">
         <Grid>
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="Auto" />
@@ -33,43 +136,40 @@
           </Grid.ColumnDefinitions>
 
           <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
-            <Border Width="22" Height="22" CornerRadius="4" Background="#19241E" BorderBrush="#C4A665" BorderThickness="1" Margin="0,0,9,0">
-              <TextBlock Text="F" Foreground="#C4A665" FontWeight="Bold" FontSize="13"
-                         HorizontalAlignment="Center" VerticalAlignment="Center" FontFamily="Bahnschrift" />
+            <Border x:Name="BrandBadge" Width="22" Height="22" CornerRadius="6" Background="#5EA0FF" Margin="0,0,9,0">
+              <TextBlock x:Name="BrandLetter" Text="F" Foreground="#FFFFFF" FontWeight="Bold" FontSize="12.5"
+                         HorizontalAlignment="Center" VerticalAlignment="Center" FontFamily="Segoe UI" />
             </Border>
-            <TextBlock Text="F*CK RAID" Foreground="#EDF2ED" FontWeight="Bold" FontSize="13"
-                       FontFamily="Bahnschrift" VerticalAlignment="Center" />
-            <TextBlock Text="  ·  F6–F10 · Ctrl+K" Foreground="#97A49A" FontSize="10"
-                       FontFamily="Consolas" VerticalAlignment="Center" />
+            <TextBlock x:Name="BrandTitle" Text="F*CK RAID" Foreground="#F5F6FA" FontWeight="SemiBold" FontSize="13"
+                       FontFamily="Segoe UI" VerticalAlignment="Center" />
+            <TextBlock x:Name="HotkeyHint" Text="F6–F10 · Ctrl+K" Foreground="#7A8296" FontSize="11"
+                       FontFamily="Segoe UI" Margin="10,0,0,0" VerticalAlignment="Center" />
           </StackPanel>
 
           <StackPanel Grid.Column="2" Orientation="Horizontal" WindowChrome.IsHitTestVisibleInChrome="True">
-            <Button x:Name="OcrBtn" Content="OCR (F7)" Height="38" Padding="10,0"
-                    Background="Transparent" BorderThickness="0" Foreground="#7FA183"
-                    FontSize="11" FontFamily="Consolas" Cursor="Hand"
+            <Button x:Name="OcrBtn" Style="{StaticResource TitlePillButton}" Content="OCR · F7"
                     Click="OcrBtn_Click" ToolTip="Распознать предмет под курсором (F7)" />
-            <Button x:Name="OverlayBtn" Content="МИНИ-КАРТА (F8)" Height="38" Padding="12,0"
-                    Background="Transparent" BorderThickness="0" Foreground="#C4A665"
-                    FontSize="11" FontFamily="Consolas" Cursor="Hand"
+            <Button x:Name="OverlayBtn" Style="{StaticResource TitlePillButton}" Content="Мини-карта · F8"
+                    Margin="0,0,10,0"
                     Click="OverlayBtn_Click" ToolTip="Показать / скрыть мини-карту поверх игры (F8)" />
-            <Button Content="—" Width="44" Height="38" Background="Transparent" BorderThickness="0"
-                    Foreground="#97A49A" FontSize="14" Cursor="Hand" Click="MinBtn_Click" />
-            <Button x:Name="MaxBtn" Content="□" Width="44" Height="38" Background="Transparent" BorderThickness="0"
-                    Foreground="#97A49A" FontSize="13" Cursor="Hand" Click="MaxBtn_Click" />
-            <Button Content="✕" Width="46" Height="38" Background="Transparent" BorderThickness="0"
-                    Foreground="#97A49A" FontSize="13" Cursor="Hand" Click="CloseBtn_Click" />
+            <Button x:Name="MinBtn" Style="{StaticResource TitleChromeButton}" Content="—"
+                    FontSize="13" Click="MinBtn_Click" />
+            <Button x:Name="MaxBtn" Style="{StaticResource TitleChromeButton}" Content="□"
+                    FontSize="12.5" Click="MaxBtn_Click" />
+            <Button x:Name="CloseBtn" Style="{StaticResource TitleCloseButton}" Content="✕"
+                    FontSize="12.5" Click="CloseBtn_Click" />
           </StackPanel>
         </Grid>
       </Border>
 
-      <wv2:WebView2 x:Name="MainWebView" Grid.Row="1" DefaultBackgroundColor="#0A0F0C" />
+      <wv2:WebView2 x:Name="MainWebView" Grid.Row="1" DefaultBackgroundColor="#0A0B0F" />
 
-      <Border x:Name="BootOverlay" Grid.Row="1" Background="#0A0F0C" Visibility="Visible">
+      <Border x:Name="BootOverlay" Grid.Row="1" Background="#0A0B0F" Visibility="Visible">
         <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-          <TextBlock Text="F*CK RAID" Foreground="#EDF2ED" FontSize="36" FontWeight="Bold"
-                     FontFamily="Bahnschrift" HorizontalAlignment="Center" />
-          <TextBlock x:Name="BootStatus" Text="ЗАГРУЗКА ТАКТИЧЕСКОГО ШТАБА..."
-                     Foreground="#C4A665" FontSize="11" FontFamily="Consolas"
+          <TextBlock x:Name="BootTitle" Text="F*CK RAID" Foreground="#F5F6FA" FontSize="34" FontWeight="SemiBold"
+                     FontFamily="Segoe UI" HorizontalAlignment="Center" />
+          <TextBlock x:Name="BootStatus" Text="Загрузка..."
+                     Foreground="#8E95A6" FontSize="12" FontFamily="Segoe UI"
                      Margin="0,10,0,0" HorizontalAlignment="Center" />
         </StackPanel>
       </Border>

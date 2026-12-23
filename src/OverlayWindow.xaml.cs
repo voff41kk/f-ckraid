@@ -35,7 +35,20 @@ public partial class OverlayWindow : Window
     private bool _initialized;
     private bool _pageReady;
     private bool _clickThrough;
-    private string _activeBorderHex = "#C4A665";
+    private System.Windows.Media.Color _activeBorderColor = System.Windows.Media.Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF);
+
+    internal readonly record struct ThemeChromePalette(
+        System.Windows.Media.Color Bg,
+        System.Windows.Media.Color Head,
+        System.Windows.Media.Color Border,
+        System.Windows.Media.Color Accent,
+        System.Windows.Media.Color Text,
+        System.Windows.Media.Color Muted,
+        System.Windows.Media.Color OverlayBorder,
+        System.Windows.Media.Color HeaderLine,
+        System.Windows.Media.Color CloseGlyph,
+        bool IsLight,
+        bool IsLegacy);
 
     public OverlayWindow(SettingsService settings)
     {
@@ -116,47 +129,122 @@ public partial class OverlayWindow : Window
         }
     }
 
-    public void ApplyThemeChrome(string? theme, string? customBgColor)
+    internal static ThemeChromePalette ResolveThemeChrome(string? theme, string? customBgColor)
     {
-        var (bgHex, headHex, borderHex, accentHex) = (theme ?? "olive").ToLowerInvariant() switch
+        var key = (theme ?? "ios-dark").Trim().ToLowerInvariant();
+        var (bgHex, headHex, borderHex, accentHex, textHex, mutedHex, lightAccentHex, isLegacy) = key switch
         {
-            "multicam" => ("#13110D", "#1B1712", "#41372A", "#D4B46A"),
-            "metal" => ("#111316", "#181B20", "#323842", "#C9A96A"),
-            "telnyashka" => ("#0C1318", "#111B24", "#273A49", "#78B2D4"),
-            _ => ("#0A0F0C", "#101713", "#2B3A30", "#C4A665")
+            "midnight" => ("#070B14", "#0D1322", "#24304A", "#6E9EFF", "#F3F6FF", "#8E9BB8", "#325AD4", false),
+            "slate" => ("#101318", "#171B22", "#2D3440", "#7FB5E6", "#F2F4F8", "#9AA3B2", "#2C6BA0", false),
+            "warm" => ("#12100E", "#1B1714", "#352E28", "#FF9F0A", "#F7F4EE", "#A89E92", "#C97300", false),
+            "sage" => ("#0C1210", "#131B18", "#27352F", "#34C759", "#F2F7F4", "#92A69B", "#1F8A3D", false),
+            "olive" => ("#0A0F0C", "#101713", "#2B3A30", "#C4A665", "#EDF2ED", "#97A49A", "#8A6D2F", true),
+            "multicam" => ("#13110D", "#1B1712", "#41372A", "#D4B46A", "#F2EDE4", "#A89E8E", "#94742E", true),
+            "metal" => ("#111316", "#181B20", "#323842", "#C9A96A", "#ECEFF4", "#949BA6", "#856B2D", true),
+            "telnyashka" => ("#0C1318", "#111B24", "#273A49", "#78B2D4", "#EDF4F8", "#8FA5B5", "#236B94", true),
+            _ => ("#0A0B0F", "#12141C", "#2A2E3A", "#5EA0FF", "#F5F6FA", "#8E95A6", "#007AFF", false)
         };
 
-        if (!string.IsNullOrWhiteSpace(customBgColor) && TryParseHexColor(customBgColor, out var customCol))
+        TryParseHexColor(bgHex, out var bg);
+        TryParseHexColor(headHex, out var head);
+        TryParseHexColor(borderHex, out var border);
+        TryParseHexColor(accentHex, out var accent);
+        TryParseHexColor(textHex, out var text);
+        TryParseHexColor(mutedHex, out var muted);
+
+        bool isLight = false;
+        if (!string.IsNullOrWhiteSpace(customBgColor) && TryParseHexColor(customBgColor, out var rawCustom))
         {
-            bgHex = $"#{customCol.R:X2}{customCol.G:X2}{customCol.B:X2}";
-            var hR = (byte)Math.Min(255, customCol.R + 10);
-            var hG = (byte)Math.Min(255, customCol.G + 10);
-            var hB = (byte)Math.Min(255, customCol.B + 10);
-            headHex = $"#{hR:X2}{hG:X2}{hB:X2}";
+            var customCol = System.Windows.Media.Color.FromRgb(rawCustom.R, rawCustom.G, rawCustom.B);
+            double lum = (0.2126 * customCol.R + 0.7152 * customCol.G + 0.0722 * customCol.B) / 255.0;
+            isLight = lum > 0.58;
+            bg = customCol;
+            if (isLight)
+            {
+                head = System.Windows.Media.Color.FromRgb(
+                    (byte)Math.Max(0, customCol.R - 10),
+                    (byte)Math.Max(0, customCol.G - 10),
+                    (byte)Math.Max(0, customCol.B - 10));
+                border = System.Windows.Media.Color.FromRgb(
+                    (byte)Math.Max(0, customCol.R - 36),
+                    (byte)Math.Max(0, customCol.G - 36),
+                    (byte)Math.Max(0, customCol.B - 36));
+                text = System.Windows.Media.Color.FromRgb(0x1C, 0x1C, 0x1E);
+                muted = System.Windows.Media.Color.FromRgb(0x63, 0x63, 0x66);
+                TryParseHexColor(lightAccentHex, out accent);
+            }
+            else
+            {
+                head = System.Windows.Media.Color.FromRgb(
+                    (byte)Math.Min(255, customCol.R + 9),
+                    (byte)Math.Min(255, customCol.G + 9),
+                    (byte)Math.Min(255, customCol.B + 9));
+                border = System.Windows.Media.Color.FromRgb(
+                    (byte)Math.Min(255, customCol.R + 28),
+                    (byte)Math.Min(255, customCol.G + 28),
+                    (byte)Math.Min(255, customCol.B + 28));
+            }
         }
 
-        _activeBorderHex = accentHex;
-        if (TryParseHexColor(bgHex, out var bgCol))
-        {
-            OverlayBorder.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0xE0, bgCol.R, bgCol.G, bgCol.B));
-            try
-            {
-                OverlayWebView.DefaultBackgroundColor = System.Drawing.Color.FromArgb(255, bgCol.R, bgCol.G, bgCol.B);
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine($"OverlayWebView DefaultBackgroundColor failed: {ex.Message}");
-            }
-        }
-        if (TryParseHexColor(headHex, out var headCol))
-            OverlayHeader.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0xF0, headCol.R, headCol.G, headCol.B));
-        if (TryParseHexColor(borderHex, out var brdCol))
-            OverlayHeader.BorderBrush = new SolidColorBrush(brdCol);
-        if (!_clickThrough && TryParseHexColor(accentHex, out var accCol))
-            OverlayBorder.BorderBrush = new SolidColorBrush(accCol);
+        var overlayBorder = isLight
+            ? System.Windows.Media.Color.FromArgb(0x26, 0x00, 0x00, 0x00)
+            : isLegacy
+                ? System.Windows.Media.Color.FromArgb(0xA8, accent.R, accent.G, accent.B)
+                : System.Windows.Media.Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF);
+        var headerLine = isLight
+            ? System.Windows.Media.Color.FromArgb(0x1C, 0x00, 0x00, 0x00)
+            : isLegacy
+                ? border
+                : System.Windows.Media.Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF);
+        var closeGlyph = isLight
+            ? System.Windows.Media.Color.FromRgb(0xD9, 0x38, 0x2E)
+            : System.Windows.Media.Color.FromRgb(0xFF, 0x69, 0x61);
+
+        return new ThemeChromePalette(bg, head, border, accent, text, muted, overlayBorder, headerLine, closeGlyph, isLight, isLegacy);
     }
 
-    private static bool TryParseHexColor(string? raw, out System.Windows.Media.Color color)
+    public void ApplyThemeChrome(string? theme, string? customBgColor)
+    {
+        var p = ResolveThemeChrome(theme, customBgColor);
+        _activeBorderColor = p.OverlayBorder;
+
+        OverlayBorder.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(p.IsLight ? (byte)0xEC : (byte)0xE6, p.Bg.R, p.Bg.G, p.Bg.B));
+        OverlayHeader.Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(p.Head.R, p.Head.G, p.Head.B));
+        OverlayHeader.CornerRadius = new CornerRadius(15, 15, 0, 0);
+        OverlayHeader.BorderBrush = new SolidColorBrush(p.HeaderLine);
+
+        OverlayTitle.Foreground = p.IsLight
+            ? new SolidColorBrush(p.Text)
+            : p.IsLegacy
+                ? new SolidColorBrush(p.Accent)
+                : new SolidColorBrush(System.Windows.Media.Color.FromArgb(0xD8, p.Text.R, p.Text.G, p.Text.B));
+        ClickThroughBtn.Foreground = new SolidColorBrush(p.Accent);
+        OpacityDownBtn.Foreground = new SolidColorBrush(p.Muted);
+        OpacityUpBtn.Foreground = new SolidColorBrush(p.Muted);
+        CloseBtn.Foreground = new SolidColorBrush(p.CloseGlyph);
+        ClickThroughFrame.Stroke = new SolidColorBrush(p.Accent);
+
+        Resources["OverlayBtnHover"] = new SolidColorBrush(p.IsLight
+            ? System.Windows.Media.Color.FromArgb(0x16, 0x00, 0x00, 0x00)
+            : System.Windows.Media.Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF));
+        Resources["OverlayBtnPressed"] = new SolidColorBrush(p.IsLight
+            ? System.Windows.Media.Color.FromArgb(0x26, 0x00, 0x00, 0x00)
+            : System.Windows.Media.Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF));
+
+        try
+        {
+            OverlayWebView.DefaultBackgroundColor = System.Drawing.Color.FromArgb(255, p.Bg.R, p.Bg.G, p.Bg.B);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"OverlayWebView DefaultBackgroundColor failed: {ex.Message}");
+        }
+
+        if (!_clickThrough)
+            OverlayBorder.BorderBrush = new SolidColorBrush(_activeBorderColor);
+    }
+
+    internal static bool TryParseHexColor(string? raw, out System.Windows.Media.Color color)
     {
         color = default;
         if (string.IsNullOrWhiteSpace(raw)) return false;
@@ -215,6 +303,25 @@ public partial class OverlayWindow : Window
             OverlayWebView.CoreWebView2.Settings.AreDevToolsEnabled = false;
 #endif
             OverlayWebView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
+            OverlayWebView.CoreWebView2.NavigationStarting += (_, e) =>
+            {
+                if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out var u))
+                {
+                    e.Cancel = true;
+                    return;
+                }
+                if (u.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase) &&
+                    u.Host.Equals("raidcmd.local", StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+                e.Cancel = true;
+                if (e.IsUserInitiated && (u.Scheme == "https" || u.Scheme == "http"))
+                {
+                    try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(u.AbsoluteUri) { UseShellExecute = true }); }
+                    catch (Exception ex) { Debug.WriteLine($"Overlay external nav open failed: {ex.Message}"); }
+                }
+            };
             OverlayWebView.CoreWebView2.NewWindowRequested += (_, e) =>
             {
                 e.Handled = true;
@@ -330,8 +437,8 @@ public partial class OverlayWindow : Window
         var ctKey = hk.ClickThrough;
 
         OverlayTitle.Text = enable
-            ? $"ПРОКЛИК ({ctKey} — вернуть клики)"
-            : $"МИНИ-КАРТА · {ovKey} скрыть · {ctKey} клик";
+            ? $"Прокликивание ({ctKey} — вернуть клики)"
+            : $"Мини-карта · {ovKey} скрыть · {ctKey} клик";
 
         ClickThroughBtn.Content = enable ? "🔒" : "🔓";
         ClickThroughBtn.ToolTip = enable
@@ -347,8 +454,7 @@ public partial class OverlayWindow : Window
         else
         {
             ClickThroughFrame.Visibility = Visibility.Collapsed;
-            if (TryParseHexColor(_activeBorderHex, out var accCol))
-                OverlayBorder.BorderBrush = new SolidColorBrush(accCol);
+            OverlayBorder.BorderBrush = new SolidColorBrush(_activeBorderColor);
         }
 
         SendJson(new

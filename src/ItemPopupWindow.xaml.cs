@@ -62,8 +62,8 @@ public partial class ItemPopupWindow : Window
         FleaVal.Text = card.FleaPrice > 0 ? $"{card.FleaPrice:N0} ₽" : "—";
         TrendVal.Text = card.Change48h != 0 ? $"{(card.Change48h > 0 ? "+" : "")}{card.Change48h:F1}% (48ч)" : "";
         TrendVal.Foreground = new SolidColorBrush(card.Change48h >= 0
-            ? System.Windows.Media.Color.FromRgb(0x6A, 0xD4, 0x8A)
-            : System.Windows.Media.Color.FromRgb(0xE0, 0x7A, 0x6F));
+            ? System.Windows.Media.Color.FromRgb(0x34, 0xC7, 0x59)
+            : System.Windows.Media.Color.FromRgb(0xFF, 0x69, 0x61));
 
         TraderVal.Text = card.TraderPrice > 0 ? $"{card.TraderPrice:N0} ₽" : "—";
         TraderName.Text = card.TraderName;
@@ -100,22 +100,22 @@ public partial class ItemPopupWindow : Window
         {
             var (fg, bg) = card.VerdictTone switch
             {
-                "keep" => ("#DFBD70", "#2E2511"),
-                "flea" => ("#6AD48A", "#152B1D"),
-                "trader" => ("#7CC4FA", "#142636"),
-                _ => ("#B5C0B7", "#1D2620")
+                "keep" => ("#FF9F0A", "#24FF9F0A"),
+                "flea" => ("#34C759", "#2434C759"),
+                "trader" => ("#5EA0FF", "#245EA0FF"),
+                _ => ("#B4BAC8", "#1FFFFFFF")
             };
             AddBadge(card.Verdict, fg, bg);
         }
-        if (card.IsKappa) AddBadge("КАППА · КОЛЛЕКЦИОНЕР", "#C4A665", "#2B2413");
-        if (card.NeededForQuests.Any(q => q.StartsWith("★"))) AddBadge("АКТИВНЫЙ КВЕСТ", "#7FA183", "#1A2B1D");
-        if (card.NeededForHideout.Count > 0) AddBadge("НУЖЕН В УБЕЖИЩЕ", "#7899A5", "#17252B");
+        if (card.IsKappa) AddBadge("Каппа · Коллекционер", "#FF9F0A", "#24FF9F0A");
+        if (card.NeededForQuests.Any(q => q.StartsWith("★"))) AddBadge("Активный квест", "#34C759", "#2434C759");
+        if (card.NeededForHideout.Count > 0) AddBadge("Нужен в убежище", "#5EA0FF", "#245EA0FF");
 
         NotesPanel.Children.Clear();
         foreach (var q in card.NeededForQuests.Take(2))
-            NotesPanel.Children.Add(new TextBlock { Text = $"Квест: {q}", Foreground = System.Windows.Media.Brushes.LightGray, FontSize = 10.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1, 0, 1) });
+            NotesPanel.Children.Add(new TextBlock { Text = $"Квест: {q}", Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xD6, 0xDA, 0xE5)), FontSize = 11, FontFamily = new System.Windows.Media.FontFamily("Segoe UI"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1.5, 0, 1.5) });
         foreach (var h in card.NeededForHideout.Take(2))
-            NotesPanel.Children.Add(new TextBlock { Text = $"Убежище: {h}", Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x97, 0xA4, 0x9A)), FontSize = 10.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1, 0, 1) });
+            NotesPanel.Children.Add(new TextBlock { Text = $"Убежище: {h}", Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x94, 0x9B, 0xAE)), FontSize = 11, FontFamily = new System.Windows.Media.FontFamily("Segoe UI"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1.5, 0, 1.5) });
 
         PositionNearCursor(cursor);
         Show();
@@ -262,13 +262,13 @@ public partial class ItemPopupWindow : Window
         var bg = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(bgHex);
         var b = new Border
         {
-            CornerRadius = new CornerRadius(4),
+            CornerRadius = new CornerRadius(10),
             Background = new SolidColorBrush(bg),
-            BorderBrush = new SolidColorBrush(fg),
+            BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x55, fg.R, fg.G, fg.B)),
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(6, 2, 6, 2),
+            Padding = new Thickness(8, 2.5, 8, 2.5),
             Margin = new Thickness(0, 0, 5, 4),
-            Child = new TextBlock { Text = text, Foreground = new SolidColorBrush(fg), FontSize = 9.5, FontWeight = FontWeights.SemiBold, FontFamily = new System.Windows.Media.FontFamily("Consolas") }
+            Child = new TextBlock { Text = text, Foreground = new SolidColorBrush(fg), FontSize = 10, FontWeight = FontWeights.SemiBold, FontFamily = new System.Windows.Media.FontFamily("Segoe UI") }
         };
         BadgesPanel.Children.Add(b);
     }

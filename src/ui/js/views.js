@@ -1,4 +1,4 @@
-﻿import {
+import {
   state,
   escapeHtml,
   safeUrl,
@@ -78,28 +78,53 @@ function bestUnitPrice(it) {
   return p || bp || 0;
 }
 
-// ---------------- 1. OVERVIEW ----------------
+// ---------------- 1. OVERVIEW ("Сегодня") ----------------
+function collectTopSaveItems(limit = 5) {
+  const agg = {};
+  const activeSet = new Set(state.progress.activeTasks || []);
+  for (const t of Object.values(state.tasksById || {})) {
+    if (!activeSet.has(t.id)) continue;
+    for (const ob of t.objs || []) {
+      const iid = ob.item || ob.items?.[0];
+      if (!iid) continue;
+      if (ob.fir || /найт|передат|сдат|find|hand over/i.test(ob.desc || '')) {
+        agg[iid] = (agg[iid] || { id: iid, count: 0, label: t.name, fir: !!ob.fir });
+        agg[iid].count += Number(ob.count || 1);
+      }
+    }
+  }
+  const rows = Object.values(agg);
+  if (rows.length === 0) {
+    for (const cid of state.meta?.collectorItems || []) {
+      if (state.progress.kappaFound?.[cid]) continue;
+      rows.push({ id: cid, count: 1, label: 'Коллекционер', fir: true });
+      if (rows.length >= limit) break;
+    }
+  }
+  return rows.sort((a, b) => (b.fir ? 1 : 0) - (a.fir ? 1 : 0) || b.count - a.count).slice(0, limit);
+}
+
 export function renderOverview(container, navTo) {
   container.classList.remove('map-mode');
   const maps = getPlayableMaps();
   const counts = countActiveTasksByMap();
   const ranked = [...maps].sort((a, b) => (counts[b.normalizedName] || 0) - (counts[a.normalizedName] || 0));
-  const maxCnt = Math.max(1, counts[ranked[0]?.normalizedName] || 1);
 
   const collectorIds = state.meta?.collectorItems || [];
+  const kappaTotal = collectorIds.length || 44;
   const kappaFound = collectorIds.filter((id) => state.progress.kappaFound[id]).length;
-  const totalTasks = Object.keys(state.tasksById).length;
+  const kappaPct = Math.max(0, Math.min(100, Math.round((kappaFound / kappaTotal) * 100)));
+  const ringR = 23;
+  const ringC = 2 * Math.PI * ringR;
+  const ringOffset = ringC * (1 - kappaPct / 100);
+
+  const totalTasks = Object.keys(state.tasksById || {}).length;
+  const activeCount = state.progress.activeTasks.length;
+  const doneCount = state.progress.completedTasks.length;
 
   const topMap = ranked[0];
   const topMapTasks = topMap ? getTasksForMap(topMap.id, 'active') : [];
-  const neededKeys = new Set();
-  for (const t of topMapTasks) {
-    for (const ob of t.objs || []) {
-      for (const grp of ob.keys || []) {
-        for (const kid of grp) neededKeys.add(kid);
-      }
-    }
-  }
+  const topSaveItems = collectTopSaveItems(5);
 
   const goon = getLatestGoonReport();
   const goonMapObj = goon ? (state.mapsByNorm[goon.mapNorm] || Object.values(state.mapsById).find((m) => m.normalizedName === goon.mapNorm || m.name === goon.map)) : null;
@@ -107,175 +132,211 @@ export function renderOverview(container, navTo) {
   const wShotOk = !!state.watchers.screenshotsExists;
   const wLogOk = !!state.watchers.logsExists;
   const baseOk = !!state.dataLoaded;
-  const showOnboard = state.progress.activeTasks.length === 0
-    && state.progress.completedTasks.length === 0
-    && !state.settings.onboardingDismissed;
   const curLvl = Number(state.settings.playerLevel || 1);
+  const curFaction = String(state.settings.pmcFaction || '').toUpperCase();
+  const hkScan = state.settings.hotkeys?.screenSync || 'F6';
+  const hkOverlay = state.settings.hotkeys?.overlay || 'F8';
+  const showCompanion = (state.settings.showBossMascot === true && state.settings.bossMascotId !== 'off') || state.settings.showDancingMascot === true;
+  const serverCode = String(state.serverStatus || 'OK');
+  const serverOk = serverCode === 'OK';
 
   container.innerHTML = `
     <div class="page">
-      <div class="page-header">
+      <div class="page-header home-header">
         <div>
-          <h1 class="page-title">ОПЕРАТИВНЫЙ <span>ШТАБ</span></h1>
-          <div class="page-sub">Личный помощник без подписки · v${escapeHtml(state.appVersion || '0.5.0')} · Режим: <b>${modeLabel(state.settings.gameMode)}</b> · Ур. <b>${curLvl}</b>${state.progress.lastSyncLogInfo ? ` · ${escapeHtml(state.progress.lastSyncLogInfo)}` : ''}</div>
+          <h1 class="page-title">Сегодня</h1>
+          <div class="page-sub">${escapeHtml(modeLabel(state.settings.gameMode))} · Уровень ${curLvl}${curFaction ? ` · ${escapeHtml(curFaction)}` : ''} · Помощник v${escapeHtml(state.appVersion || '0.6.0')}</div>
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <div class="home-header-actions">
           ${buildScreenSyncPillHtml()}
-          <button class="btn" id="ov-latest-shot">Позиция из скриншота</button>
-          <button class="btn primary" id="ov-open-overlay">Мини-карта (F8)</button>
+          <button type="button" class="btn sm" id="ov-open-overlay">Мини-карта (${escapeHtml(hkOverlay)})</button>
         </div>
       </div>
 
       <div id="ss-preview-mount">${buildScreenSyncPreviewHtml()}</div>
+      ${buildOtherModeHintHtml()}
 
-      ${showOnboard ? `
-        <div class="onboard-banner" id="ov-onboard-banner">
-          <div class="onboard-banner-row">
-            <div style="flex:1;min-width:220px">
-              <div class="onboard-title">Настроить мой прогресс за 15 секунд</div>
-              <div class="onboard-sub">Выберите уровень ЧВК и подхватите активные квесты — сразу уберём всё лишнее с карт и из «Что нужно».</div>
-            </div>
-            <div class="lvl-chips" id="ov-lvl-chips">
-              ${[1, 15, 25, 42].map((lv) => `<button type="button" class="lvl-chip ${curLvl === lv ? 'active' : ''}" data-ov-lvl="${lv}">Ур. ${lv}</button>`).join('')}
-            </div>
-          </div>
-          <div class="onboard-actions">
-            <button type="button" class="btn sm primary" id="ov-ob-autosync">${state.settings.autoScreenSyncEnabled ? `Сканировать с экрана (${escapeHtml(state.settings.hotkeys?.screenSync || 'F6')})` : 'Включить авто-квесты'}</button>
-            <button type="button" class="btn sm" id="ov-ob-checklist">Отметить по торговцам</button>
-            <button type="button" class="btn sm ghost" id="ov-ob-skip" style="margin-left:auto">Пропустить</button>
-          </div>
-          ${buildOtherModeHintHtml()}
-        </div>
-      ` : buildOtherModeHintHtml()}
-
-      <div class="kpi-grid">
-        <div class="kpi">
-          <div class="kpi-label">АКТИВНЫЕ КВЕСТЫ</div>
-          <div class="kpi-val brass">${state.progress.activeTasks.length}</div>
-          <div class="kpi-note">Взято в работу</div>
-        </div>
-        <div class="kpi">
-          <div class="kpi-label">ВЫПОЛНЕНО КВЕСТОВ</div>
-          <div class="kpi-val green">${state.progress.completedTasks.length}</div>
-          <div class="kpi-note">из ${totalTasks || '—'} в базе</div>
-        </div>
-        <div class="kpi">
-          <div class="kpi-label">ПУТЬ К КАППЕ</div>
-          <div class="kpi-val">${kappaFound} / ${collectorIds.length || 44}</div>
-          <div class="kpi-note">Предметов Коллекционера</div>
-        </div>
-        <div class="kpi">
-          <div class="kpi-label">БАЗА TARKOV.DEV</div>
-          <div class="kpi-val" style="font-size:20px;margin-top:10px">${state.dataLoaded ? 'АКТУАЛЬНА' : 'ЗАГРУЗКА'}</div>
-          <div class="kpi-note">${escapeHtml(formatDateRu(state.meta?.updatedAt))}</div>
-        </div>
-      </div>
-
-      <div class="overview-grid">
-        <div class="card">
+      <div class="bento-grid">
+        <!-- 1. Profile + Kappa Ring -->
+        <div class="card bento-card bento-profile">
           <div class="card-title">
-            <span>ПРИОРИТЕТ КАРТ ПО АКТИВНЫМ КВЕСТАМ</span>
-            <button class="btn sm" id="ov-goto-maps">Открыть карты →</button>
+            <span>Профиль</span>
+            <button type="button" class="card-link" id="ov-goto-kappa">Каппа →</button>
           </div>
-          <div class="priority-list">
-            ${ranked.slice(0, 10).map((m, idx) => {
-              const c = counts[m.normalizedName] || 0;
-              return `
-                <div class="priority-row" data-map="${escapeHtml(m.normalizedName)}">
-                  <div class="priority-rank">#${idx + 1}</div>
-                  <div>
-                    <div class="priority-name">${escapeHtml(m.name)}</div>
-                    <div class="priority-meta">${m.raidDuration || '—'} мин · ${escapeHtml(m.players || '—')} игроков</div>
-                  </div>
-                  <div class="priority-bar"><i style="width:${Math.round((c / maxCnt) * 100)}%"></i></div>
-                  <div class="priority-count">${c}</div>
-                </div>`;
-            }).join('') || `<div class="empty-state"><p>Загрузите базу данных, нажав «База» в правом верхнем углу.</p></div>`}
+          <div class="bento-profile-body">
+            <div class="kappa-ring-wrap" title="Прогресс Коллекционера: ${kappaFound} из ${kappaTotal}">
+              <svg viewBox="0 0 60 60" width="60" height="60">
+                <circle class="kappa-ring-bg" cx="30" cy="30" r="${ringR}" />
+                <circle class="kappa-ring-fg" cx="30" cy="30" r="${ringR}" stroke-dasharray="${ringC.toFixed(1)}" stroke-dashoffset="${ringOffset.toFixed(1)}" />
+              </svg>
+              <span class="kappa-ring-num mono">${kappaPct}%</span>
+            </div>
+            <div class="bento-profile-meta">
+              <div class="bento-profile-name">${escapeHtml(state.settings.nickname || 'Игрок')}</div>
+              <div class="bento-profile-sub">Ур. ${curLvl}${curFaction ? ` · ${escapeHtml(curFaction)}` : ''}</div>
+              <div class="bento-mini-stats">
+                <span>Каппа: <b class="mono">${kappaFound}/${kappaTotal}</b></span>
+                <span>Сдано: <b class="mono">${doneCount}</b>${totalTasks ? `/${totalTasks}` : ''}</span>
+              </div>
+            </div>
+          </div>
+          <div class="bento-profile-foot">
+            <span>Серверы: <b id="ov-server-status" style="color:${serverOk ? 'var(--ok)' : 'var(--warn)'}">${escapeHtml(serverCode === 'Проверка...' ? '…' : serverCode)}</b></span>
+            <span class="mono" style="color:var(--text-dim)">${baseOk ? 'База готова' : 'Нет базы'}</span>
           </div>
         </div>
 
-        <div style="display:flex;flex-direction:column;gap:14px">
-          ${goon ? `
-            <div class="card goon-tracker-card" id="ov-goon-card" data-goon-map="${escapeHtml(goonMapObj?.normalizedName || goon.mapNorm || '')}">
-              <div class="card-title" style="margin-bottom:6px">
-                <span>ТРЕКЕР ГОЛОВОРЕЗОВ (GOONS)</span>
-                <span class="tag danger">${escapeHtml(formatAgo(goon.timestamp) || 'репорт')}</span>
-              </div>
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
-                <div style="display:flex;align-items:center;gap:10px">
-                  <img src="./assets/boss_knight.png" alt="Goons" style="width:42px;height:42px;object-fit:contain" />
-                  <div>
-                    <div style="font-weight:700;font-size:15px;color:var(--brass-strong)">${escapeHtml(goonMapObj?.name || goon.map || goon.mapNorm || 'Неизвестно')}</div>
-                    <div style="font-size:11px;color:var(--text-muted)">Последний репорт сообщества</div>
+        <!-- 2. Active Quests (Hero Card) -->
+        <div class="card bento-card bento-quests">
+          <div class="card-title">
+            <span>Мои активные квесты${activeCount > 0 ? ` · ${activeCount}` : ''}</span>
+            ${topMap && topMapTasks.length > 0 ? `<button type="button" class="card-link" id="ov-goto-topmap">${escapeHtml(topMap.name)} (${topMapTasks.length}) →</button>` : `<button type="button" class="card-link" id="ov-goto-quests">Все квесты →</button>`}
+          </div>
+          ${topMapTasks.length > 0 ? `
+            <div class="bento-quest-list">
+              ${topMapTasks.slice(0, 5).map((t) => `
+                <div class="bento-quest-row">
+                  <div class="bento-quest-info">
+                    <div class="bento-quest-name">${escapeHtml(t.name)}</div>
+                    <div class="bento-quest-sub">${escapeHtml(state.tradersById[t.trader]?.name || '')} · Ур. ${t.minLvl}${t.kappa ? ' · Каппа' : ''}</div>
+                  </div>
+                  <div class="bento-quest-btns">
+                    <button type="button" class="btn sm" data-focus-task="${escapeHtml(t.id)}" data-focus-map="${escapeHtml(topMap.normalizedName)}">На карте</button>
+                    <button type="button" class="btn sm success" data-ov-done="${escapeHtml(t.id)}" title="Отметить выполненным">✓</button>
                   </div>
                 </div>
-                <button class="btn sm primary">На карту →</button>
+              `).join('')}
+            </div>
+          ` : `
+            <div class="bento-empty-quests">
+              <div class="bento-empty-title">Пока нет активных квестов</div>
+              <div class="bento-empty-sub">Откройте «Задачи» в игре и нажмите скан — или выберите задания вручную по торговцам.</div>
+              <div class="lvl-chips" id="ov-lvl-chips">
+                ${[1, 15, 25, 42].map((lv) => `<button type="button" class="lvl-chip ${curLvl === lv ? 'active' : ''}" data-ov-lvl="${lv}">Ур. ${lv}</button>`).join('')}
+              </div>
+              <div class="bento-empty-actions">
+                <button type="button" class="btn primary" id="ov-ob-autosync">Скан экрана (${escapeHtml(hkScan)})</button>
+                <button type="button" class="btn" id="ov-ob-checklist">Выбрать по торговцам</button>
               </div>
             </div>
-          ` : ''}
+          `}
+        </div>
 
-          <div class="card">
-            <div class="card-title">
-              <span>ПЛАН СЛЕДУЮЩЕГО РЕЙДА</span>
-              <span class="tag active">${topMap ? escapeHtml(topMap.name) : '—'}</span>
-            </div>
-            ${topMapTasks.length > 0 ? `
-              <div style="display:flex;flex-direction:column;gap:7px">
-                ${topMapTasks.slice(0, 6).map((t) => `
-                  <div style="padding:8px 10px;border-radius:6px;background:var(--panel-2);border:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:8px;cursor:pointer" data-focus-task="${escapeHtml(t.id)}" data-focus-map="${escapeHtml(topMap.normalizedName)}">
-                    <div>
-                      <div style="font-weight:600;font-size:12.5px">${escapeHtml(t.name)}</div>
-                      <div style="font-size:11px;color:var(--text-muted)">${escapeHtml(state.tradersById[t.trader]?.name || '')} · Ур. ${t.minLvl}</div>
+        <!-- 3. Quick Actions 2x2 -->
+        <div class="card bento-card bento-actions">
+          <div class="card-title"><span>Быстрые действия</span></div>
+          <div class="action-tiles-grid">
+            <button type="button" class="action-tile" id="ov-act-map">
+              <svg viewBox="0 0 24 24"><path d="M20.5 3l-.16.03L15 5.1 9 3 3.36 4.9c-.21.07-.36.25-.36.48V20.5c0 .28.22.5.5.5l.16-.03L9 18.9l6 2.1 5.64-1.9c.21-.07.36-.25.36-.48V3.5c0-.28-.22-.5-.5-.5zM15 19l-6-2.11V5l6 2.11V19z"/></svg>
+              <span>Карта</span>
+            </button>
+            <button type="button" class="action-tile primary-tile" id="ov-act-scan">
+              <svg viewBox="0 0 24 24"><path d="M3 5v4h2V5h4V3H5a2 2 0 0 0-2 2zm2 10H3v4a2 2 0 0 0 2 2h4v-2H5v-4zm14 4h-4v2h4a2 2 0 0 0 2-2v-4h-2v4zm0-16h-4v2h4v4h2V5a2 2 0 0 0-2-2zM7 11h10v2H7z"/></svg>
+              <span>Скан (${escapeHtml(hkScan)})</span>
+            </button>
+            <button type="button" class="action-tile" id="ov-act-paste">
+              <svg viewBox="0 0 24 24"><path d="M19 2h-4.18C14.4.84 13.3 0 12 0S9.6.84 9.18 2H5a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zm-7 0a1 1 0 1 1 0 2 1 1 0 0 1 0-2zm7 18H5V4h2v3h10V4h2v16z"/></svg>
+              <span>Скрин (Ctrl+V)</span>
+            </button>
+            <button type="button" class="action-tile" id="ov-act-squad">
+              <svg viewBox="0 0 24 24"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>
+              <span>Отряд</span>
+            </button>
+          </div>
+          <input type="file" id="ov-ss-file" accept="image/*" class="hidden" />
+        </div>
+
+        <!-- 4. What to Keep -->
+        <div class="card bento-card bento-save">
+          <div class="card-title">
+            <span>Что сохранить</span>
+            <button type="button" class="card-link" id="ov-goto-needed">Все →</button>
+          </div>
+          ${topSaveItems.length > 0 ? `
+            <div class="bento-save-list">
+              ${topSaveItems.map((row) => {
+                const it = state.itemsById[row.id] || { n: row.id };
+                const ic = safeUrl(it.ic);
+                return `
+                  <div class="bento-save-row">
+                    ${ic ? `<img src="${escapeHtml(ic)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'" />` : '<span class="bento-save-ph"></span>'}
+                    <div class="bento-save-meta">
+                      <div class="bento-save-name">${escapeHtml(it.s || it.n)}</div>
+                      <div class="bento-save-sub">${escapeHtml(row.label)}${row.fir ? ' · в рейде' : ''}</div>
                     </div>
-                    ${t.kappa ? '<span class="tag kappa">КАППА</span>' : ''}
+                    <span class="mono bento-save-cnt">×${row.count}</span>
                   </div>
-                `).join('')}
-              </div>
-              ${neededKeys.size > 0 ? `
-                <div style="margin-top:12px;padding-top:10px;border-top:1px dashed var(--line)">
-                  <div style="font-size:10.5px;color:var(--brass);margin-bottom:6px;font-family:'Roboto Mono',monospace">ТРЕБУЕМЫЕ КЛЮЧИ (ОТМЕТЬТЕ В КЛЮЧНИЦЕ):</div>
-                  <div style="display:flex;flex-wrap:wrap;gap:5px">
-                    ${[...neededKeys].slice(0, 10).map((kid) => {
-                      const owned = !!state.progress.keysOwned?.[kid];
-                      const kName = state.itemsById[kid]?.n || kid;
-                      return `<label class="key-chip ${owned ? 'owned' : ''}" data-ov-key-wrap="${escapeHtml(kid)}">
-                        <input type="checkbox" data-ov-key="${escapeHtml(kid)}" ${owned ? 'checked' : ''} style="accent-color:var(--brass)" />
-                        <span>🔑 ${escapeHtml(kName)}</span>
-                      </label>`;
-                    }).join('')}
-                  </div>
-                </div>
-              ` : ''}
-            ` : `<div class="empty-state" style="padding:18px 8px">
-              <p>Пока 0 активных квестов. Включите <b>авто-квесты с экрана EFT (${escapeHtml(state.settings.hotkeys?.screenSync || 'F6')})</b> или отметьте свои задания по торговцам — штаб сам отсортирует выгоднейшие карты.</p>
-              <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:12px">
-                <button type="button" class="btn sm primary" id="ov-goto-quests">Выбрать мои квесты</button>
-                <button type="button" class="btn sm" id="ov-enable-autosync">${state.settings.autoScreenSyncEnabled ? 'Открыть настройки авто-квестов' : 'Включить авто-квесты'}</button>
-              </div>
-            </div>`}
-          </div>
-
-          <div class="card">
-            <div class="card-title"><span>ЧЕК-ЛИСТ ЗАПУСКА</span></div>
-            <div class="checklist">
-              <div class="check-row ${wShotOk ? 'ok' : ''}">
-                <span class="check-dot">${wShotOk ? '✓' : '!'}</span>
-                <span style="flex:1"><b>Папка Screenshots</b> — для метки игрока по PrintScreen</span>
-                <button class="btn sm" id="ov-chk-shot">${wShotOk ? 'Ок' : 'Указать'}</button>
-              </div>
-              <div class="check-row ${wLogOk ? 'ok' : ''}">
-                <span class="check-dot">${wLogOk ? '✓' : '!'}</span>
-                <span style="flex:1"><b>Папка Logs EFT</b> — логи ловят только новые события и автокарту</span>
-                <button class="btn sm" id="ov-chk-logs">${wLogOk ? 'Настр.' : 'Указать'}</button>
-              </div>
-              <div class="check-row ${baseOk ? 'ok' : ''}">
-                <span class="check-dot">${baseOk ? '✓' : '!'}</span>
-                <span style="flex:1"><b>База tarkov.dev</b> — карты, патроны, крафты и цены</span>
-                <button class="btn sm" id="ov-chk-base">${baseOk ? 'Обновить' : 'Скачать'}</button>
-              </div>
+                `;
+              }).join('')}
             </div>
-            <div style="font-size:11.5px;color:var(--text-muted);margin-top:10px">Для друзей используйте раздел <b>«Живой отряд»</b> — общие квесты, пинги <b>Shift+Клик</b> и позиции союзников.</div>
+          ` : `<div class="bento-muted-note">Загрузите базу предметов, чтобы видеть подсказки.</div>`}
+        </div>
+
+        <!-- 5. Helper Status (plain human language) -->
+        <div class="card bento-card bento-status">
+          <div class="card-title">
+            <span>Помощник</span>
+            <button type="button" class="card-link" id="ov-goto-settings">Настроить →</button>
           </div>
+          <div class="bento-status-rows">
+            <div class="bento-status-row">
+              <span class="dot ${wShotOk ? 'ok' : 'warn'}"></span>
+              <span>Скриншоты игры</span>
+              <span class="bento-status-val">${wShotOk ? 'Готово' : 'Не найдено'}</span>
+            </div>
+            <div class="bento-status-row">
+              <span class="dot ${wLogOk ? 'ok' : 'warn'}"></span>
+              <span>Автоопределение карты</span>
+              <span class="bento-status-val">${wLogOk ? 'Включено' : 'Нет папки'}</span>
+            </div>
+            <div class="bento-status-row">
+              <span class="dot ${baseOk ? 'ok' : 'off'}"></span>
+              <span>База карт и цен</span>
+              <button type="button" class="card-link" id="ov-chk-base">${baseOk ? 'Обновить' : 'Скачать'}</button>
+            </div>
+          </div>
+          ${!wShotOk ? `<div class="bento-tip">Сделайте 1 PrintScreen в игре — папка появится сама.</div>` : `<button type="button" class="btn sm" id="ov-latest-shot" style="align-self:flex-start;margin-top:auto">Показать последнюю позицию</button>`}
+        </div>
+
+        <!-- 6. Goons / Top Maps -->
+        <div class="card bento-card bento-goons ${goon ? 'clickable' : ''}" id="ov-goon-card" data-goon-map="${escapeHtml(goonMapObj?.normalizedName || goon?.mapNorm || '')}">
+          <div class="card-title">
+            <span>Головорезы</span>
+            ${goon ? `<span class="tag danger">${escapeHtml(formatAgo(goon.timestamp) || 'репорт')}</span>` : `<button type="button" class="card-link" id="ov-goto-maps">Карты →</button>`}
+          </div>
+          ${goon ? `
+            <div class="bento-goon-body">
+              <img src="./assets/boss_knight.png" alt="Головорезы" />
+              <div style="min-width:0;flex:1">
+                <div class="bento-goon-map">${escapeHtml(goonMapObj?.name || goon.map || goon.mapNorm || 'Неизвестно')}</div>
+                <div class="bento-goon-sub">Последний репорт игроков</div>
+              </div>
+              <span class="btn sm primary">Карта</span>
+            </div>
+          ` : `
+            <div class="bento-mini-maps">
+              ${ranked.slice(0, 3).map((m) => `
+                <button type="button" class="bento-mini-map" data-map="${escapeHtml(m.normalizedName)}">
+                  <span>${escapeHtml(m.name)}</span>
+                  <span class="mono">${counts[m.normalizedName] || 0}</span>
+                </button>
+              `).join('')}
+            </div>
+          `}
+        </div>
+
+        <!-- Optional Companion Widget (only visible when explicitly enabled) -->
+        <div class="card bento-card bento-companion ${showCompanion ? '' : 'hidden'}" id="companion-widget">
+          <div class="card-title">
+            <span id="companion-label">Компаньон</span>
+            <button type="button" class="card-link" id="companion-hide-btn">Скрыть</button>
+          </div>
+          <button type="button" class="companion-body" id="companion-cycle-btn">
+            <div class="companion-stage" id="companion-stage">
+              <img id="companion-img" src="./assets/boss_tagilla.png" alt="Компаньон" />
+            </div>
+            <span id="companion-hint" class="companion-hint">Нажмите, чтобы сменить</span>
+          </button>
         </div>
       </div>
     </div>
@@ -284,17 +345,37 @@ export function renderOverview(container, navTo) {
   bindScreenSyncPill(container, navTo);
   bindScreenSyncPreview(container, () => renderOverview(container, navTo));
   bindOtherModeHint(container);
-  document.getElementById('ov-latest-shot')?.addEventListener('click', () => postHost('readLatestScreenshot'));
+
   document.getElementById('ov-open-overlay')?.addEventListener('click', () => postHost('toggleOverlay'));
-  document.getElementById('ov-goto-maps')?.addEventListener('click', () => navTo('maps'));
+  document.getElementById('ov-latest-shot')?.addEventListener('click', () => postHost('readLatestScreenshot'));
+  document.getElementById('ov-goto-kappa')?.addEventListener('click', () => navTo('kappa'));
   document.getElementById('ov-goto-quests')?.addEventListener('click', () => navTo('quests'));
-  document.getElementById('ov-enable-autosync')?.addEventListener('click', () => {
-    if (state.settings.autoScreenSyncEnabled) navTo('settings');
-    else enableScreenSyncOneClick(container);
-  });
-  document.getElementById('ov-chk-shot')?.addEventListener('click', () => navTo('settings'));
-  document.getElementById('ov-chk-logs')?.addEventListener('click', () => navTo('settings'));
+  document.getElementById('ov-goto-needed')?.addEventListener('click', () => navTo('needed'));
+  document.getElementById('ov-goto-settings')?.addEventListener('click', () => navTo('settings'));
+  document.getElementById('ov-goto-maps')?.addEventListener('click', () => navTo('maps'));
   document.getElementById('ov-chk-base')?.addEventListener('click', () => postHost('syncData', { mode: state.settings.gameMode }));
+  document.getElementById('ov-goto-topmap')?.addEventListener('click', () => {
+    if (topMap) { state.selectedMap = topMap.normalizedName; navTo('maps'); }
+  });
+
+  // 2x2 quick actions
+  document.getElementById('ov-act-map')?.addEventListener('click', () => navTo('maps'));
+  document.getElementById('ov-act-scan')?.addEventListener('click', () => {
+    if (!state.settings.autoScreenSyncEnabled) {
+      enableScreenSyncOneClick(container);
+    }
+    postHost('screenSyncTrigger', { delayMs: 3000 });
+    toast(`Откройте «Задачи» в игре — просканирую через 3 сек!`, 'info', 3400);
+  });
+  document.getElementById('ov-act-paste')?.addEventListener('click', () => {
+    document.getElementById('ov-ss-file')?.click();
+  });
+  document.getElementById('ov-ss-file')?.addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (file) submitScreenSyncImageFile(file);
+    e.target.value = '';
+  });
+  document.getElementById('ov-act-squad')?.addEventListener('click', () => navTo('squad'));
 
   container.querySelectorAll('[data-ov-lvl]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -305,28 +386,20 @@ export function renderOverview(container, navTo) {
       renderOverview(container, navTo);
     });
   });
+
   document.getElementById('ov-ob-autosync')?.addEventListener('click', () => {
-    if (state.settings.autoScreenSyncEnabled) {
-      postHost('screenSyncTrigger', { delayMs: 3000 });
-      toast('Через 3 сек просканирую открытое окно EFT (Задачи)!', 'info', 3400);
-    } else {
-      enableScreenSyncOneClick(container);
-      const b = document.getElementById('ov-ob-autosync');
-      if (b) b.textContent = `Сканировать с экрана (${state.settings.hotkeys?.screenSync || 'F6'})`;
-    }
+    if (!state.settings.autoScreenSyncEnabled) enableScreenSyncOneClick(container);
+    postHost('screenSyncTrigger', { delayMs: 3000 });
+    toast('Через 3 сек просканирую открытое окно EFT («Задачи»)!', 'info', 3400);
   });
   document.getElementById('ov-ob-checklist')?.addEventListener('click', () => {
     qFilterStatus = 'mine';
     state.openQuestsChecklistOnce = true;
     navTo('quests');
   });
-  document.getElementById('ov-ob-skip')?.addEventListener('click', () => {
-    state.settings.onboardingDismissed = true;
-    saveSettingsNow();
-    document.getElementById('ov-onboard-banner')?.remove();
-  });
 
   document.getElementById('ov-goon-card')?.addEventListener('click', (e) => {
+    if (e.target.closest?.('.bento-mini-map, .card-link')) return;
     const mapNorm = e.currentTarget.dataset.goonMap;
     if (mapNorm) {
       state.selectedMap = mapNorm;
@@ -334,10 +407,10 @@ export function renderOverview(container, navTo) {
       navTo('maps');
     }
   });
-
-  container.querySelectorAll('.priority-row').forEach((row) => {
-    row.addEventListener('click', () => {
-      state.selectedMap = row.dataset.map;
+  container.querySelectorAll('.bento-mini-map').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      state.selectedMap = btn.dataset.map;
       navTo('maps');
     });
   });
@@ -349,13 +422,12 @@ export function renderOverview(container, navTo) {
       navTo('maps');
     });
   });
-
-  container.querySelectorAll('input[data-ov-key]').forEach((cb) => {
-    cb.addEventListener('change', () => {
-      const kid = cb.dataset.ovKey;
-      state.progress.keysOwned[kid] = cb.checked;
-      cb.closest('.key-chip')?.classList.toggle('owned', cb.checked);
-      scheduleSaveProgress();
+  container.querySelectorAll('[data-ov-done]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      setTaskStatus(btn.dataset.ovDone, 'complete');
+      window.dispatchEvent(new CustomEvent('raidcmd:badges'));
+      renderOverview(container, navTo);
+      toast('Квест отмечен выполненным', 'ok', 1800);
     });
   });
 }
@@ -433,8 +505,8 @@ export function renderNeeded(container) {
     <div class="page">
       <div class="page-header">
         <div>
-          <h1 class="page-title">ЧТО НУЖНО · <span>НЕ ПРОДАВАЙ!</span></h1>
-          <div class="page-sub">${needScope === 'mine' ? `Предметы только для ваших активных квестов (${activeCount})` : 'Единый список предметов для оставшихся квестов, непостроенного Убежища и Коллекционера'}</div>
+          <h1 class="page-title">Что сохранить</h1>
+          <div class="page-sub">${needScope === 'mine' ? `Предметы для ваших активных квестов (${activeCount})` : 'Предметы для оставшихся квестов, Убежища и Коллекционера'}</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
           <div class="pill-tabs need-scope-tabs" id="nd-scope-tabs">
@@ -516,7 +588,7 @@ export function renderNeeded(container) {
               ${iconSrc ? `<img src="${escapeHtml(iconSrc)}" loading="lazy" alt="" onerror="this.style.visibility='hidden'" />` : ''}
               <div>
                 <div style="font-weight:600">${escapeHtml(it.n)} ${r.fir ? '<span class="tag fir">[FIR]</span>' : ''}</div>
-                <div style="font-size:10.5px;color:var(--text-dim)">${escapeHtml(it.s || '')}</div>
+                <div style="font-size:11.5px;color:var(--text-dim)">${escapeHtml(it.s || '')}</div>
               </div>
             </div>
           </td>
@@ -834,20 +906,29 @@ export function renderQuests(container, navTo) {
 
   container.innerHTML = `
     <div class="page">
-      <div class="page-header">
-        <div>
-          <h1 class="page-title">КВЕСТЫ <span>И ПРОГРЕСС</span></h1>
-          <div class="page-sub">Активных: <b id="q-sub-active">${state.progress.activeTasks.length}</b> · Выполнено: <b id="q-sub-done">${state.progress.completedTasks.length}</b> · <label class="q-lvl-inline" title="Уровень ЧВК — сразу фильтрует вкладку «Доступные»"><span>Ур. ЧВК:</span><input class="input mono q-lvl-input" id="q-player-level" type="number" min="1" max="79" value="${Number(state.settings.playerLevel || 1)}" /></label> · <select class="select q-faction-select" id="q-faction" title="Фракция ЧВК (скрывает квесты чужой фракции)"><option value="" ${!curFaction ? 'selected' : ''}>Фракция: любая</option><option value="USEC" ${curFaction === 'USEC' ? 'selected' : ''}>USEC</option><option value="BEAR" ${curFaction === 'BEAR' ? 'selected' : ''}>BEAR</option></select> · Всего: ${totalTasks}</div>
+      <div class="page-header compact-header">
+        <div class="header-title-inline">
+          <h1 class="page-title">Квесты</h1>
+          <label class="q-lvl-pill" title="Уровень ЧВК — фильтрует вкладку «Доступные»">
+            <span>Ур.</span>
+            <input class="q-lvl-input mono" id="q-player-level" type="number" min="1" max="79" value="${Number(state.settings.playerLevel || 1)}" />
+          </label>
+          <select class="select q-faction-pill" id="q-faction" title="Фракция ЧВК">
+            <option value="" ${!curFaction ? 'selected' : ''}>Любая</option>
+            <option value="USEC" ${curFaction === 'USEC' ? 'selected' : ''}>USEC</option>
+            <option value="BEAR" ${curFaction === 'BEAR' ? 'selected' : ''}>BEAR</option>
+          </select>
+          <span class="header-count-muted mono"><b id="q-sub-active">${state.progress.activeTasks.length}</b> акт · <b id="q-sub-done">${state.progress.completedTasks.length}</b> сд</span>
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <div class="header-right-inline">
           ${buildScreenSyncPillHtml()}
           <div class="pill-tabs" id="q-sub-tabs">
-            <button class="pill-tab ${qSubView === 'quests' ? 'active' : ''}" data-sv="quests">Квесты</button>
-            <button class="pill-tab ${qSubView === 'extras' ? 'active' : ''}" data-sv="extras">Ачивки и Престиж</button>
-            ${hasSeason ? `<button class="pill-tab ${qSubView === 'season' ? 'active' : ''}" data-sv="season">Сезонные перки</button>` : ''}
+            <button type="button" class="pill-tab ${qSubView === 'quests' ? 'active' : ''}" data-sv="quests">Квесты</button>
+            <button type="button" class="pill-tab ${qSubView === 'extras' ? 'active' : ''}" data-sv="extras">Ачивки</button>
+            ${hasSeason ? `<button type="button" class="pill-tab ${qSubView === 'season' ? 'active' : ''}" data-sv="season">Сезон</button>` : ''}
           </div>
-          <button class="btn sm" id="q-scan-logs" title="Ловит только новые события из логов EFT (взятие/сдача во время игры)">Логи (новые)</button>
-          <button class="btn danger sm" id="q-clear-all">Сброс</button>
+          <button type="button" class="btn sm ghost" id="q-scan-logs" title="Проверить новые события из логов EFT">Логи</button>
+          <button type="button" class="btn sm ghost subtle-danger" id="q-clear-all" title="Сбросить прогресс квестов текущего режима">Сброс</button>
         </div>
       </div>
       <div id="ss-preview-mount">${buildScreenSyncPreviewHtml()}</div>
@@ -962,7 +1043,7 @@ export function renderQuests(container, navTo) {
         <div class="qs-options-grid">
           <div class="qs-opt">
             <div class="qs-opt-title">1. Авто-подхват с экрана EFT</div>
-            <div class="qs-opt-desc">Откройте вкладку «Задачи» в игре — OCR сам считает квесты (работает в ОЗУ, Borderless).</div>
+            <div class="qs-opt-desc">Откройте вкладку «Задачи» в игре — помощник сам считает квесты прямо с экрана.</div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:auto">
               <button type="button" class="btn sm primary" id="qs-opt-autosync">${state.settings.autoScreenSyncEnabled ? `Сканировать сейчас (${escapeHtml(state.settings.hotkeys?.screenSync || 'F6')})` : 'Включить авто-подхват'}</button>
             </div>
@@ -1334,7 +1415,7 @@ function renderExtrasView(mount) {
               ${ic ? `<img src="${escapeHtml(ic)}" alt="" onerror="this.style.visibility='hidden'" />` : ''}
               <div>
                 <div style="font-weight:700;font-size:12.5px">${escapeHtml(p.name || `Престиж ${p.lvl || ''}`)}</div>
-                <div class="mono" style="font-size:10px;color:var(--brass)">Уровень ${p.lvl ?? '—'}</div>
+                <div class="mono" style="font-size:11.5px;color:var(--brass)">Уровень ${p.lvl ?? '—'}</div>
               </div>
             </div>`;
           }).join('')}
@@ -1406,7 +1487,7 @@ function renderSeasonPerksView(mount) {
                 ${ic ? `<img src="${escapeHtml(ic)}" alt="" style="width:36px;height:36px;object-fit:contain" onerror="this.style.visibility='hidden'" />` : ''}
                 <div style="flex:1">
                   <div class="quest-title">${escapeHtml(pk.name || pk.id)}</div>
-                  <div class="mono" style="font-size:10px;color:var(--brass)">Стоимость: ${pk.cost || 1} очк.${excl.length ? ` · Взаимоискл.: ${excl.length}` : ''}</div>
+                  <div class="mono" style="font-size:11.5px;color:var(--brass)">Стоимость: ${pk.cost || 1} очк.${excl.length ? ` · Взаимоискл.: ${excl.length}` : ''}</div>
                 </div>
                 <span class="tag ${on ? 'done' : ''}">${on ? 'ВЫБРАН' : 'ВЫБРАТЬ'}</span>
               </div>
@@ -1420,7 +1501,7 @@ function renderSeasonPerksView(mount) {
     <div class="card" style="margin-bottom:14px;display:flex;gap:14px;align-items:center;flex-wrap:wrap">
       ${poster ? `<img src="${escapeHtml(poster)}" alt="" style="width:120px;height:72px;object-fit:cover;border-radius:6px;border:1px solid var(--line)" />` : ''}
       <div style="flex:1">
-        <div style="font-family:'Oswald',sans-serif;font-size:20px;color:var(--brass-strong)">${escapeHtml(s.name || 'Сезон')}</div>
+        <div style="font-family:'Inter',sans-serif;font-weight:700;font-size:20px;color:var(--accent-strong)">${escapeHtml(s.name || 'Сезон')}</div>
         <div class="mono" style="font-size:11px;color:var(--text-muted)">${s.start ? escapeHtml(formatDateRu(s.start)) : '—'} → ${s.end ? escapeHtml(formatDateRu(s.end)) : '—'}</div>
       </div>
       <div style="text-align:right">
@@ -1467,7 +1548,7 @@ export function renderKappa(container) {
     <div class="page">
       <div class="page-header">
         <div>
-          <h1 class="page-title">ПУТЬ К <span>КАППЕ</span></h1>
+          <h1 class="page-title">Путь к Каппе</h1>
           <div class="page-sub">Предметы для квеста «Коллекционер» (требуется статус <b>Найдено в рейде</b>)</div>
         </div>
         <div class="pill-tabs" id="kp-tabs">
@@ -1510,7 +1591,7 @@ export function renderKappa(container) {
         <div class="kappa-card ${f ? 'found' : ''}" data-id="${escapeHtml(id)}">
           ${iconSrc ? `<img src="${escapeHtml(iconSrc)}" alt="" loading="lazy" onerror="this.style.opacity='0.15'" />` : ''}
           <div class="kappa-name">${escapeHtml(it.n)}</div>
-          <div class="mono" style="font-size:10px;color:var(--text-dim)">${formatRub(it.p)}</div>
+          <div class="mono" style="font-size:11.5px;color:var(--text-dim)">${formatRub(it.p)}</div>
         </div>`;
     }).join('');
     grid.querySelectorAll('.kappa-card').forEach((card) => {
@@ -1572,8 +1653,8 @@ export function renderBosses(container, navTo) {
     <div class="page">
       <div class="page-header">
         <div>
-          <h1 class="page-title">БОССЫ <span>3D И ТАКТИКА</span></h1>
-          <div class="page-sub">11 3D-моделей + особые враги (Лабиринт, Сектанты, Отступники, Рейдеры) · Актуальные шансы спавна</div>
+          <h1 class="page-title">Боссы и тактика</h1>
+          <div class="page-sub">11 персонажей + особые враги · Актуальные шансы спавна</div>
         </div>
         ${goon ? `<button class="btn brass" id="bs-goon-btn">Головорезы сейчас: ${escapeHtml(goonMapObj?.name || goon.map || goon.mapNorm)}${formatAgo(goon.timestamp) ? ` (${escapeHtml(formatAgo(goon.timestamp))})` : ''}</button>` : ''}
       </div>
@@ -1591,7 +1672,7 @@ export function renderBosses(container, navTo) {
                 <div class="boss-name">${escapeHtml(getBossNameRu(mob))}</div>
                 <div class="boss-head-right">
                   <div class="boss-hp">${info.hp} HP</div>
-                  ${mascotId ? `<button class="btn sm boss-mascot-btn ${isMascotActive ? 'brass active' : ''}" data-set-mascot="${escapeHtml(mascotId)}" aria-pressed="${isMascotActive ? 'true' : 'false'}" title="${isMascotActive ? 'Сейчас выбран маскотом в левом верхнем углу' : 'Поставить маскотом в левый верхний угол'}">${isMascotActive ? 'Активен' : 'В угол'}</button>` : ''}
+                  ${mascotId ? `<button class="btn sm boss-mascot-btn ${isMascotActive && state.settings.showBossMascot ? 'accent active' : ''}" data-set-mascot="${escapeHtml(mascotId)}" aria-pressed="${isMascotActive && state.settings.showBossMascot ? 'true' : 'false'}" title="${isMascotActive && state.settings.showBossMascot ? 'Сейчас показан на главном экране' : 'Показать виджетом на главном экране «Сегодня»'}">${isMascotActive && state.settings.showBossMascot ? 'На главном' : 'На главный экран'}</button>` : ''}
                 </div>
               </div>
               ${isGoon ? `<div class="tag danger" style="align-self:flex-start">Репорт: ${escapeHtml(goonMapObj?.name || goon.map)}${formatAgo(goon.timestamp) ? ` · ${escapeHtml(formatAgo(goon.timestamp))}` : ''}</div>` : ''}
@@ -1616,11 +1697,12 @@ export function renderBosses(container, navTo) {
 
   const syncMascotButtons = () => {
     const activeId = state.settings.bossMascotId;
+    const shown = state.settings.showBossMascot === true;
     container.querySelectorAll('[data-set-mascot]').forEach((b) => {
-      const on = b.dataset.setMascot === activeId;
-      b.classList.toggle('brass', on);
+      const on = shown && b.dataset.setMascot === activeId;
+      b.classList.toggle('accent', on);
       b.classList.toggle('active', on);
-      b.textContent = on ? 'Активен' : 'В угол';
+      b.textContent = on ? 'На главном' : 'На главный экран';
       b.setAttribute('aria-pressed', on ? 'true' : 'false');
       b.closest('.boss-card')?.classList.toggle('mascot-active', on);
     });
@@ -1641,7 +1723,15 @@ export function renderBosses(container, navTo) {
 
   container.querySelectorAll('[data-set-mascot]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      state.settings.bossMascotId = btn.dataset.setMascot;
+      const id = btn.dataset.setMascot;
+      if (state.settings.showBossMascot && state.settings.bossMascotId === id) {
+        state.settings.showBossMascot = false;
+        toast('Компаньон убран с главного экрана', 'info', 1800);
+      } else {
+        state.settings.bossMascotId = id;
+        state.settings.showBossMascot = true;
+        toast('Компаньон добавлен на экран «Сегодня»', 'ok', 2000);
+      }
       saveSettingsNow();
       window.dispatchEvent(new CustomEvent('raidcmd:mascots'));
       syncMascotButtons();
@@ -1652,11 +1742,12 @@ export function renderBosses(container, navTo) {
     window.__viewsMascotSyncBound = true;
     window.addEventListener('raidcmd:mascots', () => {
       const activeId = state.settings.bossMascotId;
+      const shown = state.settings.showBossMascot === true;
       document.querySelectorAll('[data-set-mascot]').forEach((b) => {
-        const on = b.dataset.setMascot === activeId;
-        b.classList.toggle('brass', on);
+        const on = shown && b.dataset.setMascot === activeId;
+        b.classList.toggle('accent', on);
         b.classList.toggle('active', on);
-        b.textContent = on ? 'Активен' : 'В угол';
+        b.textContent = on ? 'На главном' : 'На главный экран';
         b.setAttribute('aria-pressed', on ? 'true' : 'false');
         b.closest('.boss-card')?.classList.toggle('mascot-active', on);
       });
@@ -1690,7 +1781,7 @@ export function renderItems(container) {
     <div class="page">
       <div class="page-header">
         <div>
-          <h1 class="page-title">БАРАХОЛКА <span>И ЦЕНЫ</span></h1>
+          <h1 class="page-title">Барахолка и цены</h1>
           <div class="page-sub">${Object.keys(state.itemsById).length.toLocaleString('ru-RU')} предметов · Бартеры: ${(state.barters || []).length} · Кликните по предмету для графика цен за 7/30 дн.</div>
         </div>
         <div class="pill-tabs" id="it-tabs">
@@ -1779,7 +1870,7 @@ export function renderItems(container) {
           <td class="mono" style="color:var(--brass-strong);font-weight:600">${formatRub(it.p)}</td>
           <td class="mono" style="color:var(--text-muted)">${formatRub(it.p24)}</td>
           <td class="mono" style="color:${chColor}">${ch > 0 ? '+' : ''}${ch}%</td>
-          <td><span class="mono">${formatRub(it.t)}</span> <span style="font-size:10.5px;color:var(--text-dim)">${escapeHtml(traderName)}</span></td>
+          <td><span class="mono">${formatRub(it.t)}</span> <span style="font-size:11.5px;color:var(--text-dim)">${escapeHtml(traderName)}</span></td>
           <td class="mono" style="color:var(--text-muted)">${formatRub(it.bp0)}</td>
           <td class="mono">${formatRub(it.slot)}</td>
         </tr>`;
@@ -1865,7 +1956,7 @@ function renderBartersTab(body) {
               ${ic ? `<img src="${escapeHtml(ic)}" loading="lazy" alt="" onerror="this.style.visibility='hidden'" />` : ''}
               <div>
                 <div style="font-weight:600">${escapeHtml(r.offIt?.n || r.b.off?.id)}${r.offCount > 1 ? ` ×${r.offCount}` : ''}</div>
-                ${r.b.task ? `<div style="font-size:10px;color:var(--amber)">Треб. квест</div>` : ''}
+                ${r.b.task ? `<div style="font-size:11.5px;color:var(--amber)">Треб. квест</div>` : ''}
               </div>
             </div>
           </td>
@@ -1970,7 +2061,7 @@ function renderKeysTab(body) {
               ${ic ? `<img src="${escapeHtml(ic)}" loading="lazy" alt="" onerror="this.style.visibility='hidden'" />` : ''}
               <div>
                 <div style="font-weight:600">${escapeHtml(r.it.n)}</div>
-                <div style="font-size:10.5px;color:var(--text-dim)">${escapeHtml(r.it.s || '')}</div>
+                <div style="font-size:11.5px;color:var(--text-dim)">${escapeHtml(r.it.s || '')}</div>
               </div>
             </div>
           </td>
@@ -2011,7 +2102,7 @@ export function renderHideout(container) {
     <div class="page">
       <div class="page-header">
         <div>
-          <h1 class="page-title">УБЕЖИЩЕ <span>И ПРОИЗВОДСТВО</span></h1>
+          <h1 class="page-title">Убежище</h1>
           <div class="page-sub">Уровни модулей, прибыльность крафтов (₽/час) и калькулятор Круга сектантов</div>
         </div>
         <div class="pill-tabs" id="hd-tabs">
@@ -2059,12 +2150,12 @@ export function renderHideout(container) {
               <div style="margin-top:10px;padding-top:8px;border-top:1px dashed var(--line);font-size:11.5px">
                 <div style="display:flex;justify-content:space-between;color:var(--brass);margin-bottom:4px">
                   <span>На ур. ${next.level}:</span>
-                  ${next.time ? `<span class="mono" style="font-size:10px;color:var(--text-dim)">⏱ ${escapeHtml(formatDuration(next.time))}</span>` : ''}
+                  ${next.time ? `<span class="mono" style="font-size:11.5px;color:var(--text-dim)">⏱ ${escapeHtml(formatDuration(next.time))}</span>` : ''}
                 </div>
                 ${(next.items || []).map((ir) => {
                   const it = state.itemsById[ir.item];
                   return `<div style="display:flex;justify-content:space-between;gap:8px;color:var(--text-muted)">
-                    <span>${escapeHtml(it?.n || ir.item)}${ir.fir ? ' <span style="color:var(--amber);font-size:10px">[FIR]</span>' : ''}</span>
+                    <span>${escapeHtml(it?.n || ir.item)}${ir.fir ? ' <span style="color:var(--amber);font-size:11.5px">[FIR]</span>' : ''}</span>
                     <span class="mono">×${ir.count}</span>
                   </div>`;
                 }).join('') || '<span style="color:var(--text-dim)">Предметы не требуются</span>'}
@@ -2076,7 +2167,7 @@ export function renderHideout(container) {
                       return `<span class="tag">${escapeHtml(sName)} ${r.level}</span>`;
                     }).join('')}
                   </div>` : ''}
-                ${bonuses.length ? `<div style="margin-top:6px;font-size:10.5px;color:#8fd4a4">${bonuses.map((b) => escapeHtml(typeof b === 'string' ? b : (b.name || b.type || ''))).join(' · ')}</div>` : ''}
+                ${bonuses.length ? `<div style="margin-top:6px;font-size:11.5px;color:#8fd4a4">${bonuses.map((b) => escapeHtml(typeof b === 'string' ? b : (b.name || b.type || ''))).join(' · ')}</div>` : ''}
               </div>` : '<div style="margin-top:8px;font-size:11.5px;color:var(--green)">Максимальный уровень</div>'}
           </div>`;
       }).join('') || '<div class="empty-state"><h3>Нет данных по убежищу</h3><p>Нажмите «База» вверху для синхронизации.</p></div>'}
@@ -2169,7 +2260,7 @@ function renderCraftsTab(body) {
               ${ic ? `<img src="${escapeHtml(ic)}" loading="lazy" alt="" onerror="this.style.visibility='hidden'" />` : ''}
               <div>
                 <div style="font-weight:600">${escapeHtml(r.prodIt?.n || r.c.prod?.id)}${r.prodCount > 1 ? ` ×${r.prodCount}` : ''}</div>
-                <div style="font-size:10px;color:var(--text-dim)">${escapeHtml(r.reqNames.slice(0, 3).join(', '))}${r.reqNames.length > 3 ? '…' : ''}</div>
+                <div style="font-size:11.5px;color:var(--text-dim)">${escapeHtml(r.reqNames.slice(0, 3).join(', '))}${r.reqNames.length > 3 ? '…' : ''}</div>
               </div>
             </div>
           </td>
@@ -2225,87 +2316,88 @@ export function renderSquad(container, navTo) {
     <div class="page">
       <div class="page-header">
         <div>
-          <h1 class="page-title">ЖИВОЙ ОТРЯД <span>И СОВПАДЕНИЯ</span></h1>
-          <div class="page-sub">Метки друзей на карте в реальном времени (шифрование AES-256) + офлайн-сравнение квестов</div>
+          <h1 class="page-title">Комната с друзьями</h1>
+          <div class="page-sub">Метки и пинги Shift+Клик на карте в реальном времени · шифрование прямо на ПК</div>
         </div>
         <span class="tag ${badgeCls}">${badgeText}</span>
       </div>
 
       <div class="card" style="margin-bottom:16px">
         <div class="card-title">
-          <span>КОМНАТА ПО КОДУ (БЕЗ RADMIN, VPN И СВОЕГО СЕРВЕРА)</span>
-          <span class="tag ${badgeCls}">${state.squadConnecting ? 'ПОДКЛЮЧЕНИЕ...' : state.squadLive?.connected ? (state.squadLive.mode === 'cloud' ? '🔒 AES-256 · ОНЛАЙН' : 'LAN · ОНЛАЙН') : 'НЕ ПОДКЛЮЧЕНО'}</span>
+          <span>Совместный рейд</span>
+          <span class="tag ${badgeCls}">${state.squadConnecting ? 'Подключение...' : state.squadLive?.connected ? (state.squadLive.mode === 'cloud' ? 'AES-256 · Онлайн' : 'LAN · Онлайн') : 'Не подключено'}</span>
         </div>
         <div class="settings-grid">
           <div>
-            <p style="font-size:12px;color:var(--text-muted);margin-bottom:10px;line-height:1.45">
-              Нажми <b>«Создать комнату»</b> и скинь код другу в Discord/Telegram. Координаты, ники и квесты шифруются <b>AES-256-GCM</b> прямо на вашем ПК ключом из кода. На карте <b>Shift+Клик</b> открывает быстрое меню пингов!
+            <p style="font-size:13px;color:var(--text-muted);margin-bottom:12px;line-height:1.5">
+              Создайте комнату и отправьте код другу. Координаты, ники и квесты шифруются локально ключом из кода.
             </p>
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-              <button class="btn primary" id="sq-cloud-create" ${state.squadConnecting ? 'disabled' : ''}>Создать комнату</button>
-              ${state.squadLive?.connected ? `<button class="btn" id="sq-copy-room">Скопировать код комнаты</button><button class="btn danger sm" id="sq-leave">Выйти</button>` : ''}
+              <button type="button" class="btn primary" id="sq-cloud-create" ${state.squadConnecting ? 'disabled' : ''}>Создать комнату</button>
+              ${state.squadLive?.connected ? `<button type="button" class="btn" id="sq-copy-room">Скопировать код</button><button type="button" class="btn danger sm" id="sq-leave">Выйти</button>` : ''}
             </div>
             ${state.squadLive?.connected && state.squadLive?.roomCode ? `
-              <div style="margin-top:10px;padding:8px 12px;border-radius:6px;background:var(--bg-elevated);border:1px solid var(--brass);display:inline-flex;align-items:center;gap:10px">
-                <span style="font-size:11px;color:var(--text-muted)">КОД КОМНАТЫ:</span>
-                <b class="mono" style="font-size:16px;color:var(--brass-strong);letter-spacing:0.08em">${escapeHtml(state.squadLive.roomCode)}</b>
+              <div class="squad-code-box">
+                <span class="squad-code-label">Код комнаты</span>
+                <b class="mono squad-code-val">${escapeHtml(state.squadLive.roomCode)}</b>
               </div>` : ''}
           </div>
           <div>
             <div class="field" style="margin-bottom:8px">
-              <label>Вступить по коду друга (сторонний софт не нужен)</label>
+              <label>Ввести код друга</label>
               <div class="field-row">
-                <input class="input mono" id="sq-cloud-code" placeholder="Например: K9X2-M4QP-7V3R" value="${state.squadLive?.mode === 'cloud' ? escapeHtml(state.squadLive.roomCode || '') : ''}" />
-                <button class="btn primary" id="sq-cloud-join" ${state.squadConnecting ? 'disabled' : ''}>Войти</button>
+                <input class="input mono" id="sq-cloud-code" placeholder="K9X2-M4QP-7V3R" value="${state.squadLive?.mode === 'cloud' ? escapeHtml(state.squadLive.roomCode || '') : ''}" />
+                <button type="button" class="btn primary" id="sq-cloud-join" ${state.squadConnecting ? 'disabled' : ''}>Войти</button>
               </div>
             </div>
-            <details style="margin-top:8px;font-size:11.5px;color:var(--text-dim)">
-              <summary style="cursor:pointer;color:var(--text-muted)">Расширенный режим (LAN / свой WebSocket relay)</summary>
-              <div style="margin-top:8px;display:flex;flex-direction:column;gap:6px">
-                <button class="btn sm" id="sq-host" style="align-self:flex-start">Запустить LAN-хост (порт ${state.settings.squadPort || 47651})</button>
-                <input class="input mono" id="sq-ws-url" placeholder="ws://192.168.1.50:47651/ws или wss://...workers.dev/ws" value="${escapeHtml(state.settings.squadRelayUrl || '')}" />
-                <div class="field-row">
-                  <input class="input mono" id="sq-ws-room" placeholder="Код комнаты (ABCD-1234)" />
-                  <button class="btn sm" id="sq-join">Войти по ws://</button>
-                </div>
-                ${state.squadLive?.shareUrls?.length ? `<div class="mono" style="font-size:10.5px;color:var(--brass)">${state.squadLive.shareUrls.map((u) => escapeHtml(u)).join('<br/>')}</div>` : ''}
-              </div>
-            </details>
           </div>
         </div>
         ${Object.keys(state.squadPeers || {}).length ? `
-          <div style="margin-top:10px;padding-top:8px;border-top:1px dashed var(--line);display:flex;flex-wrap:wrap;gap:6px">
+          <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;gap:6px">
             ${Object.values(state.squadPeers).map((p) => `<span class="tag active">● ${escapeHtml(p.nickname || 'Боец')} (${escapeHtml(p.map || '—')})</span>`).join('')}
           </div>` : ''}
       </div>
 
-      <div class="settings-grid" style="margin-bottom:16px">
-        <div class="card">
-          <div class="card-title"><span>ВАШ RC1-КОД КВЕСТОВ</span></div>
-          <p style="font-size:12px;color:var(--text-muted);margin-bottom:8px">Скопируйте RC1-код и отправьте другу для офлайн-сравнения квестов:</p>
-          <textarea class="textarea" rows="3" readonly id="sq-my-code">${escapeHtml(myCode)}</textarea>
-          <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
-            <button class="btn primary" id="sq-copy">Скопировать RC1-код</button>
-            <button class="btn" id="sq-briefing">Копировать брифинг для Discord</button>
+      <details class="card ss-details-card" style="margin-bottom:16px">
+        <summary class="card-details-summary">Дополнительно · LAN-сервер и офлайн-код (RC1)</summary>
+        <div style="padding-top:12px;display:flex;flex-direction:column;gap:14px">
+          <div class="settings-grid">
+            <div style="display:flex;flex-direction:column;gap:8px">
+              <div style="font-size:13px;font-weight:600">Ваш офлайн-код квестов (RC1)</div>
+              <textarea class="textarea" rows="3" readonly id="sq-my-code">${escapeHtml(myCode)}</textarea>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button type="button" class="btn sm primary" id="sq-copy">Скопировать RC1-код</button>
+                <button type="button" class="btn sm" id="sq-briefing">Брифинг для Discord</button>
+              </div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:8px">
+              <div style="font-size:13px;font-weight:600">Добавить друга по RC1-коду</div>
+              <textarea class="textarea" rows="3" id="sq-friend-code" placeholder="Вставьте код RC1:... от друга"></textarea>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button type="button" class="btn sm primary" id="sq-add">Добавить</button>
+                <button type="button" class="btn sm danger" id="sq-clear">Очистить</button>
+              </div>
+              ${state.squadMembers.length ? `
+                <div style="display:flex;flex-wrap:wrap;gap:6px">
+                  ${state.squadMembers.map((m, i) => `<span class="tag active">${escapeHtml(m.n)} (${m.a?.length || 0}) <b style="cursor:pointer;margin-left:4px" data-del-sq="${i}">×</b></span>`).join('')}
+                </div>` : ''}
+            </div>
+          </div>
+          <div style="border-top:1px solid var(--border);padding-top:12px;display:flex;flex-direction:column;gap:8px">
+            <div style="font-size:13px;font-weight:600">Локальный LAN / свой WebSocket relay</div>
+            <div class="field-row" style="flex-wrap:wrap">
+              <button type="button" class="btn sm" id="sq-host">Запустить LAN-хост (порт ${state.settings.squadPort || 47651})</button>
+              <input class="input mono" id="sq-ws-url" placeholder="ws://192.168.1.50:47651/ws" value="${escapeHtml(state.settings.squadRelayUrl || '')}" style="min-width:220px" />
+              <input class="input mono" id="sq-ws-room" placeholder="ABCD-1234" style="max-width:140px" />
+              <button type="button" class="btn sm" id="sq-join">Войти по ws://</button>
+            </div>
+            ${state.squadLive?.shareUrls?.length ? `<div class="mono" style="font-size:11.5px;color:var(--accent-strong)">${state.squadLive.shareUrls.map((u) => escapeHtml(u)).join('<br/>')}</div>` : ''}
           </div>
         </div>
-
-        <div class="card">
-          <div class="card-title"><span>ДОБАВИТЬ ДРУГА</span></div>
-          <textarea class="textarea" rows="3" id="sq-friend-code" placeholder="Вставьте код RC1:... от друга"></textarea>
-          <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
-            <button class="btn primary" id="sq-add">Добавить в отряд</button>
-            <button class="btn danger sm" id="sq-clear">Очистить список</button>
-          </div>
-          ${state.squadMembers.length ? `
-            <div style="margin-top:10px;display:flex;flex-wrap:wrap;gap:6px">
-              ${state.squadMembers.map((m, i) => `<span class="tag active">${escapeHtml(m.n)} (${m.a?.length || 0}) <b style="cursor:pointer;margin-left:4px" data-del-sq="${i}">×</b></span>`).join('')}
-            </div>` : ''}
-        </div>
-      </div>
+      </details>
 
       <div class="card">
-        <div class="card-title"><span>КВЕСТЫ ОТРЯДА ПО КАРТАМ</span></div>
+        <div class="card-title"><span>Общие квесты по картам</span></div>
         ${matrix.length ? `
           <div class="table-scroll">
             <table class="squad-table">
@@ -2319,14 +2411,14 @@ export function renderSquad(container, navTo) {
               <tbody>
                 ${matrix.map((r) => `
                   <tr>
-                    <td><button class="btn sm" data-sq-map="${escapeHtml(r.map.normalizedName)}">${escapeHtml(r.map.name)}</button></td>
+                    <td><button type="button" class="btn sm" data-sq-map="${escapeHtml(r.map.normalizedName)}">${escapeHtml(r.map.name)}</button></td>
                     ${r.memberSets.map((arr) => `<td class="mono">${arr.length}</td>`).join('')}
                     <td>${r.shared.length ? r.shared.map((id) => `<span class="overlap-chip">${escapeHtml(state.tasksById[id]?.name || id)}</span>`).join('') : '<span style="color:var(--text-dim)">—</span>'}</td>
                   </tr>`).join('')}
               </tbody>
             </table>
           </div>
-        ` : `<div class="empty-state"><p>Отметьте свои активные квесты и добавьте код друга, чтобы увидеть, на какой карте выгоднее идти вместе.</p></div>`}
+        ` : `<div class="empty-state"><p>Отметьте свои активные квесты и добавьте друга, чтобы увидеть совпадения по картам.</p></div>`}
       </div>
     </div>
   `;
@@ -2421,263 +2513,295 @@ export function renderSquad(container, navTo) {
   });
 }
 
-// ---------------- 9. SETTINGS ----------------
+// ---------------- 9. SETTINGS (iOS Inset Grouped, max-width 780px) ----------------
 export function renderSettings(container) {
   container.classList.remove('map-mode');
   const s = state.settings;
   const w = state.watchers;
   const upd = state.updateInfo;
-  const hk = s.hotkeys || { ocr: 'F7', overlay: 'F8', clickThrough: 'F9', center: 'F10' };
+  const hk = s.hotkeys || { screenSync: 'F6', ocr: 'F7', overlay: 'F8', clickThrough: 'F9', center: 'F10' };
+  const isLegacyTheme = ['olive', 'multicam', 'metal', 'telnyashka'].includes(s.theme);
 
   container.innerHTML = `
-    <div class="page">
+    <div class="page settings-page">
       <div class="page-header">
         <div>
-          <h1 class="page-title">НАСТРОЙКИ <span>И ПУТИ EFT</span></h1>
-          <div class="page-sub">100% локально · Автосохранение всех параметров · Безопасно для BattlEye · v${escapeHtml(state.appVersion || '0.5.0')}</div>
+          <h1 class="page-title">Настройки</h1>
+          <div class="page-sub">Сохраняется автоматически на этом ПК · v${escapeHtml(state.appVersion || '0.6.0')}</div>
         </div>
       </div>
 
-      <div class="settings-grid">
-        <div class="card">
-          <div class="card-title"><span>ПАПКИ ESCAPE FROM TARKOV</span></div>
-          <div class="field">
-            <label>Папка скриншотов (для позиции по PrintScreen) ${w.screenshotsExists ? '<span class="tag done">НАЙДЕНА</span>' : '<span class="tag danger">НЕ НАЙДЕНА</span>'}</label>
-            <div class="field-row">
-              <input class="input mono" id="st-shot-path" value="${escapeHtml(s.screenshotsPath)}" />
-              <button class="btn" id="st-pick-shot">Обзор</button>
-            </div>
-          </div>
-          <div class="field">
-            <label>Папка логов EFT (для автоопределения карты и квестов) ${w.logsExists ? '<span class="tag done">НАЙДЕНА</span>' : '<span class="tag danger">НЕ НАЙДЕНА</span>'}</label>
-            <div class="field-row">
-              <input class="input mono" id="st-logs-path" value="${escapeHtml(s.logsPath)}" />
-              <button class="btn" id="st-pick-logs">Обзор</button>
-            </div>
-            ${buildLogsActiveMetaHtml(w)}
-            ${buildLogsInstallationsHtml(w, s.logsPath)}
-            <div class="logs-helper-note">Логи EFT записывают только живые события (принятие/сдача квестов, карта, режим) и не хранят уровень ЧВК или уже принятые ранее квесты (<code>push-notifications</code> логирует лишь новые события).</div>
-          </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button class="btn" id="st-autodetect">Найти автоматически</button>
-            <button class="btn" id="st-scan-logs">Просканировать логи</button>
-            <button class="btn" id="st-test-pos">Тест позиции</button>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-title"><span>ПРОФИЛЬ И АВТОМАТИЗАЦИЯ</span></div>
-          <div style="display:grid;grid-template-columns:1fr 92px 116px;gap:8px;margin-bottom:8px">
-            <div class="field" style="margin-bottom:0">
-              <label>Позывной (для отряда)</label>
-              <input class="input" id="st-nick" value="${escapeHtml(s.nickname)}" />
-            </div>
-            <div class="field" style="margin-bottom:0">
-              <label>Уровень ЧВК</label>
-              <input class="input mono" id="st-lvl" type="number" min="1" max="79" value="${Number(s.playerLevel || 1)}" />
-            </div>
-            <div class="field" style="margin-bottom:0">
-              <label>Фракция ЧВК</label>
-              <select class="select" id="st-faction">
-                <option value="" ${!s.pmcFaction ? 'selected' : ''}>Любая</option>
-                <option value="USEC" ${String(s.pmcFaction || '').toUpperCase() === 'USEC' ? 'selected' : ''}>USEC</option>
-                <option value="BEAR" ${String(s.pmcFaction || '').toUpperCase() === 'BEAR' ? 'selected' : ''}>BEAR</option>
-              </select>
-            </div>
-          </div>
-          <div class="switch-row">
-            <span>Автоудалять скриншот после чтения позиции</span>
-            <input type="checkbox" id="st-autodel" ${s.autoDeleteScreenshots ? 'checked' : ''} />
-          </div>
-          <div class="switch-row">
-            <span>Автопереключение карты при старте рейда</span>
-            <input type="checkbox" id="st-automap" ${s.autoSwitchMap ? 'checked' : ''} />
-          </div>
-          <div class="switch-row">
-            <span>Автопереключение этажа по высоте (Y)</span>
-            <input type="checkbox" id="st-autofloor" ${s.autoSwitchFloor ? 'checked' : ''} />
-          </div>
-          <div class="switch-row">
-            <span>Автопереключение режима (PvP/PvE/Сезон) из логов</span>
-            <input type="checkbox" id="st-automode" ${s.autoSwitchMode ? 'checked' : ''} />
-          </div>
-          <div class="switch-row">
-            <span>Автосинхронизация квестов из живых логов</span>
-            <input type="checkbox" id="st-autosync" ${s.autoSyncQuestsFromLogs ? 'checked' : ''} />
-          </div>
-          <div class="switch-row">
-            <span>Карточка предмета по клавише F7 (Windows OCR)</span>
-            <input type="checkbox" id="st-ocr-en" ${s.enableOcrHotkey ? 'checked' : ''} />
-          </div>
-          <div class="switch-row">
-            <span>Звуковые радио-пинги и таймер Круга сектантов</span>
-            <input type="checkbox" id="st-sound-pings" ${s.soundPingsEnabled !== false ? 'checked' : ''} />
-          </div>
-          <div class="switch-row">
-            <span>Автообновление базы tarkov.dev при каждом запуске</span>
-            <input type="checkbox" id="st-autosync-start" ${s.autoSyncDataOnStart !== false ? 'checked' : ''} />
-          </div>
-          <div style="font-size:11px;color:var(--green);margin-top:6px">${escapeHtml(state.ocrStatus || '')}</div>
-          <div class="field-row" style="margin-top:8px">
-            <input class="input" id="st-ocr-test-txt" placeholder="Тест карточки (напр. Ледоруб, LEDX)" />
-            <button class="btn sm" id="st-ocr-test-btn">Тест F7</button>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-title"><span>3D-БОСС И ТАНЦУЮЩИЙ МАСКОТ</span></div>
-          <div class="field">
-            <label>Персонаж в левом верхнем углу (следит за курсором)</label>
-            <select class="select" id="st-boss-mascot">
-              <option value="tagilla" ${s.bossMascotId === 'tagilla' ? 'selected' : ''}>Тагилла (3D)</option>
-              <option value="killa" ${s.bossMascotId === 'killa' ? 'selected' : ''}>Килла (3D)</option>
-              <option value="shturman" ${s.bossMascotId === 'shturman' ? 'selected' : ''}>Штурман (3D)</option>
-              <option value="reshala" ${s.bossMascotId === 'reshala' ? 'selected' : ''}>Решала (3D)</option>
-              <option value="glukhar" ${s.bossMascotId === 'glukhar' ? 'selected' : ''}>Глухарь (3D)</option>
-              <option value="sanitar" ${s.bossMascotId === 'sanitar' ? 'selected' : ''}>Санитар (3D)</option>
-              <option value="kaban" ${s.bossMascotId === 'kaban' ? 'selected' : ''}>Кабан (3D)</option>
-              <option value="zryachiy" ${s.bossMascotId === 'zryachiy' ? 'selected' : ''}>Зрячий (3D)</option>
-              <option value="kollontay" ${s.bossMascotId === 'kollontay' ? 'selected' : ''}>Коллонтай (3D)</option>
-              <option value="partisan" ${s.bossMascotId === 'partisan' ? 'selected' : ''}>Партизан (3D)</option>
-              <option value="knight" ${s.bossMascotId === 'knight' ? 'selected' : ''}>Найт (3D)</option>
-              <option value="anime" ${s.bossMascotId === 'anime' ? 'selected' : ''}>Аниме-чиби</option>
-              <option value="off" ${s.bossMascotId === 'off' ? 'selected' : ''}>Выключить</option>
-            </select>
-          </div>
-          <div class="switch-row">
-            <span>Показывать танцующего маскота в сайдбаре</span>
-            <input type="checkbox" id="st-dance-on" ${s.showDancingMascot ? 'checked' : ''} />
-          </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
-            <button class="btn sm" id="st-pick-gif">Загрузить свой GIF</button>
-            <button class="btn sm" id="st-reset-gif">Вернуть стандартный</button>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-title"><span>ТЕМА И ПАЛИТРА ФОНА</span></div>
-          <div class="theme-grid" style="margin-bottom:14px">
-            ${themeBtn('olive', 'Олива (базовая)', '#c4a665')}
-            ${themeBtn('multicam', 'Чёрный мультикам', '#d4b26a')}
-            ${themeBtn('metal', 'Металл', '#89b4d4')}
-            ${themeBtn('telnyashka', 'Тельняшка', '#6cc2e8')}
-          </div>
-          <div style="font-size:11.5px;color:var(--text-muted);margin-bottom:7px;font-weight:500">Цвет фона (авто-контраст текста для светлых оттенков):</div>
-          <div class="bg-palette-grid" id="st-bg-presets">
-            ${NEUTRAL_BG_PRESETS.map((pr) => `<button class="bg-swatch ${(s.customBgColor || '').toLowerCase() === pr.hex ? 'active' : ''}" data-bg="${pr.hex}" style="background:${pr.hex}" title="${pr.hex}">${pr.name}</button>`).join('')}
-          </div>
-          <div class="bg-picker-row">
-            <input type="color" id="st-bg-picker" value="${/^#[0-9a-f]{6}$/i.test(s.customBgColor || '') ? s.customBgColor : '#0a0f0c'}" />
-            <span class="mono" id="st-bg-hex" style="font-size:11.5px;color:var(--text-muted)">${s.customBgColor ? escapeHtml(s.customBgColor) : 'По умолчанию (из темы)'}</span>
-            <button class="btn sm" id="st-bg-reset" style="margin-left:auto">Сбросить</button>
-          </div>
-        </div>
-
-        <div class="card" id="st-screen-sync-card">
-          <div class="card-title"><span>АВТО-КВЕСТЫ С ЭКРАНА EFT</span></div>
-          <div class="switch-row">
-            <span>Автоматически подхватывать мои квесты и уровень</span>
-            <input type="checkbox" id="st-screen-sync" ${s.autoScreenSyncEnabled === true ? 'checked' : ''} />
-          </div>
-          <div class="screen-sync-status" id="st-ss-live-status">${buildScreenSyncLiveStatusHtml(state.screenSync)}</div>
-          <div id="st-ss-warn-box">${buildScreenSyncWarnHtml(state.screenSync)}</div>
-          <div class="screen-sync-actions">
-            <button type="button" class="btn primary sm" id="st-ss-trigger">Сканировать (3 сек / ${escapeHtml(hk.screenSync || 'F6')})</button>
-            <button type="button" class="btn sm" id="st-ss-paste" title="Можно также просто нажать Ctrl+V со скриншотом в буфере обмена">Вставить скрин (Ctrl+V)</button>
-            <input type="file" id="st-ss-file" accept="image/*" class="hidden" />
-            <button type="button" class="btn sm${state.screenSync?.canUndo ? '' : ' hidden'}" id="st-ss-undo" title="${escapeHtml(state.screenSync?.undoSummary ? `Отменить: ${state.screenSync.undoSummary}` : 'Нет изменений для отката')}">↺ Отменить последний синк</button>
-          </div>
-          <details class="ss-details" id="st-ss-details" ${ssDetailsOpen ? 'open' : ''}>
-            <summary>Подробности, приватность и диагностика</summary>
-            <div class="ss-details-body">
-              <div class="switch-row sub">
-                <span>Считывать уровень ЧВК («Персонаж → Общее»)</span>
-                <input type="checkbox" id="st-ss-level" ${s.screenSyncLevel !== false ? 'checked' : ''} />
+      <div class="ios-settings-stack">
+        <!-- 1. Профиль и режим -->
+        <section class="ios-group">
+          <div class="ios-group-title">Профиль и режим</div>
+          <div class="ios-group-card">
+            <div class="ios-profile-row">
+              <div class="field" style="flex:1;margin:0">
+                <label>Позывной (для отряда)</label>
+                <input class="input" id="st-nick" value="${escapeHtml(s.nickname)}" />
               </div>
-              <div class="switch-row sub">
-                <span>Собирать квесты («Задачи»)</span>
-                <input type="checkbox" id="st-ss-quests" ${s.screenSyncQuests !== false ? 'checked' : ''} />
+              <div class="field" style="width:96px;margin:0">
+                <label>Уровень</label>
+                <input class="input mono" id="st-lvl" type="number" min="1" max="79" value="${Number(s.playerLevel || 1)}" />
               </div>
-              <div class="switch-row sub">
-                <span>Показывать уведомления с кнопкой «Отменить»</span>
-                <input type="checkbox" id="st-ss-toasts" ${s.screenSyncShowToasts !== false ? 'checked' : ''} />
+              <div class="field" style="width:124px;margin:0">
+                <label>Фракция</label>
+                <select class="select" id="st-faction">
+                  <option value="" ${!s.pmcFaction ? 'selected' : ''}>Любая</option>
+                  <option value="USEC" ${String(s.pmcFaction || '').toUpperCase() === 'USEC' ? 'selected' : ''}>USEC</option>
+                  <option value="BEAR" ${String(s.pmcFaction || '').toUpperCase() === 'BEAR' ? 'selected' : ''}>BEAR</option>
+                </select>
               </div>
-              <div class="screen-sync-note">
-                Работает 100% в ОЗУ — скриншоты не сохраняются на диск и никуда не отправляются. Захватывается только активное окно EFT (<code>UnityWndClass</code>), в рейде ставится пауза. Для захвата нужен режим экрана «Без рамок» (Borderless).
+            </div>
+            <div class="switch-row">
+              <span>Переключать режим (PvP / PvE / Сезон) по логам</span>
+              <input type="checkbox" id="st-automode" ${s.autoSwitchMode ? 'checked' : ''} />
+            </div>
+            <div class="switch-row">
+              <span>Обновлять базу карт и цен при запуске</span>
+              <input type="checkbox" id="st-autosync-start" ${s.autoSyncDataOnStart !== false ? 'checked' : ''} />
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. Папки и сканер -->
+        <section class="ios-group">
+          <div class="ios-group-title">Папки и сканер</div>
+          <div class="ios-group-card" id="st-screen-sync-card">
+            <div class="field">
+              <label>Скриншоты игры ${w.screenshotsExists ? '<span class="tag done">Найдено</span>' : '<span class="tag danger">Не найдено</span>'}</label>
+              <div class="field-row">
+                <input class="input mono" id="st-shot-path" value="${escapeHtml(s.screenshotsPath)}" placeholder="Сделайте 1 PrintScreen в игре — папка найдётся сама" />
+                <button type="button" class="btn" id="st-pick-shot">Обзор</button>
               </div>
-              <div class="ss-diag-meta mono" id="st-ss-diag-meta">${buildScreenSyncDiagMetaHtml(state.screenSync)}</div>
-              <div class="ss-raw-wrap">
-                <div class="ss-raw-head">
-                  <span>Последние распознанные строки OCR (до 15)</span>
-                  <button type="button" class="btn sm" id="st-ss-copy-diag">Скопировать диагностику</button>
+            </div>
+            <div class="field">
+              <label>Логи игры ${w.logsExists ? '<span class="tag done">Найдено</span>' : '<span class="tag danger">Не найдено</span>'}</label>
+              <div class="field-row">
+                <input class="input mono" id="st-logs-path" value="${escapeHtml(s.logsPath)}" />
+                <button type="button" class="btn" id="st-pick-logs">Обзор</button>
+              </div>
+              ${buildLogsActiveMetaHtml(w)}
+              ${buildLogsInstallationsHtml(w, s.logsPath)}
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+              <button type="button" class="btn sm" id="st-autodetect">Найти автоматически</button>
+              <button type="button" class="btn sm" id="st-scan-logs">Проверить логи</button>
+              <button type="button" class="btn sm" id="st-test-pos">Тест позиции</button>
+            </div>
+
+            <div class="switch-row">
+              <span>Автоудалять скриншот после чтения позиции</span>
+              <input type="checkbox" id="st-autodel" ${s.autoDeleteScreenshots ? 'checked' : ''} />
+            </div>
+            <div class="switch-row">
+              <span>Переключать карту при входе в рейд</span>
+              <input type="checkbox" id="st-automap" ${s.autoSwitchMap ? 'checked' : ''} />
+            </div>
+            <div class="switch-row">
+              <span>Переключать этаж по высоте (Y)</span>
+              <input type="checkbox" id="st-autofloor" ${s.autoSwitchFloor ? 'checked' : ''} />
+            </div>
+            <div class="switch-row">
+              <span>Подхватывать квесты из свежих логов</span>
+              <input type="checkbox" id="st-autosync" ${s.autoSyncQuestsFromLogs ? 'checked' : ''} />
+            </div>
+            <div class="switch-row">
+              <span>Авто-квесты с экрана игры</span>
+              <input type="checkbox" id="st-screen-sync" ${s.autoScreenSyncEnabled === true ? 'checked' : ''} />
+            </div>
+
+            <div class="screen-sync-status" id="st-ss-live-status">${buildScreenSyncLiveStatusHtml(state.screenSync)}</div>
+            <div id="st-ss-warn-box">${buildScreenSyncWarnHtml(state.screenSync)}</div>
+            <div class="screen-sync-actions">
+              <button type="button" class="btn primary sm" id="st-ss-trigger">Сканировать (3 сек / ${escapeHtml(hk.screenSync || 'F6')})</button>
+              <button type="button" class="btn sm" id="st-ss-paste" title="Можно просто нажать Ctrl+V со скриншотом в буфере обмена">Вставить скрин (Ctrl+V)</button>
+              <input type="file" id="st-ss-file" accept="image/*" class="hidden" />
+              <button type="button" class="btn sm${state.screenSync?.canUndo ? '' : ' hidden'}" id="st-ss-undo" title="${escapeHtml(state.screenSync?.undoSummary ? `Отменить: ${state.screenSync.undoSummary}` : 'Нет изменений для отката')}">↺ Отменить последний скан</button>
+            </div>
+
+            <details class="ss-details" id="st-ss-details" ${ssDetailsOpen ? 'open' : ''}>
+              <summary>Для опытных / Диагностика</summary>
+              <div class="ss-details-body">
+                <div class="logs-helper-note">Логи EFT записывают только живые события (принятие/сдача квестов, карта, режим) и не хранят уровень ЧВК или уже принятые ранее квесты (<code>push-notifications</code> логирует лишь новые события).</div>
+                <div class="switch-row sub">
+                  <span>Считывать уровень ЧВК («Персонаж → Общее»)</span>
+                  <input type="checkbox" id="st-ss-level" ${s.screenSyncLevel !== false ? 'checked' : ''} />
                 </div>
-                <pre class="ss-raw-lines mono" id="st-ss-raw-lines">${escapeHtml(formatRawOcrLines(state.screenSync?.lastOcrLines))}</pre>
+                <div class="switch-row sub">
+                  <span>Собирать квесты («Задачи»)</span>
+                  <input type="checkbox" id="st-ss-quests" ${s.screenSyncQuests !== false ? 'checked' : ''} />
+                </div>
+                <div class="switch-row sub">
+                  <span>Показывать уведомления с кнопкой «Отменить»</span>
+                  <input type="checkbox" id="st-ss-toasts" ${s.screenSyncShowToasts !== false ? 'checked' : ''} />
+                </div>
+                <div class="switch-row sub">
+                  <span>Карточка предмета по клавише ${escapeHtml(hk.ocr || 'F7')} (Windows OCR)</span>
+                  <input type="checkbox" id="st-ocr-en" ${s.enableOcrHotkey ? 'checked' : ''} />
+                </div>
+                <div style="font-size:12px;color:var(--ok);margin-top:2px">${escapeHtml(state.ocrStatus || '')}</div>
+                <div class="field-row" style="margin:4px 0">
+                  <input class="input" id="st-ocr-test-txt" placeholder="Тест карточки (напр. Ледоруб, LEDX)" />
+                  <button type="button" class="btn sm" id="st-ocr-test-btn">Тест ${escapeHtml(hk.ocr || 'F7')}</button>
+                </div>
+                <div class="screen-sync-note">
+                  Работает 100% локально в ОЗУ — скриншоты не сохраняются на диск и никуда не отправляются. Захватывается только активное окно EFT (<code>UnityWndClass</code>), в рейде ставится пауза. Для захвата нужен режим экрана «Без рамок» (Borderless).
+                </div>
+                <div class="ss-diag-meta mono" id="st-ss-diag-meta">${buildScreenSyncDiagMetaHtml(state.screenSync)}</div>
+                <div class="ss-raw-wrap">
+                  <div class="ss-raw-head">
+                    <span>Последние распознанные строки OCR (до 15)</span>
+                    <button type="button" class="btn sm" id="st-ss-copy-diag">Скопировать диагностику</button>
+                  </div>
+                  <pre class="ss-raw-lines mono" id="st-ss-raw-lines">${escapeHtml(formatRawOcrLines(state.screenSync?.lastOcrLines))}</pre>
+                </div>
+              </div>
+            </details>
+          </div>
+        </section>
+
+        <!-- 3. Оформление -->
+        <section class="ios-group">
+          <div class="ios-group-title">Оформление</div>
+          <div class="ios-group-card">
+            <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:8px;font-weight:500">Тема интерфейса</div>
+            <div class="theme-grid" style="margin-bottom:10px">
+              ${themeBtn('ios-dark', 'Графит', '#5ea0ff')}
+              ${themeBtn('midnight', 'Полночь', '#7d8bff')}
+              ${themeBtn('slate', 'Сланец', '#b8c2d1')}
+              ${themeBtn('warm', 'Тёплый', '#e0b472')}
+              ${themeBtn('sage', 'Шалфей', '#63c596')}
+            </div>
+
+            <details class="ss-details" style="margin-bottom:14px" ${isLegacyTheme ? 'open' : ''}>
+              <summary>Классические темы</summary>
+              <div class="theme-grid" style="margin-top:8px">
+                ${themeBtn('olive', 'Олива', '#c4a665')}
+                ${themeBtn('multicam', 'Мультикам', '#d4b26a')}
+                ${themeBtn('metal', 'Металл', '#89b4d4')}
+                ${themeBtn('telnyashka', 'Тельняшка', '#6cc2e8')}
+              </div>
+            </details>
+
+            <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:8px;font-weight:500">Оттенок фона (включая светлые палитры)</div>
+            <div class="bg-palette-grid" id="st-bg-presets">
+              ${NEUTRAL_BG_PRESETS.map((pr) => {
+                const isLightSw = pr.hex.toLowerCase().startsWith('#f');
+                return `<button type="button" class="bg-swatch ${isLightSw ? 'is-light' : ''} ${(s.customBgColor || '').toLowerCase() === pr.hex.toLowerCase() ? 'active' : ''}" data-bg="${pr.hex}" style="background:${pr.hex}" title="${pr.hex}">${pr.name}</button>`;
+              }).join('')}
+            </div>
+            <div class="bg-picker-row" style="margin-bottom:16px">
+              <input type="color" id="st-bg-picker" value="${/^#[0-9a-f]{6}$/i.test(s.customBgColor || '') ? s.customBgColor : '#0a0b0f'}" />
+              <span class="mono" id="st-bg-hex" style="font-size:12px;color:var(--text-muted)">${s.customBgColor ? escapeHtml(s.customBgColor) : 'По умолчанию'}</span>
+              <button type="button" class="btn sm" id="st-bg-reset" style="margin-left:auto">Сбросить</button>
+            </div>
+
+            <div class="companion-settings-block">
+              <div style="font-size:13px;font-weight:600;margin-bottom:6px">Персонаж-компаньон</div>
+              <div style="font-size:12px;color:var(--text-muted);margin-bottom:8px">Необязательный виджет на экране «Сегодня». По умолчанию выключен.</div>
+              <div class="switch-row">
+                <span>Показывать персонажа на экране «Сегодня»</span>
+                <input type="checkbox" id="st-boss-on" ${s.showBossMascot ? 'checked' : ''} />
+              </div>
+              <div class="switch-row">
+                <span>Показывать танцующую чиби-гифку</span>
+                <input type="checkbox" id="st-dance-on" ${s.showDancingMascot ? 'checked' : ''} />
+              </div>
+              <div class="field" style="margin-top:8px">
+                <label>Выбор персонажа</label>
+                <select class="select" id="st-boss-mascot">
+                  <option value="tagilla" ${s.bossMascotId === 'tagilla' ? 'selected' : ''}>Тагилла</option>
+                  <option value="killa" ${s.bossMascotId === 'killa' ? 'selected' : ''}>Килла</option>
+                  <option value="shturman" ${s.bossMascotId === 'shturman' ? 'selected' : ''}>Штурман</option>
+                  <option value="reshala" ${s.bossMascotId === 'reshala' ? 'selected' : ''}>Решала</option>
+                  <option value="glukhar" ${s.bossMascotId === 'glukhar' ? 'selected' : ''}>Глухарь</option>
+                  <option value="sanitar" ${s.bossMascotId === 'sanitar' ? 'selected' : ''}>Санитар</option>
+                  <option value="kaban" ${s.bossMascotId === 'kaban' ? 'selected' : ''}>Кабан</option>
+                  <option value="zryachiy" ${s.bossMascotId === 'zryachiy' ? 'selected' : ''}>Зрячий</option>
+                  <option value="kollontay" ${s.bossMascotId === 'kollontay' ? 'selected' : ''}>Коллонтай</option>
+                  <option value="partisan" ${s.bossMascotId === 'partisan' ? 'selected' : ''}>Партизан</option>
+                  <option value="knight" ${s.bossMascotId === 'knight' ? 'selected' : ''}>Найт</option>
+                  <option value="anime" ${s.bossMascotId === 'anime' ? 'selected' : ''}>Чиби-гифка</option>
+                  <option value="off" ${s.bossMascotId === 'off' ? 'selected' : ''}>Выключен</option>
+                </select>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button type="button" class="btn sm" id="st-pick-gif">Загрузить свой GIF</button>
+                <button type="button" class="btn sm" id="st-reset-gif">Вернуть стандартный</button>
               </div>
             </div>
-          </details>
-        </div>
+          </div>
+        </section>
 
-        <div class="card">
-          <div class="card-title"><span>ГОРЯЧИЕ КЛАВИШИ И ОВЕРЛЕЙ</span></div>
-          <div style="display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--text-muted);margin-bottom:12px">
-            <div><kbd>${escapeHtml(hk.screenSync || 'F6')}</kbd> — Скан экрана EFT для авто-квестов (OCR)</div>
-            <div><kbd>${escapeHtml(hk.ocr || 'F7')}</kbd> — Карточка цены предмета под курсором (Windows OCR)</div>
-            <div><kbd>${escapeHtml(hk.overlay || 'F8')}</kbd> — Показать / скрыть мини-карту поверх игры</div>
-            <div><kbd>${escapeHtml(hk.clickThrough || 'F9')}</kbd> — Включить / выключить прокликивание оверлея</div>
-            <div><kbd>${escapeHtml(hk.center || 'F10')}</kbd> — Центрировать карту на последней позиции игрока</div>
-            <div><kbd>PrintScreen</kbd> — Скриншот в EFT (автоматически ставит метку и этаж)</div>
-            <div><kbd>Shift+Клик</kbd> — Быстрое меню пингов на карте (Враг, Босс, Лут...)</div>
-            <div><kbd>ПКМ</kbd> — Поставить личную метку (или сброс линейки)</div>
-            <div><kbd>Ctrl+K</kbd> — Глобальный поиск по картам, квестам, боссам и ценам</div>
-          </div>
-          <div class="field">
-            <label>Прозрачность мини-карты: <span class="mono" id="st-op-val">${Math.round((s.overlayOpacity || 0.88) * 100)}%</span></label>
-            <input type="range" id="st-opacity" min="0.3" max="1" step="0.05" value="${s.overlayOpacity || 0.88}" style="accent-color:var(--brass)" />
-          </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button class="btn" id="st-export">Экспорт прогресса JSON</button>
-            <button class="btn" id="st-import">Импорт JSON</button>
-            <input type="file" id="st-import-file" accept=".json" class="hidden" />
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-title"><span>ОБНОВЛЕНИЯ (GITHUB RELEASES)</span></div>
-          <label class="check-row" style="margin-bottom:8px">
-            <input type="checkbox" id="st-auto-upd" ${s.autoCheckUpdates !== false ? 'checked' : ''} />
-            <span>Проверять обновления автоматически при запуске</span>
-          </label>
-          <div class="field">
-            <label>Репозиторий (формат <code>owner/repo</code>)</label>
-            <div class="field-row">
-              <input class="input mono" id="st-upd-repo" placeholder="voff41kk/f-ckraid" value="${escapeHtml(s.updateRepo || '')}" />
-              <button class="btn primary" id="st-check-upd">Проверить обновление</button>
+        <!-- 4. Клавиши и мини-карта -->
+        <section class="ios-group">
+          <div class="ios-group-title">Клавиши и мини-карта</div>
+          <div class="ios-group-card">
+            <div class="hotkeys-list">
+              <div><kbd>${escapeHtml(hk.screenSync || 'F6')}</kbd><span>Скан экрана для авто-квестов</span></div>
+              <div><kbd>${escapeHtml(hk.ocr || 'F7')}</kbd><span>Цена предмета под курсором</span></div>
+              <div><kbd>${escapeHtml(hk.overlay || 'F8')}</kbd><span>Показать или скрыть мини-карту</span></div>
+              <div><kbd>${escapeHtml(hk.clickThrough || 'F9')}</kbd><span>Прокликивание мини-карты</span></div>
+              <div><kbd>${escapeHtml(hk.center || 'F10')}</kbd><span>Центр карты на игроке</span></div>
+              <div><kbd>PrintScreen</kbd><span>Метка позиции и этажа из игры</span></div>
+              <div><kbd>Shift+Клик</kbd><span>Быстрый пинг на карте</span></div>
+              <div><kbd>Ctrl+K</kbd><span>Быстрый поиск по всему приложению</span></div>
+            </div>
+            <div class="field" style="margin-top:14px">
+              <label>Прозрачность мини-карты: <span class="mono" id="st-op-val">${Math.round((s.overlayOpacity || 0.88) * 100)}%</span></label>
+              <input type="range" id="st-opacity" min="0.3" max="1" step="0.05" value="${s.overlayOpacity || 0.88}" style="accent-color:var(--accent)" />
+            </div>
+            <div class="switch-row">
+              <span>Звуковые пинги и таймер Круга сектантов</span>
+              <input type="checkbox" id="st-sound-pings" ${s.soundPingsEnabled !== false ? 'checked' : ''} />
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+              <button type="button" class="btn sm" id="st-export">Экспорт прогресса</button>
+              <button type="button" class="btn sm" id="st-import">Импорт JSON</button>
+              <input type="file" id="st-import-file" accept=".json" class="hidden" />
             </div>
           </div>
-          <div id="st-upd-status" style="font-size:12px;color:var(--text-muted);display:flex;flex-direction:column;gap:8px">
-            ${upd ? (upd.ok
-              ? (upd.hasUpdate
-                ? `<div>Доступна новая версия <b style="color:var(--green)">v${escapeHtml(upd.latestVersion)}</b> (у вас v${escapeHtml(upd.currentVersion)})${upd.assetSize ? ` · ${(upd.assetSize / 1048576).toFixed(1)} МБ` : ''}</div>
-                   <div style="display:flex;gap:8px;flex-wrap:wrap">
-                     <button class="btn sm primary" id="st-install-upd">${upd.downloadUrl ? `Обновить до v${escapeHtml(upd.latestVersion)}` : 'Открыть релиз'}</button>
-                     ${upd.notes ? `<button class="btn sm" id="st-upd-notes">Что нового</button>` : ''}
-                     ${safeUrl(upd.releaseUrl || upd.url) ? `<a href="#" id="st-upd-open" data-external-url="${escapeHtml(safeUrl(upd.releaseUrl || upd.url))}" class="btn sm" style="text-decoration:none">GitHub →</a>` : ''}
-                   </div>`
-                : `<div>${upd.error ? escapeHtml(upd.error) : `У вас актуальная версия <b>v${escapeHtml(upd.currentVersion)}</b>`}</div>`)
-              : `<div style="color:var(--danger)">Ошибка проверки: ${escapeHtml(upd.error || 'неизвестно')}</div>`) : `<div>Текущая версия: <b>v${escapeHtml(state.appVersion || '0.5.0')}</b> · Настройки и прогресс при обновлении сохраняются.</div>`}
-            ${state.updateProgress && !state.updateProgress.done ? `<div class="mono" style="color:var(--green)">${escapeHtml(state.updateProgress.stage || 'Скачивание...')} (${Math.round(state.updateProgress.pct || 0)}%)</div>` : ''}
+        </section>
+
+        <!-- 5. Обновления и помощь -->
+        <section class="ios-group">
+          <div class="ios-group-title">Обновления и помощь</div>
+          <div class="ios-group-card">
+            <div class="switch-row">
+              <span>Проверять обновления при запуске</span>
+              <input type="checkbox" id="st-auto-upd" ${s.autoCheckUpdates !== false ? 'checked' : ''} />
+            </div>
+            <div id="st-upd-status" style="font-size:12.5px;color:var(--text-muted);display:flex;flex-direction:column;gap:8px;margin:10px 0 12px">
+              ${upd ? (upd.ok
+                ? (upd.hasUpdate
+                  ? `<div>Доступна новая версия <b style="color:var(--ok)">v${escapeHtml(upd.latestVersion)}</b> (у вас v${escapeHtml(upd.currentVersion)})${upd.assetSize ? ` · ${(upd.assetSize / 1048576).toFixed(1)} МБ` : ''}</div>
+                     <div style="display:flex;gap:8px;flex-wrap:wrap">
+                       <button type="button" class="btn sm primary" id="st-install-upd">${upd.downloadUrl ? `Обновить до v${escapeHtml(upd.latestVersion)}` : 'Открыть релиз'}</button>
+                       ${upd.notes ? `<button type="button" class="btn sm" id="st-upd-notes">Что нового</button>` : ''}
+                       ${safeUrl(upd.releaseUrl || upd.url) ? `<a href="#" id="st-upd-open" data-external-url="${escapeHtml(safeUrl(upd.releaseUrl || upd.url))}" class="btn sm" style="text-decoration:none">GitHub →</a>` : ''}
+                     </div>`
+                  : `<div>${upd.error ? escapeHtml(upd.error) : `У вас актуальная версия <b>v${escapeHtml(upd.currentVersion)}</b>`}</div>`)
+                : `<div style="color:var(--danger)">Ошибка проверки: ${escapeHtml(upd.error || 'неизвестно')}</div>`) : `<div>Текущая версия: <b>v${escapeHtml(state.appVersion || '0.6.0')}</b> · Прогресс сохраняется при обновлении.</div>`}
+              ${state.updateProgress && !state.updateProgress.done ? `<div class="mono" style="color:var(--ok)">${escapeHtml(state.updateProgress.stage || 'Скачивание...')} (${Math.round(state.updateProgress.pct || 0)}%)</div>` : ''}
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button type="button" class="btn primary sm" id="st-check-upd">Проверить обновление</button>
+              <button type="button" class="btn sm" id="st-open-bug">Сообщить о баге или идее</button>
+              <button type="button" class="btn sm ghost" id="st-open-issues">Все тикеты на GitHub →</button>
+            </div>
+            <details class="ss-details" style="margin-top:12px">
+              <summary>Для опытных / Репозиторий обновлений</summary>
+              <div class="field" style="margin-top:8px;margin-bottom:0">
+                <label>Репозиторий (формат <code>owner/repo</code>)</label>
+                <div class="field-row">
+                  <input class="input mono" id="st-upd-repo" placeholder="voff41kk/f-ckraid" value="${escapeHtml(s.updateRepo || '')}" />
+                </div>
+              </div>
+            </details>
           </div>
-        </div>
-        <div class="card">
-          <div class="card-title"><span>БАГ-РЕПОРТЫ И ИДЕИ</span></div>
-          <p style="font-size:12px;color:var(--text-muted);margin:0 0 10px;line-height:1.45">
-            Проект делаю один с помощью ИИ — от работяги для работяги, бесплатно и без подписки. Нашёл косяк, кривой выход или есть крутая идея? Напиши прямо отсюда!
-          </p>
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button class="btn primary" id="st-open-bug">🐞 Сообщить о баге / идее</button>
-            <button class="btn" id="st-open-issues">Все тикеты на GitHub →</button>
-          </div>
-        </div>
+        </section>
       </div>
     </div>
   `;
@@ -2789,8 +2913,14 @@ export function renderSettings(container) {
     const text = document.getElementById('st-ocr-test-txt').value.trim();
     postHost('testOcr', { text: text || 'LEDX' });
   });
+  document.getElementById('st-boss-on')?.addEventListener('change', (e) => {
+    state.settings.showBossMascot = e.target.checked;
+    saveField();
+    window.dispatchEvent(new CustomEvent('raidcmd:mascots'));
+  });
   document.getElementById('st-boss-mascot')?.addEventListener('change', (e) => {
     state.settings.bossMascotId = e.target.value;
+    if (e.target.value === 'off') state.settings.showBossMascot = false;
     saveField();
     window.dispatchEvent(new CustomEvent('raidcmd:mascots'));
   });
@@ -2826,7 +2956,8 @@ export function renderSettings(container) {
     saveSettingsNow();
   });
   document.getElementById('st-check-upd')?.addEventListener('click', () => {
-    const repo = document.getElementById('st-upd-repo')?.value.trim() || '';
+    const repoEl = document.getElementById('st-upd-repo');
+    const repo = repoEl ? repoEl.value.trim() : (state.settings.updateRepo || '');
     state.settings.updateRepo = repo;
     saveSettingsNow();
     const st = document.getElementById('st-upd-status');
@@ -2848,7 +2979,7 @@ export function renderSettings(container) {
     state.settings.customBgColor = hex;
     applyCustomBgPalette(hex);
     const hexLbl = document.getElementById('st-bg-hex');
-    if (hexLbl) hexLbl.textContent = hex || 'По умолчанию (из темы)';
+    if (hexLbl) hexLbl.textContent = hex || 'По умолчанию';
     const pk = document.getElementById('st-bg-picker');
     if (pk && /^#[0-9a-f]{6}$/i.test(hex)) pk.value = hex;
     container.querySelectorAll('.bg-swatch').forEach((sw) => sw.classList.toggle('active', sw.dataset.bg.toLowerCase() === (hex || '').toLowerCase()));
@@ -3209,8 +3340,8 @@ function buildScreenSyncPreviewHtml() {
             const st = item.currentStatus || getTaskStatus(item.taskId);
             return `
               <label class="ss-preview-item ${checked ? 'checked' : ''}">
-                <input type="checkbox" data-ss-pv-tid="${escapeHtml(item.taskId)}" ${checked ? 'checked' : ''} style="accent-color:var(--brass)" />
-                <span class="ss-pv-name">${escapeHtml(item.name || item.taskId)}</span>
+                <input type="checkbox" data-ss-pv-tid="${escapeHtml(item.taskId)}" ${checked ? 'checked' : ''} style="accent-color:var(--accent)" />
+                <span class="ss-pv-name">${escapeHtml(item.name || item.taskName || item.taskId)}</span>
                 <span class="ss-pv-meta mono">${escapeHtml(trName)}${item.minLvl ? ` · Ур.${item.minLvl}` : ''} · ${escapeHtml(statusLabel(st))}</span>
               </label>
             `;
@@ -3363,7 +3494,7 @@ function buildScreenSyncDiagnosticsText() {
   const meta = getScreenSyncPillMeta(ss);
   const langs = Array.isArray(ss.ocrLanguages) ? ss.ocrLanguages.filter(Boolean).join(', ') : '';
   const lines = [
-    `F*CK RAID v${state.appVersion || '0.5.0'} · OCR диагностика`,
+    `F*CK RAID v${state.appVersion || '0.6.0'} · OCR диагностика`,
     `Статус: ${meta.fullText} (${meta.st})`,
     `Включено: ${state.settings.autoScreenSyncEnabled ? 'да' : 'нет'} | OCR доступен: ${ss.ocrAvailable === false ? 'нет' : 'да'} | Black frame: ${ss.blackFrameWarning ? 'да' : 'нет'}`,
     `Языки OCR: ${langs || 'не указаны'}`,
