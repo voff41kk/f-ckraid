@@ -36,6 +36,7 @@ public partial class MainWindow : Window
     private ItemPopupWindow? _itemPopup;
     private bool _webReady;
     private int _isSyncingFlag;
+    private bool _startupLogScanDone;
 
     public MainWindow()
     {
@@ -129,6 +130,7 @@ public partial class MainWindow : Window
             if (string.Equals(_settings.Current.GameMode, mode, StringComparison.OrdinalIgnoreCase)) return;
             PostToMainDispatcher(() => _ = SwitchModeInternalAsync(mode, fromLog: true));
         };
+        _logWatcher.PlayerLevelDetected += ApplyDetectedLevelIfMatched;
         _logWatcher.QuestEventDetected += (ev, detectedMode) =>
         {
             if (!_settings.Current.AutoSyncQuestsFromLogs) return;
@@ -477,57 +479,45 @@ public partial class MainWindow : Window
 
                 case "autoDetectFolders":
                 {
+                    var oldLogs = _settings.Current.LogsPath;
                     _settings.AutoDetectPathsIfMissing(force: true);
                     _settings.Save();
                     StartWatchers();
                     SendToMain(new { type = "settingsUpdated", data = _settings.Current });
                     SendToMain(new { type = "watchersState", data = GetWatchersState() });
-                    SendToMain(new { type = "statusToast", text = "Поиск папок Escape from Tarkov завершён", kind = "ok" });
+                    var switched = !SettingsService.PathsEqual(oldLogs, _settings.Current.LogsPath);
+                    SendToMain(new
+                    {
+                        type = "statusToast",
+                        text = switched
+                            ? $"Выбрана свежая папка логов EFT: {_settings.Current.LogsPath}"
+                            : "Поиск папок Escape from Tarkov завершён",
+                        kind = "ok"
+                    });
+                    if (switched && !string.IsNullOrWhiteSpace(_settings.Current.LogsPath))
+                        _ = RunLogScanAsync(80, switchedLogsPath: _settings.Current.LogsPath);
+                    break;
+                }
+
+                case "selectLogsPath":
+                {
+                    var path = root.TryGetProperty("path", out var lpEl) ? (lpEl.GetString() ?? "").Trim() : "";
+                    if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
+                    {
+                        SendToMain(new { type = "statusToast", text = "Указанная папка логов EFT не существует", kind = "warn" });
+                        break;
+                    }
+                    _settings.Update(s => s.LogsPath = path);
+                    _logWatcher.Start(path);
+                    SendToMain(new { type = "settingsUpdated", data = _settings.Current });
+                    SendToMain(new { type = "watchersState", data = GetWatchersState() });
+                    await RunLogScanAsync(80, switchedLogsPath: path);
                     break;
                 }
 
                 case "scanPastLogs":
                 {
-                    await Task.Run(async () =>
-                    {
-                        var fallbackMode = _settings.Current.GameMode;
-                        var events = _logWatcher.ScanPastLogsWithMode(out var summary, out var detectedMode, 80, fallbackMode);
-
-                        // Switch active mode BEFORE applying events so UI matches the detected EFT session mode
-                        if (_settings.Current.AutoSwitchMode && !string.IsNullOrEmpty(detectedMode) &&
-                            detectedMode != _settings.Current.GameMode)
-                        {
-                            await Dispatcher.InvokeAsync(() => SwitchModeInternalAsync(detectedMode, fromLog: true)).Task.Unwrap();
-                        }
-
-                        var anyChanged = false;
-                        var activeModeChanged = false;
-                        var currentMode = _settings.Current.GameMode;
-                        foreach (var grp in events.GroupBy(ev => ev.mode is "regular" or "pve" or "pvp-season" ? ev.mode : currentMode))
-                        {
-                            var pairs = grp.Select(ev => (ev.taskId, ev.status)).ToList();
-                            var changed = _progress.ApplyQuestEvents(grp.Key, pairs, summary);
-                            if (changed)
-                            {
-                                anyChanged = true;
-                                if (grp.Key == currentMode) activeModeChanged = true;
-                                SendToOverlay(new { type = "progressUpdated", mode = grp.Key, data = _progress.GetMode(grp.Key) });
-                            }
-                        }
-
-                        var activeSnap = _progress.GetMode(currentMode);
-                        SendToMain(new
-                        {
-                            type = "logScanResult",
-                            summary = summary + (!string.IsNullOrEmpty(detectedMode) ? $" · режим EFT: {detectedMode}" : ""),
-                            foundCount = events.Count,
-                            changed = anyChanged,
-                            activeModeChanged,
-                            currentMap = _logWatcher.CurrentMap,
-                            detectedMode,
-                            progress = activeSnap
-                        });
-                    });
+                    await RunLogScanAsync(80);
                     break;
                 }
 
@@ -846,6 +836,24 @@ public partial class MainWindow : Window
             appDataDir = _settings.AppDataDir
         });
 
+        if (!string.IsNullOrWhiteSpace(_settings.PendingLogsSwitchNotice))
+        {
+            var notice = _settings.PendingLogsSwitchNotice;
+            _settings.PendingLogsSwitchNotice = null;
+            SendToMain(new { type = "statusToast", text = notice, kind = "ok" });
+        }
+
+        if (!_startupLogScanDone && _settings.Current.AutoSyncQuestsFromLogs &&
+            !string.IsNullOrWhiteSpace(_settings.Current.LogsPath) && Directory.Exists(_settings.Current.LogsPath))
+        {
+            _startupLogScanDone = true;
+            var curProg = _progress.GetMode(_settings.Current.GameMode);
+            bool noQuestsYet = curProg.ActiveTasks.Count == 0 && curProg.CompletedTasks.Count == 0 && curProg.FailedTasks.Count == 0;
+            bool deepScan = _settings.LogsPathSwitchedOnStart || noQuestsYet;
+            var switchedPath = _settings.LogsPathSwitchedOnStart ? (_settings.LogsSwitchedTo ?? "") : "";
+            _ = RunLogScanAsync(deepScan ? 80 : 1, switchedLogsPath: switchedPath);
+        }
+
         _ = Task.Run(async () =>
         {
             var statusJson = await _api.FetchStatusAsync();
@@ -918,17 +926,113 @@ public partial class MainWindow : Window
         }
     }
 
-    private object GetWatchersState() => new
+    private void ApplyDetectedLevelIfMatched(string nick, int lvl)
     {
-        screenshotsWatching = _shotWatcher.IsWatching,
-        screenshotsPath = _shotWatcher.WatchingPath,
-        screenshotsExists = !string.IsNullOrEmpty(_settings.Current.ScreenshotsPath) && Directory.Exists(_settings.Current.ScreenshotsPath),
-        logsWatching = _logWatcher.IsWatching,
-        logsPath = _logWatcher.WatchingPath,
-        logsExists = !string.IsNullOrEmpty(_settings.Current.LogsPath) && Directory.Exists(_settings.Current.LogsPath),
-        currentMap = _logWatcher.CurrentMap,
-        currentMode = _logWatcher.CurrentMode
-    };
+        var configuredNick = _settings.Current.Nickname?.Trim();
+        var cleanNick = nick?.Trim();
+        if (string.IsNullOrWhiteSpace(configuredNick) || string.IsNullOrWhiteSpace(cleanNick)) return;
+        if (!string.Equals(cleanNick, configuredNick, StringComparison.OrdinalIgnoreCase)) return;
+        if (lvl is < 1 or > 79) return;
+        if (lvl == _settings.Current.PlayerLevel) return;
+
+        _settings.Update(s => s.PlayerLevel = lvl);
+        SendToAll(new { type = "settingsUpdated", data = _settings.Current });
+        SendToMain(new { type = "statusToast", text = $"Уровень ЧВК обновлён из лога EFT: Ур. {lvl}", kind = "ok" });
+    }
+
+    private Task RunLogScanAsync(int maxFolders, string switchedLogsPath = "") => Task.Run(async () =>
+    {
+        var fallbackMode = _settings.Current.GameMode;
+        string summary;
+        string detectedMode;
+        List<(string taskId, string status, string mode)> events = maxFolders <= 1
+            ? _logWatcher.ScanLatestSessionWithMode(out summary, out detectedMode, fallbackMode)
+            : _logWatcher.ScanPastLogsWithMode(out summary, out detectedMode, maxFolders, fallbackMode);
+
+        // Switch active mode BEFORE applying events so UI matches the detected EFT session mode
+        if (_settings.Current.AutoSwitchMode && !string.IsNullOrEmpty(detectedMode) &&
+            detectedMode != _settings.Current.GameMode)
+        {
+            await Dispatcher.InvokeAsync(() => SwitchModeInternalAsync(detectedMode, fromLog: true)).Task.Unwrap();
+        }
+
+        var anyChanged = false;
+        var activeModeChanged = false;
+        var currentMode = _settings.Current.GameMode;
+        foreach (var grp in events.GroupBy(ev => ev.mode is "regular" or "pve" or "pvp-season" ? ev.mode : currentMode))
+        {
+            var pairs = grp.Select(ev => (ev.taskId, ev.status)).ToList();
+            var changed = _progress.ApplyQuestEvents(grp.Key, pairs, summary);
+            if (changed)
+            {
+                anyChanged = true;
+                if (grp.Key == currentMode) activeModeChanged = true;
+                SendToOverlay(new { type = "progressUpdated", mode = grp.Key, data = _progress.GetMode(grp.Key) });
+            }
+        }
+
+        var matchedLevel = _logWatcher.GetDetectedLevel(_settings.Current.Nickname);
+        if (matchedLevel.HasValue)
+            ApplyDetectedLevelIfMatched(_settings.Current.Nickname, matchedLevel.Value);
+
+        int activeCount = events.Count(ev => ev.status == "started");
+        int completedCount = events.Count(ev => ev.status == "complete");
+        int failedCount = events.Count(ev => ev.status == "failed");
+        string hint = events.Count == 0
+            ? "В просканированных логах нет событий квестов. EFT 1.3.5.1 пишет в push-notifications только новые принятые/выполненные задания в реальном времени и не сохраняет в .log уровень ЧВК или ранее взятые квесты."
+            : "";
+
+        var activeSnap = _progress.GetMode(currentMode);
+        SendToMain(new { type = "watchersState", data = GetWatchersState() });
+        SendToMain(new
+        {
+            type = "logScanResult",
+            summary = summary + (!string.IsNullOrEmpty(detectedMode) ? $" · режим EFT: {detectedMode}" : ""),
+            foundCount = events.Count,
+            eventsFoundTotal = events.Count,
+            activeCount,
+            completedCount,
+            failedCount,
+            changed = anyChanged,
+            activeModeChanged,
+            currentMap = _logWatcher.CurrentMap,
+            detectedMode,
+            switchedLogsPath,
+            hint,
+            progress = activeSnap
+        });
+    });
+
+    private object GetWatchersState()
+    {
+        var installs = SettingsService.DetectLogsInstallations();
+        var curLogs = _settings.Current.LogsPath ?? "";
+        var active = installs.FirstOrDefault(i => SettingsService.PathsEqual(i.Path, curLogs));
+        if (active == null && !string.IsNullOrWhiteSpace(curLogs) && Directory.Exists(curLogs))
+            active = SettingsService.InspectLogsDirectory(curLogs);
+
+        return new
+        {
+            screenshotsWatching = _shotWatcher.IsWatching,
+            screenshotsPath = _shotWatcher.WatchingPath,
+            screenshotsExists = !string.IsNullOrEmpty(_settings.Current.ScreenshotsPath) && Directory.Exists(_settings.Current.ScreenshotsPath),
+            logsWatching = _logWatcher.IsWatching,
+            logsPath = _logWatcher.WatchingPath,
+            logsExists = !string.IsNullOrEmpty(curLogs) && Directory.Exists(curLogs),
+            currentMap = _logWatcher.CurrentMap,
+            currentMode = _logWatcher.CurrentMode,
+            activeLogsVersion = active?.Version ?? "",
+            activeLogsLastWrite = active != null && active.LastWriteUtc > DateTime.MinValue ? active.LastWriteUtc.ToString("o") : "",
+            logsInstallations = installs.Select(i => new
+            {
+                path = i.Path,
+                version = i.Version,
+                lastWriteUtc = i.LastWriteUtc > DateTime.MinValue ? i.LastWriteUtc.ToString("o") : "",
+                sessionName = i.SessionName,
+                isActive = SettingsService.PathsEqual(i.Path, curLogs)
+            }).ToList()
+        };
+    }
 
     private async Task BroadcastHelloAsync()
     {
@@ -957,35 +1061,51 @@ public partial class MainWindow : Window
 
     private void ToggleOverlay()
     {
+        if (_overlay is { IsVisible: true })
+        {
+            _overlay.Hide();
+            _settings.Update(s => s.OverlayEnabled = false);
+            OverlayBtn.Foreground = System.Windows.Media.Brushes.LightGray;
+            return;
+        }
+
+        // Always re-enable click interactivity when opening the mini-map so users are never trapped in click-through
+        _settings.Update(s =>
+        {
+            s.OverlayEnabled = true;
+            s.OverlayClickThrough = false;
+        });
+
         if (_overlay == null)
         {
             _overlay = new OverlayWindow(_settings);
             _overlay.Closed += (_, _) => _overlay = null;
         }
 
-        if (_overlay.IsVisible)
+        _overlay.ApplyThemeChrome(_settings.Current.Theme, _settings.Current.CustomBgColor);
+        _overlay.ApplyClickThrough(false);
+        _overlay.Show();
+        OverlayBtn.Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xC4, 0xA6, 0x65));
+
+        var hk = _settings.Current.Hotkeys.Normalized();
+        _overlay.SendJson(new
         {
-            _overlay.Hide();
-            _settings.Update(s => s.OverlayEnabled = false);
-            OverlayBtn.Foreground = System.Windows.Media.Brushes.LightGray;
-        }
-        else
+            type = "initOverlay",
+            mode = _settings.Current.GameMode,
+            map = _settings.Current.LastMap,
+            theme = _settings.Current.Theme,
+            customBgColor = _settings.Current.CustomBgColor,
+            progress = _progress.GetMode(_settings.Current.GameMode),
+            lastPosition = _shotWatcher.LastPosition,
+            overlayKey = hk.Overlay,
+            clickThroughKey = hk.ClickThrough
+        });
+        SendToMain(new
         {
-            _overlay.ApplyThemeChrome(_settings.Current.Theme, _settings.Current.CustomBgColor);
-            _overlay.Show();
-            _settings.Update(s => s.OverlayEnabled = true);
-            OverlayBtn.Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xC4, 0xA6, 0x65));
-            _overlay.SendJson(new
-            {
-                type = "initOverlay",
-                mode = _settings.Current.GameMode,
-                map = _settings.Current.LastMap,
-                theme = _settings.Current.Theme,
-                customBgColor = _settings.Current.CustomBgColor,
-                progress = _progress.GetMode(_settings.Current.GameMode),
-                lastPosition = _shotWatcher.LastPosition
-            });
-        }
+            type = "statusToast",
+            text = $"Мини-карта открыта — {hk.Overlay} скрыть · {hk.ClickThrough} прокликивание",
+            kind = "info"
+        });
     }
 
     private void SendToAll(object payload)

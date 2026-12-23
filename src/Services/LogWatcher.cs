@@ -60,12 +60,25 @@ public sealed class LogWatcher : IDisposable
         RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexTimeout);
 
     private static readonly Regex BackendModeRegex = new(
-        @"gw-(pvp-season|pve|pvp)\.escapefromtarkov",
+        @"(?:gw-(pvp-season|pve|pvp)\.escapefromtarkov|[?&]vhost=(pvp-season|pve|pvp)(?![a-z0-9-]))",
         RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexTimeout);
 
-    // Strictly scoped to a single flat JSON object (no Singleline, no nested braces) with both field orders
+    // Pretty-printed multiline & single-line EFT notification blocks (bounded [^{}] avoids backtracking hazards)
+    private static readonly Regex MessageNotificationRegex = new(
+        @"""message""\s*:\s*\{[^{}]{0,600}?""type""\s*:\s*(10|11|12)\b[^{}]{0,600}?""templateId""\s*:\s*""([0-9a-f]{24})(?:\s+[^""]*)?""",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexTimeout);
+
+    private static readonly Regex MessageNotificationRevRegex = new(
+        @"""message""\s*:\s*\{[^{}]{0,600}?""templateId""\s*:\s*""([0-9a-f]{24})(?:\s+[^""]*)?""[^{}]{0,600}?""type""\s*:\s*(10|11|12)\b",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexTimeout);
+
+    // Fallback for flat single-line JSON notification objects without "message": wrapper
     private static readonly Regex NotificationTypeRegex = new(
-        @"\{[^{}]*?""type""\s*:\s*(10|11|12)\b[^{}]*?""templateId""\s*:\s*""([0-9a-f]{24})""|\{[^{}]*?""templateId""\s*:\s*""([0-9a-f]{24})""[^{}]*?""type""\s*:\s*(10|11|12)\b",
+        @"\{[^{}]{0,600}?""type""\s*:\s*(10|11|12)\b[^{}]{0,600}?""templateId""\s*:\s*""([0-9a-f]{24})(?:\s+[^""]*)?""|\{[^{}]{0,600}?""templateId""\s*:\s*""([0-9a-f]{24})(?:\s+[^""]*)?""[^{}]{0,600}?""type""\s*:\s*(10|11|12)\b",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexTimeout);
+
+    private static readonly Regex NicknameLevelRegex = new(
+        @"""Nickname""\s*:\s*""([^""]{1,40})""[^{}]{0,160}""Level""\s*:\s*(\d{1,2})\b",
         RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexTimeout);
 
     private static readonly Regex LineTimestampRegex = new(
@@ -78,6 +91,9 @@ public sealed class LogWatcher : IDisposable
     private readonly object _stateLock = new();
     private string _logsRoot = "";
     private readonly Dictionary<string, long> _fileOffsets = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _fileCarryOver = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<(string file, string id, string status)> _seenLiveEvents = new();
+    private readonly Dictionary<string, int> _detectedLevels = new(StringComparer.OrdinalIgnoreCase);
 
     public string CurrentMap { get; private set; } = "";
     public string CurrentMode { get; private set; } = "";
@@ -87,15 +103,33 @@ public sealed class LogWatcher : IDisposable
     public event Action<RaidEvent>? RaidEventDetected;
     public event Action<QuestLogEvent, string>? QuestEventDetected;
     public event Action<string>? ModeDetected;
+    public event Action<string, int>? PlayerLevelDetected;
     public event Action<string>? StatusChanged;
+
+    public int? GetDetectedLevel(string? nickname)
+    {
+        if (string.IsNullOrWhiteSpace(nickname)) return null;
+        lock (_stateLock)
+        {
+            return _detectedLevels.TryGetValue(nickname.Trim(), out var lvl) ? lvl : null;
+        }
+    }
 
     public void Start(string logsRoot)
     {
         Stop();
         _logsRoot = logsRoot ?? "";
+        CurrentMap = "";
+        CurrentMode = "";
         lock (_offsetLock)
         {
             _fileOffsets.Clear();
+            _fileCarryOver.Clear();
+            _seenLiveEvents.Clear();
+        }
+        lock (_stateLock)
+        {
+            _detectedLevels.Clear();
         }
 
         if (string.IsNullOrWhiteSpace(_logsRoot) || !Directory.Exists(_logsRoot))
@@ -183,13 +217,24 @@ public sealed class LogWatcher : IDisposable
         }
     }
 
+    private static DateTime GetLogDirSortKey(string dir)
+    {
+        SettingsService.TryParseLogFolderMeta(dir, out var tsUtc, out _, out _);
+        return tsUtc;
+    }
+
     private string? GetLatestLogDir()
     {
         try
         {
             if (!Directory.Exists(_logsRoot)) return null;
             var dirs = Directory.GetDirectories(_logsRoot, "log_*")
-                .OrderByDescending(d => Directory.GetLastWriteTimeUtc(d))
+                .OrderByDescending(GetLogDirSortKey)
+                .ThenByDescending(d =>
+                {
+                    try { return Directory.GetLastWriteTimeUtc(d); }
+                    catch { return DateTime.MinValue; }
+                })
                 .ToList();
             if (dirs.Count > 0) return dirs[0];
             // Fallback: maybe user picked a specific log_* folder directly
@@ -264,7 +309,28 @@ public sealed class LogWatcher : IDisposable
                 }
 
                 var chunk = Encoding.UTF8.GetString(buf, 0, consumeLen);
-                ProcessChunk(chunk, live: true);
+                string processPart = chunk;
+
+                if (fname.Contains("notifications", StringComparison.OrdinalIgnoreCase))
+                {
+                    string carry;
+                    lock (_offsetLock)
+                    {
+                        _fileCarryOver.TryGetValue(file, out carry!);
+                    }
+                    var combined = string.IsNullOrEmpty(carry) ? chunk : carry + chunk;
+                    SplitIncompleteNotificationTail(combined, out processPart, out var newCarry);
+                    lock (_offsetLock)
+                    {
+                        if (string.IsNullOrEmpty(newCarry))
+                            _fileCarryOver.Remove(file);
+                        else
+                            _fileCarryOver[file] = newCarry.Length > 4096 ? newCarry[^4096..] : newCarry;
+                    }
+                }
+
+                if (!string.IsNullOrEmpty(processPart))
+                    ProcessChunk(processPart, live: true, sourceFile: file);
             }
             catch (Exception ex)
             {
@@ -273,12 +339,76 @@ public sealed class LogWatcher : IDisposable
         }
     }
 
+    private static void SplitIncompleteNotificationTail(string text, out string ready, out string carry)
+    {
+        ready = text;
+        carry = "";
+        if (string.IsNullOrEmpty(text)) return;
+
+        int lastMsg = text.LastIndexOf("\"message\"", StringComparison.OrdinalIgnoreCase);
+        int lastGot = text.LastIndexOf("Got notification", StringComparison.OrdinalIgnoreCase);
+
+        int cutCandidate = -1;
+        if (lastGot >= 0 && lastGot > lastMsg)
+        {
+            cutCandidate = lastGot;
+        }
+        else if (lastMsg >= 0)
+        {
+            // Find opening '{' for this "message": { object
+            int braceOpen = text.IndexOf('{', lastMsg + 9);
+            if (braceOpen < 0 || braceOpen - lastMsg > 32)
+            {
+                cutCandidate = lastMsg;
+            }
+            else
+            {
+                int depth = 0;
+                bool inStr = false;
+                bool esc = false;
+                for (int i = braceOpen; i < text.Length; i++)
+                {
+                    char c = text[i];
+                    if (esc) { esc = false; continue; }
+                    if (c == '\\' && inStr) { esc = true; continue; }
+                    if (c == '"') { inStr = !inStr; continue; }
+                    if (inStr) continue;
+                    if (c == '{') depth++;
+                    else if (c == '}')
+                    {
+                        depth--;
+                        if (depth == 0) break;
+                    }
+                }
+                if (depth != 0)
+                    cutCandidate = lastMsg;
+            }
+        }
+
+        if (cutCandidate < 0) return;
+
+        // Extend back to start of line so timestamp stays attached to the carried-over block
+        int lineStart = text.LastIndexOf('\n', Math.Max(0, cutCandidate - 1));
+        int cutIdx = lineStart >= 0 ? lineStart + 1 : cutCandidate;
+        int tailLen = text.Length - cutIdx;
+
+        // Cap carry-over to 4 KB per file so we never get stuck on huge/malformed blocks
+        if (tailLen <= 0 || tailLen > 4096) return;
+
+        ready = text[..cutIdx];
+        carry = text[cutIdx..];
+    }
+
     public List<QuestLogEvent> ScanPastLogs(out string summary, int maxFolders = 60)
     {
         var items = ScanPastLogsWithMode(out summary, out _, maxFolders);
         var now = DateTime.Now;
         return items.Select(x => new QuestLogEvent(x.taskId, x.status, now)).ToList();
     }
+
+    public List<(string taskId, string status, string mode)> ScanLatestSessionWithMode(
+        out string summary, out string lastMode, string fallbackMode = "")
+        => ScanPastLogsWithMode(out summary, out lastMode, maxFolders: 1, fallbackMode: fallbackMode);
 
     public List<(string taskId, string status, string mode)> ScanPastLogsWithMode(
         out string summary, out string lastMode, int maxFolders = 60, string fallbackMode = "")
@@ -294,7 +424,12 @@ public sealed class LogWatcher : IDisposable
         try
         {
             dirs = Directory.GetDirectories(_logsRoot, "log_*")
-                .OrderBy(d => Directory.GetLastWriteTimeUtc(d))
+                .OrderBy(GetLogDirSortKey)
+                .ThenBy(d =>
+                {
+                    try { return Directory.GetLastWriteTimeUtc(d); }
+                    catch { return DateTime.MinValue; }
+                })
                 .TakeLast(maxFolders)
                 .ToList();
             if (dirs.Count == 0 && Directory.EnumerateFiles(_logsRoot, "*.log").Any())
@@ -341,6 +476,11 @@ public sealed class LogWatcher : IDisposable
                     if (!string.IsNullOrEmpty(map)) lastMapFound = map;
                     var mode = ExtractLastMode(text);
                     if (!string.IsNullOrEmpty(mode)) sessionMode = mode;
+
+                    foreach (var (nick, lvl) in ExtractNicknameLevels(text))
+                    {
+                        lock (_stateLock) { _detectedLevels[nick] = lvl; }
+                    }
                 }
                 catch { }
             }
@@ -368,13 +508,17 @@ public sealed class LogWatcher : IDisposable
         if (!string.IsNullOrEmpty(lastMode))
             CurrentMode = lastMode;
 
+        int activeCount = results.Count(r => r.status == "started");
+        int completedCount = results.Count(r => r.status == "complete");
+        int failedCount = results.Count(r => r.status == "failed");
+
         summary = filesScanned == 0
             ? $"В папке логов ({dirs.Count} сессий) не найдены application/notifications логи"
-            : $"Просканировано файлов: {filesScanned} ({dirs.Count} сессий), событий квестов: {results.Count}";
+            : $"Просканировано файлов: {filesScanned} ({dirs.Count} сессий), событий квестов: {results.Count} (взято: {activeCount}, выполнено: {completedCount}, провалено: {failedCount})";
         return results;
     }
 
-    private void ProcessChunk(string chunk, bool live)
+    private void ProcessChunk(string chunk, bool live, string sourceFile = "")
     {
         if (string.IsNullOrEmpty(chunk)) return;
 
@@ -385,10 +529,32 @@ public sealed class LogWatcher : IDisposable
             if (live) ModeDetected?.Invoke(modeFound);
         }
 
+        foreach (var (nick, lvl) in ExtractNicknameLevels(chunk))
+        {
+            bool changed;
+            lock (_stateLock)
+            {
+                changed = !_detectedLevels.TryGetValue(nick, out var prev) || prev != lvl;
+                _detectedLevels[nick] = lvl;
+            }
+            if (live && changed)
+                PlayerLevelDetected?.Invoke(nick, lvl);
+        }
+
         var evMode = string.IsNullOrEmpty(CurrentMode) ? "" : CurrentMode;
         foreach (var ev in ExtractQuestEvents(chunk))
         {
-            if (live) QuestEventDetected?.Invoke(ev, evMode);
+            if (live)
+            {
+                bool isNew;
+                lock (_offsetLock)
+                {
+                    if (_seenLiveEvents.Count > 4096) _seenLiveEvents.Clear();
+                    isNew = _seenLiveEvents.Add((sourceFile ?? "", ev.TaskId, ev.Status));
+                }
+                if (isNew)
+                    QuestEventDetected?.Invoke(ev, evMode);
+            }
         }
 
         var lines = chunk.Split('\n');
@@ -462,41 +628,148 @@ public sealed class LogWatcher : IDisposable
 
     private static string ExtractLastMode(string text)
     {
-        try
-        {
-            var matches = BackendModeRegex.Matches(text);
-            if (matches.Count > 0)
-            {
-                var raw = matches[^1].Groups[1].Value.ToLowerInvariant();
-                return raw switch
-                {
-                    "pvp-season" => "pvp-season",
-                    "pve" => "pve",
-                    _ => "regular"
-                };
-            }
-        }
-        catch (RegexMatchTimeoutException) { }
-        return "";
-    }
+        if (!text.Contains("gw-", StringComparison.OrdinalIgnoreCase) &&
+            !text.Contains("vhost=", StringComparison.OrdinalIgnoreCase))
+            return "";
 
-    private static List<QuestLogEvent> ExtractQuestEvents(string text)
-    {
-        var list = new List<QuestLogEvent>();
-        var seen = new HashSet<(string taskId, string status)>();
-        var fallbackNow = DateTime.Now;
-
-        void AddEvent(string id, string status, DateTime ts)
-        {
-            if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(status)) return;
-            if (seen.Add((id, status)))
-                list.Add(new QuestLogEvent(id, status, ts));
-        }
-
-        // Parse line-by-line where possible to capture accurate per-line timestamps and bound regex cost
+        string last = "";
         var lines = text.Split('\n');
         foreach (var rawLine in lines)
         {
+            if (!rawLine.Contains("gw-", StringComparison.OrdinalIgnoreCase) &&
+                !rawLine.Contains("vhost=", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            // EFT 1.3.5.1 always queries gw-pvp.escapefromtarkov.ru/client/game/mode even in pvp-season/pve
+            if (rawLine.Contains("/client/game/mode", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            try
+            {
+                var matches = BackendModeRegex.Matches(rawLine);
+                if (matches.Count > 0)
+                {
+                    var m = matches[^1];
+                    var raw = (m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value).ToLowerInvariant();
+                    last = raw switch
+                    {
+                        "pvp-season" => "pvp-season",
+                        "pve" => "pve",
+                        _ => "regular"
+                    };
+                }
+            }
+            catch (RegexMatchTimeoutException) { }
+        }
+        return last;
+    }
+
+    private static List<(string nickname, int level)> ExtractNicknameLevels(string text)
+    {
+        var list = new List<(string nickname, int level)>();
+        if (!text.Contains("\"Nickname\"", StringComparison.OrdinalIgnoreCase) ||
+            !text.Contains("\"Level\"", StringComparison.OrdinalIgnoreCase))
+            return list;
+
+        try
+        {
+            foreach (Match m in NicknameLevelRegex.Matches(text))
+            {
+                var nick = m.Groups[1].Value.Trim();
+                if (string.IsNullOrEmpty(nick)) continue;
+                if (int.TryParse(m.Groups[2].Value, System.Globalization.NumberStyles.Integer,
+                        System.Globalization.CultureInfo.InvariantCulture, out var lvl) && lvl is >= 1 and <= 79)
+                {
+                    list.Add((nick, lvl));
+                }
+            }
+        }
+        catch (RegexMatchTimeoutException) { }
+        return list;
+    }
+
+    private static DateTime FindNearestPrecedingTimestamp(string text, int matchIndex, DateTime fallback)
+    {
+        int startLimit = Math.Max(0, matchIndex - 1500);
+        int cursor = Math.Min(matchIndex, text.Length - 1);
+        while (cursor >= startLimit)
+        {
+            int lineStart = text.LastIndexOf('\n', cursor);
+            int actualStart = lineStart >= 0 ? lineStart + 1 : 0;
+            int lineEnd = text.IndexOf('\n', actualStart);
+            if (lineEnd < 0) lineEnd = text.Length;
+            int len = Math.Min(40, Math.Max(0, lineEnd - actualStart));
+            if (len >= 19)
+            {
+                var prefix = text.Substring(actualStart, len).TrimEnd('\r');
+                var ts = ParseLineTimestamp(prefix);
+                if (LineTimestampRegex.IsMatch(prefix))
+                    return ts;
+            }
+            if (lineStart <= 0) break;
+            cursor = lineStart - 1;
+        }
+        return fallback;
+    }
+
+    private static string MapNotificationTypeCode(string code) => code switch
+    {
+        "10" => "started",
+        "11" => "failed",
+        "12" => "complete",
+        _ => ""
+    };
+
+    private static List<QuestLogEvent> ExtractQuestEvents(string text)
+    {
+        var positioned = new List<(int pos, QuestLogEvent ev)>();
+        var seen = new HashSet<(string taskId, string status)>();
+        var fallbackNow = DateTime.Now;
+
+        void AddEvent(int pos, string id, string status, DateTime ts)
+        {
+            if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(status)) return;
+            if (seen.Add((id, status)))
+                positioned.Add((pos, new QuestLogEvent(id, status, ts)));
+        }
+
+        // 1) Full-text multiline pretty-printed JSON scan for EFT push-notifications ("message": { ... })
+        // Note: never inspect "text" — EFT writes "text": "quest started" even for type 12 (complete)!
+        if (text.Contains("templateId", StringComparison.OrdinalIgnoreCase) &&
+            text.Contains("\"type\"", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                foreach (Match m in MessageNotificationRegex.Matches(text))
+                {
+                    var status = MapNotificationTypeCode(m.Groups[1].Value);
+                    var id = m.Groups[2].Value.ToLowerInvariant();
+                    var ts = FindNearestPrecedingTimestamp(text, m.Index, fallbackNow);
+                    AddEvent(m.Index, id, status, ts);
+                }
+            }
+            catch (RegexMatchTimeoutException) { }
+
+            try
+            {
+                foreach (Match m in MessageNotificationRevRegex.Matches(text))
+                {
+                    var id = m.Groups[1].Value.ToLowerInvariant();
+                    var status = MapNotificationTypeCode(m.Groups[2].Value);
+                    var ts = FindNearestPrecedingTimestamp(text, m.Index, fallbackNow);
+                    AddEvent(m.Index, id, status, ts);
+                }
+            }
+            catch (RegexMatchTimeoutException) { }
+        }
+
+        // 2) Line-by-line scan for standalone MessageText keys, single-line flat notifications, and explicit questId/taskId
+        int lineOffset = 0;
+        var lines = text.Split('\n');
+        foreach (var rawLine in lines)
+        {
+            int curOffset = lineOffset;
+            lineOffset += rawLine.Length + 1;
             var line = rawLine.TrimEnd('\r');
             if (line.Length < 24) continue;
             var ts = ParseLineTimestamp(line);
@@ -517,7 +790,7 @@ public sealed class LogWatcher : IDisposable
                             "failmessagetext" => "failed",
                             _ => ""
                         };
-                        AddEvent(id, status, ts);
+                        AddEvent(curOffset + m.Index, id, status, ts);
                     }
                 }
 
@@ -528,14 +801,8 @@ public sealed class LogWatcher : IDisposable
                     {
                         var code = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[4].Value;
                         var id = (m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value).ToLowerInvariant();
-                        var status = code switch
-                        {
-                            "10" => "started",
-                            "11" => "failed",
-                            "12" => "complete",
-                            _ => ""
-                        };
-                        AddEvent(id, status, ts);
+                        var status = MapNotificationTypeCode(code);
+                        AddEvent(curOffset + m.Index, id, status, ts);
                     }
                 }
 
@@ -554,14 +821,14 @@ public sealed class LogWatcher : IDisposable
                             "fail" or "failed" => "failed",
                             _ => ""
                         };
-                        AddEvent(id, status, ts);
+                        AddEvent(curOffset + m.Index, id, status, ts);
                     }
                 }
             }
             catch (RegexMatchTimeoutException) { }
         }
 
-        return list;
+        return positioned.OrderBy(p => p.pos).Select(p => p.ev).ToList();
     }
 
     public void Dispose() => Stop();

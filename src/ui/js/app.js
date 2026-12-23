@@ -508,6 +508,22 @@ function pruneSquadMemory(overlay) {
   }
 }
 
+function updateOverlayHotkeyLabels(overlayKey, clickThroughKey) {
+  if (overlayKey || clickThroughKey) {
+    state.settings.hotkeys = {
+      ...(state.settings.hotkeys || {}),
+      ...(overlayKey ? { overlay: overlayKey } : {}),
+      ...(clickThroughKey ? { clickThrough: clickThroughKey } : {}),
+    };
+  }
+  const ovKey = overlayKey || state.settings.hotkeys?.overlay || 'F8';
+  const ctKey = clickThroughKey || state.settings.hotkeys?.clickThrough || 'F9';
+  const ctKeyEl = document.getElementById('overlay-ct-key');
+  if (ctKeyEl) ctKeyEl.textContent = ctKey;
+  const hintsEl = document.getElementById('overlay-hints');
+  if (hintsEl) hintsEl.textContent = `${ovKey} · ${ctKey}`;
+}
+
 async function applyOverlayInit(msg) {
   state.settings.gameMode = msg.mode || state.settings.gameMode || 'regular';
   if (msg.theme) {
@@ -518,6 +534,7 @@ async function applyOverlayInit(msg) {
     state.settings.customBgColor = msg.customBgColor || '';
     applyCustomBgPalette(state.settings.customBgColor);
   }
+  updateOverlayHotkeyLabels(msg.overlayKey, msg.clickThroughKey);
   if (msg.progress) state.progress = normalizeProgress(msg.progress);
   if (msg.map) state.selectedMap = msg.map;
   if (msg.lastPosition) state.lastPosition = msg.lastPosition;
@@ -617,6 +634,9 @@ async function handleHostMessage(msg) {
       state.overlayClickThrough = !!msg.enabled;
       const root = document.getElementById('overlay-root');
       if (root) root.classList.toggle('click-through', state.overlayClickThrough);
+      const banner = document.getElementById('overlay-ct-banner');
+      if (banner) banner.classList.toggle('hidden', !state.overlayClickThrough);
+      updateOverlayHotkeyLabels(msg.overlayKey, msg.clickThroughKey);
       break;
     }
 
@@ -671,11 +691,28 @@ async function handleHostMessage(msg) {
     }
 
     case 'logScanResult': {
+      const prevActive = state.progress.activeTasks.length;
       if (msg.progress) {
         state.progress = normalizeProgress(msg.progress);
-        updateBadges();
       }
-      toast(msg.summary || 'Сканирование логов завершено', msg.foundCount > 0 ? 'ok' : 'info', 4200);
+      updateBadges();
+      const found = Number(msg.foundCount || 0);
+      const hint = typeof msg.hint === 'string' ? msg.hint.trim() : '';
+      if (found === 0 && hint) {
+        toast(hint, 'info', 6000);
+      } else if (found > 0) {
+        const addedActive = Math.max(0, state.progress.activeTasks.length - prevActive);
+        const completedTotal = state.progress.completedTasks.length;
+        const countsText = `Активных: +${addedActive} / Выполнено: ${completedTotal}`;
+        const summaryText = typeof msg.summary === 'string' ? msg.summary.trim() : '';
+        toast(
+          summaryText && !summaryText.includes('Активных:') ? `${summaryText} · ${countsText}` : countsText,
+          'ok',
+          4200,
+        );
+      } else {
+        toast(msg.summary || 'Сканирование логов завершено', 'info', 4200);
+      }
       if (!isOverlayMode) renderCurrentView();
       break;
     }
@@ -804,18 +841,32 @@ async function handleHostMessage(msg) {
     }
 
     case 'settingsUpdated': {
+      const prevLvl = Number(state.settings.playerLevel || 1);
       state.settings = { ...state.settings, ...(msg.data || {}) };
+      const lvlChanged = Number(state.settings.playerLevel || 1) !== prevLvl;
       syncMapPrefsFromSettings();
       document.documentElement.setAttribute('data-theme', state.settings.theme || 'olive');
       applyCustomBgPalette(state.settings.customBgColor || '');
       applyMascotsUI();
-      if (state.view === 'settings') renderSettings(document.getElementById('view-container'));
+      if (lvlChanged) updateBadges();
+      if (state.view === 'settings') {
+        renderSettings(document.getElementById('view-container'));
+      } else if (lvlChanged && (state.view === 'overview' || state.view === 'quests')) {
+        const ae = document.activeElement;
+        const typing = ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA');
+        if (!typing) renderCurrentView();
+      }
       break;
     }
 
     case 'watchersState': {
       state.watchers = { ...state.watchers, ...(msg.data || {}) };
       updateWatcherUI();
+      if (state.view === 'settings') {
+        const ae = document.activeElement;
+        const typing = ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA');
+        if (!typing) renderSettings(document.getElementById('view-container'));
+      }
       break;
     }
 

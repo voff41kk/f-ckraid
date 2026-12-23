@@ -325,9 +325,19 @@ public partial class OverlayWindow : Window
         else
             SetWindowLong(hwnd, GWL_EXSTYLE, (ex | WS_EX_LAYERED) & ~WS_EX_TRANSPARENT);
 
+        var hk = _settings.Current.Hotkeys.Normalized();
+        var ovKey = hk.Overlay;
+        var ctKey = hk.ClickThrough;
+
         OverlayTitle.Text = enable
-            ? "МИНИ-КАРТА · ПРОКЛИКИВАЕТСЯ (F9)"
-            : "МИНИ-КАРТА · F8 СКРЫТЬ · F9 КЛИК";
+            ? $"ПРОКЛИК ({ctKey} — вернуть клики)"
+            : $"МИНИ-КАРТА · {ovKey} скрыть · {ctKey} клик";
+
+        ClickThroughBtn.Content = enable ? "🔒" : "🔓";
+        ClickThroughBtn.ToolTip = enable
+            ? $"Выключить прокликивание ({ctKey})"
+            : $"Прокликивание ({ctKey})";
+        CloseBtn.ToolTip = $"Скрыть ({ovKey})";
 
         if (enable)
         {
@@ -341,8 +351,16 @@ public partial class OverlayWindow : Window
                 OverlayBorder.BorderBrush = new SolidColorBrush(accCol);
         }
 
-        SendJson(new { type = "overlayClickThrough", enabled = enable });
+        SendJson(new
+        {
+            type = "overlayClickThrough",
+            enabled = enable,
+            overlayKey = ovKey,
+            clickThroughKey = ctKey
+        });
     }
+
+    private void ClickThroughBtn_Click(object sender, RoutedEventArgs e) => ToggleClickThrough();
 
     private void DragBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {

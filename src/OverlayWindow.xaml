@@ -12,6 +12,31 @@
         ShowInTaskbar="False"
         ShowActivated="False"
         ResizeMode="CanResizeWithGrip">
+  <Window.Resources>
+    <Style x:Key="OverlayHeaderBtn" TargetType="Button">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Focusable" Value="False" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="3" Padding="1,0">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="bd" Property="Background" Value="#26332B" />
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="bd" Property="Background" Value="#34463B" />
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Window.Resources>
   <Grid>
     <Border x:Name="OverlayBorder"
             CornerRadius="8"
@@ -35,17 +60,21 @@
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
               <TextBlock x:Name="OverlayTitle" Text="F*CK RAID · F8 СКРЫТЬ · F9 КЛИК"
                          Foreground="#C4A665" FontSize="10" FontWeight="SemiBold"
-                         FontFamily="Consolas" />
+                         FontFamily="Consolas" TextTrimming="CharacterEllipsis" />
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-              <Button Content="−" Width="20" Height="18" FontSize="12" Margin="0,0,2,0"
-                      Background="Transparent" BorderThickness="0" Foreground="#97A49A"
+              <Button x:Name="ClickThroughBtn" Style="{StaticResource OverlayHeaderBtn}" Content="🔓" Width="22" Height="18" FontSize="10" Margin="0,0,2,0"
+                      FontFamily="Segoe UI Emoji"
+                      Foreground="#C4A665"
+                      Click="ClickThroughBtn_Click" ToolTip="Прокликивание (F9)" />
+              <Button Style="{StaticResource OverlayHeaderBtn}" Content="−" Width="20" Height="18" FontSize="12" Margin="0,0,2,0"
+                      Foreground="#97A49A"
                       Click="OpacityDown_Click" ToolTip="Прозрачнее" />
-              <Button Content="+" Width="20" Height="18" FontSize="12" Margin="0,0,4,0"
-                      Background="Transparent" BorderThickness="0" Foreground="#97A49A"
+              <Button Style="{StaticResource OverlayHeaderBtn}" Content="+" Width="20" Height="18" FontSize="12" Margin="0,0,4,0"
+                      Foreground="#97A49A"
                       Click="OpacityUp_Click" ToolTip="Плотнее" />
-              <Button Content="✕" Width="20" Height="18" FontSize="11"
-                      Background="Transparent" BorderThickness="0" Foreground="#BD6D60"
+              <Button x:Name="CloseBtn" Style="{StaticResource OverlayHeaderBtn}" Content="✕" Width="20" Height="18" FontSize="11"
+                      Foreground="#BD6D60"
                       Click="CloseBtn_Click" ToolTip="Скрыть (F8)" />
             </StackPanel>
           </Grid>

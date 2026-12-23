@@ -512,7 +512,7 @@ export function renderQuests(container, navTo) {
       <div class="page-header">
         <div>
           <h1 class="page-title">КВЕСТЫ <span>И ПРОГРЕСС</span></h1>
-          <div class="page-sub">Активных: <b>${state.progress.activeTasks.length}</b> · Выполнено: <b>${state.progress.completedTasks.length}</b> · Ур. ЧВК: <b>${state.settings.playerLevel || 1}</b> · Всего: ${Object.keys(state.tasksById).length}</div>
+          <div class="page-sub">Активных: <b>${state.progress.activeTasks.length}</b> · Выполнено: <b>${state.progress.completedTasks.length}</b> · <label class="q-lvl-inline" title="Уровень ЧВК — сразу фильтрует вкладку «Доступны сейчас»"><span>Ур. ЧВК:</span><input class="input mono q-lvl-input" id="q-player-level" type="number" min="1" max="79" value="${Number(state.settings.playerLevel || 1)}" /></label> · Всего: ${Object.keys(state.tasksById).length}</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
           <div class="pill-tabs" id="q-sub-tabs">
@@ -533,6 +533,13 @@ export function renderQuests(container, navTo) {
       qSubView = btn.dataset.sv;
       renderQuests(container, navTo);
     });
+  });
+  document.getElementById('q-player-level')?.addEventListener('change', (e) => {
+    const val = Math.max(1, Math.min(79, parseInt(e.target.value, 10) || 1));
+    state.settings.playerLevel = val;
+    e.target.value = String(val);
+    saveSettingsNow();
+    renderQuests(container, navTo);
   });
   document.getElementById('q-scan-logs')?.addEventListener('click', () => postHost('scanPastLogs'));
   document.getElementById('q-clear-all')?.addEventListener('click', async () => {
@@ -610,7 +617,7 @@ export function renderQuests(container, navTo) {
     if (cntEl) cntEl.textContent = list.length > 90 ? `Показано 90 из ${list.length}` : `Показано ${list.length}`;
 
     if (list.length === 0) {
-      grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1"><h3>Ничего не найдено</h3><p>Измените фильтры, уровень ЧВК в Настройках или строку поиска.</p></div>`;
+      grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1"><h3>Ничего не найдено</h3><p>Измените фильтры, уровень ЧВК выше или строку поиска.</p></div>`;
       return;
     }
 
@@ -1851,6 +1858,9 @@ export function renderSettings(container) {
               <input class="input mono" id="st-logs-path" value="${escapeHtml(s.logsPath)}" />
               <button class="btn" id="st-pick-logs">Обзор</button>
             </div>
+            ${buildLogsActiveMetaHtml(w)}
+            ${buildLogsInstallationsHtml(w, s.logsPath)}
+            <div class="logs-helper-note">Логи EFT записывают только живые события (принятие/сдача квестов, карта, режим) и не хранят уровень ЧВК или уже принятые ранее квесты (<code>push-notifications</code> логирует лишь новые события).</div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button class="btn" id="st-autodetect">Найти автоматически</button>
@@ -2050,6 +2060,12 @@ export function renderSettings(container) {
     const v = e.target.value.trim();
     if (v !== state.settings.logsPath) { state.settings.logsPath = v; saveField('Путь логов сохранён'); }
   });
+  container.querySelectorAll('.logs-inst-pill[data-logs-path]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const p = btn.dataset.logsPath || '';
+      if (p) postHost('selectLogsPath', { path: p });
+    });
+  });
 
   const bindToggle = (id, key) => {
     document.getElementById(id)?.addEventListener('change', (e) => {
@@ -2183,6 +2199,50 @@ function themeBtn(id, name, color) {
   return `<button class="theme-btn ${state.settings.theme === id ? 'active' : ''}" data-th="${id}">
     <span class="theme-dot" style="background:${color}"></span><span>${name}</span>
   </button>`;
+}
+
+function formatLogsDate(raw, withYear = false) {
+  if (!raw) return '';
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return String(raw);
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  return withYear ? `${dd}.${mm}.${d.getFullYear()}` : `${dd}.${mm}`;
+}
+
+function formatLogsVersion(ver) {
+  if (!ver) return '';
+  const s = String(ver).trim();
+  if (!s) return '';
+  return /^v/i.test(s) ? s : `v${s}`;
+}
+
+function buildLogsActiveMetaHtml(w) {
+  const parts = [];
+  const ver = formatLogsVersion(w?.activeLogsVersion);
+  const dt = formatLogsDate(w?.activeLogsLastWrite, true);
+  if (ver) parts.push(`Версия EFT: <b>${escapeHtml(ver)}</b>`);
+  if (dt) parts.push(`Последняя сессия: <b>${escapeHtml(dt)}</b>`);
+  if (!parts.length) return '';
+  return `<div class="logs-active-meta mono">${parts.join(' · ')}</div>`;
+}
+
+function buildLogsInstallationsHtml(w, currentLogsPath) {
+  const list = w?.logsInstallations;
+  if (!Array.isArray(list) || list.length <= 1) return '';
+  const curNorm = String(currentLogsPath || '').trim().toLowerCase();
+  const pills = list.map((inst) => {
+    const p = String(inst?.path || '').trim();
+    if (!p) return '';
+    const label = inst?.label || inst?.source || (/steam/i.test(p) ? 'Steam' : 'BSG');
+    const ver = formatLogsVersion(inst?.version);
+    const dt = formatLogsDate(inst?.lastWrite || inst?.lastWriteUtc || inst?.lastSession || '', false);
+    const isActive = inst?.isActive === true || (curNorm && p.toLowerCase() === curNorm);
+    const text = [label, ver, dt].filter(Boolean).join(' · ');
+    return `<button type="button" class="logs-inst-pill mono ${isActive ? 'active' : ''}" data-logs-path="${escapeHtml(p)}" title="${escapeHtml(p)}">${escapeHtml(text)}</button>`;
+  }).filter(Boolean).join('');
+  if (!pills) return '';
+  return `<div class="logs-installs-row"><span class="logs-installs-label">Установки EFT:</span>${pills}</div>`;
 }
 
 function modeLabel(m) {

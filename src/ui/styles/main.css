@@ -2027,6 +2027,34 @@ kbd {
   margin-left: auto;
   opacity: 0.78;
 }
+.overlay-ct-banner {
+  position: absolute;
+  top: 34px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 650;
+  pointer-events: none;
+  background: rgba(10, 22, 30, 0.9);
+  border: 1px solid #59b8e6;
+  border-radius: 999px;
+  padding: 3px 11px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #edf2ed;
+  white-space: nowrap;
+  max-width: calc(100% - 16px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.65);
+}
+.overlay-ct-banner kbd {
+  background: rgba(89, 184, 230, 0.22);
+  border-color: #59b8e6;
+  color: #edf2ed;
+  padding: 0 4px;
+  font-size: 9.5px;
+  margin: 0 1px;
+}
 .ov-peer-tip {
   background: color-mix(in srgb, var(--bg) 88%, transparent) !important;
   color: #bde6f7 !important;
@@ -2132,6 +2160,71 @@ kbd {
   width: 34px;
   height: 34px;
   object-fit: contain;
+}
+.q-lvl-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  vertical-align: middle;
+}
+.q-lvl-input {
+  width: 56px;
+  padding: 2px 6px;
+  font-size: 12px;
+  line-height: 1.2;
+  color: var(--brass-strong);
+  border-color: color-mix(in srgb, var(--brass) 45%, var(--line));
+}
+.logs-active-meta {
+  font-size: 10.5px;
+  color: var(--green);
+  margin-top: 2px;
+}
+.logs-active-meta b {
+  color: var(--text);
+  font-weight: 600;
+}
+.logs-installs-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 4px;
+}
+.logs-installs-label {
+  font-size: 10.5px;
+  color: var(--text-dim);
+}
+.logs-inst-pill {
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel-2);
+  color: var(--text-muted);
+  font-size: 10.5px;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s, color 0.12s;
+}
+.logs-inst-pill:hover {
+  border-color: var(--brass);
+  color: var(--text);
+}
+.logs-inst-pill.active {
+  border-color: var(--brass-strong);
+  background: var(--brass-soft);
+  color: var(--brass-strong);
+  font-weight: 600;
+}
+.logs-helper-note {
+  font-size: 11px;
+  color: var(--text-dim);
+  line-height: 1.4;
+  margin-top: 3px;
+}
+.logs-helper-note code {
+  font-family: 'Roboto Mono', monospace;
+  font-size: 10px;
+  color: var(--text-muted);
 }
 
 /* Ammo Chart */

@@ -78,9 +78,11 @@ public sealed class AppSettings
     public HotkeyConfig Hotkeys { get; set; } = new();
 }
 
+public sealed record EftLogsInstall(string Path, string Version, DateTime LastWriteUtc, string SessionName);
+
 public sealed class SettingsService
 {
-    public const string AppVersion = "0.3.2";
+    public const string AppVersion = "0.3.3";
     // Default GitHub repository so friends get auto-updates out of the box
     public const string DefaultUpdateRepo = "voff41kk/f-ckraid";
 
@@ -98,6 +100,11 @@ public sealed class SettingsService
     public string SettingsFile { get; }
     public string CacheDir { get; }
     public AppSettings Current { get; private set; }
+    public string? PendingLogsSwitchNotice { get; set; }
+    public bool LogsPathSwitchedOnStart { get; private set; }
+    public string? LogsSwitchedFrom { get; private set; }
+    public string? LogsSwitchedTo { get; private set; }
+    public string? LogsSwitchedVersion { get; private set; }
 
     public SettingsService()
     {
@@ -197,6 +204,11 @@ public sealed class SettingsService
         }
     }
 
+    private static readonly System.Text.RegularExpressions.Regex LogFolderMetaRegex = new(
+        @"^log_(\d{4})\.(\d{2})\.(\d{2})_(\d{2})-(\d{2})-(\d{2})(?:_([0-9][0-9A-Za-z.\-]+))?$",
+        System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.IgnoreCase,
+        TimeSpan.FromMilliseconds(150));
+
     public void AutoDetectPathsIfMissing(bool force = false)
     {
         if (force || string.IsNullOrWhiteSpace(Current.ScreenshotsPath) || !Directory.Exists(Current.ScreenshotsPath))
@@ -206,12 +218,260 @@ public sealed class SettingsService
                 Current.ScreenshotsPath = foundShot;
         }
 
-        if (force || string.IsNullOrWhiteSpace(Current.LogsPath) || !Directory.Exists(Current.LogsPath))
+        if (TryAutoSelectNewerLogsPath(out var switchedFrom, out var switchedTo, out var newVer))
+        {
+            if (!string.IsNullOrWhiteSpace(switchedTo))
+            {
+                LogsPathSwitchedOnStart = true;
+                LogsSwitchedFrom = switchedFrom;
+                LogsSwitchedTo = switchedTo;
+                LogsSwitchedVersion = newVer;
+                if (!string.IsNullOrWhiteSpace(switchedFrom))
+                {
+                    var verLabel = string.IsNullOrWhiteSpace(newVer) ? "" : $" ({newVer})";
+                    PendingLogsSwitchNotice = $"Логи EFT переключены на свежую установку{verLabel}: {switchedTo}";
+                }
+            }
+        }
+        else if (force)
         {
             var foundLogs = DetectLogsPath();
             if (!string.IsNullOrEmpty(foundLogs))
                 Current.LogsPath = foundLogs;
         }
+    }
+
+    public bool TryAutoSelectNewerLogsPath(out string? switchedFrom, out string? switchedTo, out string? newVersion)
+    {
+        switchedFrom = null;
+        switchedTo = null;
+        newVersion = null;
+
+        var installs = DetectLogsInstallations();
+        if (installs.Count == 0)
+            return false;
+
+        var newest = installs[0];
+        var currentPath = Current.LogsPath ?? "";
+
+        if (string.IsNullOrWhiteSpace(currentPath) || !Directory.Exists(currentPath))
+        {
+            if (PathsEqual(currentPath, newest.Path))
+                return false;
+            switchedFrom = string.IsNullOrWhiteSpace(currentPath) ? null : currentPath;
+            switchedTo = newest.Path;
+            newVersion = newest.Version;
+            Current.LogsPath = newest.Path;
+            Save();
+            return true;
+        }
+
+        // Only auto-switch when the configured folder is a known standard EFT install
+        var isStandardInstall = GetLogsPathCandidates().Any(c => PathsEqual(c, currentPath));
+        if (!isStandardInstall)
+            return false;
+
+        if (PathsEqual(currentPath, newest.Path))
+            return false;
+
+        var currentInstall = installs.FirstOrDefault(i => PathsEqual(i.Path, currentPath));
+        if (currentInstall == null || (newest.LastWriteUtc - currentInstall.LastWriteUtc) >= TimeSpan.FromMinutes(10))
+        {
+            switchedFrom = currentPath;
+            switchedTo = newest.Path;
+            newVersion = newest.Version;
+            Current.LogsPath = newest.Path;
+            Save();
+            return true;
+        }
+
+        return false;
+    }
+
+    public static bool PathsEqual(string? a, string? b)
+    {
+        if (string.IsNullOrWhiteSpace(a) || string.IsNullOrWhiteSpace(b))
+            return false;
+        try
+        {
+            var na = Path.TrimEndingDirectorySeparator(Path.GetFullPath(a.Trim()));
+            var nb = Path.TrimEndingDirectorySeparator(Path.GetFullPath(b.Trim()));
+            return string.Equals(na, nb, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return string.Equals(a.Trim().TrimEnd('\\', '/'), b.Trim().TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    public static bool TryParseLogFolderMeta(string dirPath, out DateTime timestampUtc, out string version, out string sessionName)
+    {
+        sessionName = Path.GetFileName(dirPath.TrimEnd('\\', '/'));
+        version = "";
+        timestampUtc = DateTime.MinValue;
+
+        if (!string.IsNullOrEmpty(sessionName))
+        {
+            try
+            {
+                var m = LogFolderMetaRegex.Match(sessionName);
+                if (m.Success)
+                {
+                    int year = int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+                    int month = int.Parse(m.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture);
+                    int day = int.Parse(m.Groups[3].Value, System.Globalization.CultureInfo.InvariantCulture);
+                    int hour = int.Parse(m.Groups[4].Value, System.Globalization.CultureInfo.InvariantCulture);
+                    int min = int.Parse(m.Groups[5].Value, System.Globalization.CultureInfo.InvariantCulture);
+                    int sec = int.Parse(m.Groups[6].Value, System.Globalization.CultureInfo.InvariantCulture);
+                    version = m.Groups[7].Success ? m.Groups[7].Value : "";
+                    var localDt = new DateTime(year, month, day, hour, min, sec, DateTimeKind.Local);
+                    timestampUtc = localDt.ToUniversalTime();
+                    return true;
+                }
+            }
+            catch { }
+        }
+
+        // Fallback: newest *.log file inside directory, then directory LastWriteTimeUtc
+        try
+        {
+            DateTime newestLog = DateTime.MinValue;
+            foreach (var f in Directory.EnumerateFiles(dirPath, "*.log"))
+            {
+                try
+                {
+                    var wt = File.GetLastWriteTimeUtc(f);
+                    if (wt > newestLog) newestLog = wt;
+                }
+                catch { }
+            }
+            if (newestLog > DateTime.MinValue)
+            {
+                timestampUtc = newestLog;
+                return false;
+            }
+        }
+        catch { }
+
+        try
+        {
+            timestampUtc = Directory.GetLastWriteTimeUtc(dirPath);
+        }
+        catch { }
+        return false;
+    }
+
+    public static EftLogsInstall? InspectLogsDirectory(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
+            return null;
+
+        try
+        {
+            var logDirs = Directory.GetDirectories(path, "log_*");
+            if (logDirs.Length > 0)
+            {
+                DateTime bestTs = DateTime.MinValue;
+                DateTime bestFileTs = DateTime.MinValue;
+                string bestVer = "";
+                string bestSession = "";
+                foreach (var d in logDirs)
+                {
+                    TryParseLogFolderMeta(d, out var tsUtc, out var ver, out var sess);
+                    DateTime fileTs = DateTime.MinValue;
+                    try
+                    {
+                        foreach (var f in Directory.EnumerateFiles(d, "*.log"))
+                        {
+                            try
+                            {
+                                var wt = File.GetLastWriteTimeUtc(f);
+                                if (wt > fileTs) fileTs = wt;
+                            }
+                            catch { }
+                        }
+                    }
+                    catch { }
+
+                    if (tsUtc > bestTs || (tsUtc == bestTs && fileTs > bestFileTs))
+                    {
+                        bestTs = tsUtc;
+                        bestFileTs = fileTs;
+                        bestVer = ver;
+                        bestSession = sess;
+                    }
+                }
+                return new EftLogsInstall(path, bestVer, bestTs, bestSession);
+            }
+
+            // Fallback: user selected a single log_* directory containing *.log files directly
+            DateTime newestDirect = DateTime.MinValue;
+            foreach (var f in Directory.EnumerateFiles(path, "*.log"))
+            {
+                try
+                {
+                    var wt = File.GetLastWriteTimeUtc(f);
+                    if (wt > newestDirect) newestDirect = wt;
+                }
+                catch { }
+            }
+            if (newestDirect > DateTime.MinValue)
+            {
+                TryParseLogFolderMeta(path, out var tsUtc, out var ver, out var sess);
+                return new EftLogsInstall(path, ver, tsUtc > DateTime.MinValue ? tsUtc : newestDirect, sess);
+            }
+        }
+        catch { }
+
+        return null;
+    }
+
+    private static List<string> GetLogsPathCandidates()
+    {
+        var candidates = new List<string>
+        {
+            @"C:\Battlestate Games\Escape from Tarkov\Logs",
+            @"D:\Battlestate Games\Escape from Tarkov\Logs",
+            @"E:\Battlestate Games\Escape from Tarkov\Logs",
+            @"C:\Program Files (x86)\Steam\steamapps\common\Escape from Tarkov\Logs",
+            @"D:\SteamLibrary\steamapps\common\Escape from Tarkov\Logs",
+            @"E:\SteamLibrary\steamapps\common\Escape from Tarkov\Logs",
+            @"C:\Program Files (x86)\Steam\steamapps\common\Escape from Tarkov\build\Logs",
+            @"D:\SteamLibrary\steamapps\common\Escape from Tarkov\build\Logs",
+            @"E:\SteamLibrary\steamapps\common\Escape from Tarkov\build\Logs"
+        };
+
+        // Check all fixed drives for standard EFT paths
+        try
+        {
+            foreach (var d in DriveInfo.GetDrives().Where(d => d.IsReady && d.DriveType == DriveType.Fixed))
+            {
+                candidates.Add(Path.Combine(d.RootDirectory.FullName, "Battlestate Games", "Escape from Tarkov", "Logs"));
+                candidates.Add(Path.Combine(d.RootDirectory.FullName, "Games", "Escape from Tarkov", "Logs"));
+                candidates.Add(Path.Combine(d.RootDirectory.FullName, "SteamLibrary", "steamapps", "common", "Escape from Tarkov", "Logs"));
+                candidates.Add(Path.Combine(d.RootDirectory.FullName, "SteamLibrary", "steamapps", "common", "Escape from Tarkov", "build", "Logs"));
+            }
+        }
+        catch { }
+
+        return candidates
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    public static List<EftLogsInstall> DetectLogsInstallations()
+    {
+        var installs = new List<EftLogsInstall>();
+        foreach (var path in GetLogsPathCandidates())
+        {
+            var info = InspectLogsDirectory(path);
+            if (info != null)
+                installs.Add(info);
+        }
+
+        return installs
+            .OrderByDescending(i => i.LastWriteUtc)
+            .ToList();
     }
 
     public static string DetectScreenshotsPath()
@@ -247,35 +507,12 @@ public sealed class SettingsService
 
     public static string DetectLogsPath()
     {
-        var candidates = new List<string>
-        {
-            @"C:\Battlestate Games\Escape from Tarkov\Logs",
-            @"D:\Battlestate Games\Escape from Tarkov\Logs",
-            @"E:\Battlestate Games\Escape from Tarkov\Logs",
-            @"C:\Program Files (x86)\Steam\steamapps\common\Escape from Tarkov\Logs",
-            @"D:\SteamLibrary\steamapps\common\Escape from Tarkov\Logs",
-            @"E:\SteamLibrary\steamapps\common\Escape from Tarkov\Logs",
-            @"C:\Program Files (x86)\Steam\steamapps\common\Escape from Tarkov\build\Logs",
-            @"D:\SteamLibrary\steamapps\common\Escape from Tarkov\build\Logs",
-            @"E:\SteamLibrary\steamapps\common\Escape from Tarkov\build\Logs"
-        };
+        var newest = DetectLogsInstallations().FirstOrDefault();
+        if (newest != null)
+            return newest.Path;
 
-        // Check all fixed drives for standard EFT paths
-        try
-        {
-            foreach (var d in DriveInfo.GetDrives().Where(d => d.IsReady && d.DriveType == DriveType.Fixed))
-            {
-                candidates.Add(Path.Combine(d.RootDirectory.FullName, "Battlestate Games", "Escape from Tarkov", "Logs"));
-                candidates.Add(Path.Combine(d.RootDirectory.FullName, "Games", "Escape from Tarkov", "Logs"));
-                candidates.Add(Path.Combine(d.RootDirectory.FullName, "SteamLibrary", "steamapps", "common", "Escape from Tarkov", "Logs"));
-                candidates.Add(Path.Combine(d.RootDirectory.FullName, "SteamLibrary", "steamapps", "common", "Escape from Tarkov", "build", "Logs"));
-            }
-        }
-        catch { }
-
-        // Prefer a folder that actually contains log_* subdirectories
         string? firstExisting = null;
-        foreach (var path in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
+        foreach (var path in GetLogsPathCandidates())
         {
             if (!Directory.Exists(path)) continue;
             firstExisting ??= path;
