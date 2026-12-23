@@ -1,0 +1,12 @@
+<Application x:Class="RaidCommand.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             ShutdownMode="OnMainWindowClose">
+  <Application.Resources>
+    <SolidColorBrush x:Key="BgBrush" Color="#0A0F0C" />
+    <SolidColorBrush x:Key="PanelBrush" Color="#141D18" />
+    <SolidColorBrush x:Key="LineBrush" Color="#2B3A30" />
+    <SolidColorBrush x:Key="TextBrush" Color="#EDF2ED" />
+    <SolidColorBrush x:Key="BrassBrush" Color="#C4A665" />
+  </Application.Resources>
+</Application>

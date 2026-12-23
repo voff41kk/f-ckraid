@@ -1,0 +1,65 @@
+<Window x:Class="RaidCommand.OverlayWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+        Title="F*CK RAID — Мини-карта"
+        Width="360" Height="360"
+        MinWidth="220" MinHeight="220"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        ResizeMode="CanResizeWithGrip">
+  <Grid>
+    <Border x:Name="OverlayBorder"
+            CornerRadius="8"
+            BorderBrush="#C4A665"
+            BorderThickness="1"
+            Background="#E00A0F0C"
+            ClipToBounds="True">
+      <Grid>
+        <Grid.RowDefinitions>
+          <RowDefinition Height="26" />
+          <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Border x:Name="OverlayHeader" Grid.Row="0" Background="#F0101713" BorderBrush="#2B3A30" BorderThickness="0,0,0,1"
+                MouseLeftButtonDown="DragBar_MouseLeftButtonDown" Cursor="SizeAll">
+          <Grid Margin="8,0,6,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <TextBlock x:Name="OverlayTitle" Text="F*CK RAID · F8 СКРЫТЬ · F9 КЛИК"
+                         Foreground="#C4A665" FontSize="10" FontWeight="SemiBold"
+                         FontFamily="Consolas" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+              <Button Content="−" Width="20" Height="18" FontSize="12" Margin="0,0,2,0"
+                      Background="Transparent" BorderThickness="0" Foreground="#97A49A"
+                      Click="OpacityDown_Click" ToolTip="Прозрачнее" />
+              <Button Content="+" Width="20" Height="18" FontSize="12" Margin="0,0,4,0"
+                      Background="Transparent" BorderThickness="0" Foreground="#97A49A"
+                      Click="OpacityUp_Click" ToolTip="Плотнее" />
+              <Button Content="✕" Width="20" Height="18" FontSize="11"
+                      Background="Transparent" BorderThickness="0" Foreground="#BD6D60"
+                      Click="CloseBtn_Click" ToolTip="Скрыть (F8)" />
+            </StackPanel>
+          </Grid>
+        </Border>
+
+        <wv2:WebView2 x:Name="OverlayWebView" Grid.Row="1" DefaultBackgroundColor="#0A0F0C" />
+      </Grid>
+    </Border>
+    <Rectangle x:Name="ClickThroughFrame"
+               RadiusX="8" RadiusY="8"
+               Stroke="#5FA8D3"
+               StrokeThickness="1.5"
+               StrokeDashArray="4 3"
+               IsHitTestVisible="False"
+               Visibility="Collapsed" />
+  </Grid>
+</Window>

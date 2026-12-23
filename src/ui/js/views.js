@@ -1,0 +1,2182 @@
+﻿import {
+  state,
+  escapeHtml,
+  safeUrl,
+  formatRub,
+  formatDateRu,
+  getTaskStatus,
+  setTaskStatus,
+  scheduleSaveProgress,
+  saveSettingsNow,
+  saveSquadLocal,
+  normalizeProgress,
+  postHost,
+  toast,
+  copyText,
+  NEUTRAL_BG_PRESETS,
+  applyCustomBgPalette,
+} from './state.js';
+import { getPlayableMaps, countActiveTasksByMap, getTasksForMap, getBossNameRu } from './map.js';
+import { BOSS_AVATARS } from './icons.js';
+import { renderCultistCircle, openPriceHistoryModal } from './ammo.js';
+
+const BOSS_INFO = {
+  bossBully: { hp: 752, tip: 'Держится со свитой в общагах, на новой заправке или крепости. Сначала выманивай свиту за угол, используй гранаты и короткие пики.' },
+  bossKilla: { hp: 890, tip: 'Агрессивно пушит и подкатывается. Не пикай одну точку повторно — нужны патроны с высоким пробитием (или по ногам).' },
+  bossTagilla: { hp: 1220, tip: 'Бросается с кувалдой на ближней дистанции. Отстреливай ноги на отходе и не оставайся в узких тупиках.' },
+  bossGluhar: { hp: 1010, tip: 'Опаснейшая свита из 6 бойцов (штурмовики, разведчики, охрана). Бей из-за укрытий, выманивая в узкие двери.' },
+  bossKojaniy: { hp: 812, tip: 'Контролирует лесопилку со СВД. Не пересекай открытый двор — обходи по краю через скалы и брёвна.' },
+  bossSanitar: { hp: 1270, tip: 'Активно лечится стимуляторами. Подавляй очередями и быстро сокращай дистанцию, чтобы не дать отхилиться.' },
+  bossBoar: { hp: 1300, tip: 'Окопан на Лексосе с пулемётом и охраной. Берегись мин по периметру, заходи со стороны КПП или с гранатами.' },
+  bossZryachiy: { hp: 1655, tip: 'Снайпер на острове маяка. Без декодера проход заминирован и простреливается.' },
+  bossKolontay: { hp: 1090, tip: 'В ближнем бою клинит оружие дубинкой! Держи дистанцию и снимай охрану первой.' },
+  bossPartisan: { hp: 850, tip: 'Ставит растяжки вокруг укрытий и охотится на низкую карму. Внимательно смотри под ноги в лесу.' },
+  bossKnight: { hp: 1120, tip: 'Тройка Головорезов (Найт, Биг Пайп, Бёрдай). Выманивай на закрытое пространство и принимай по одному.' },
+  bossTagillaAgro: { hp: 1350, tip: 'Усиленный Тагилла в Лабиринте. Сверхвысокая агрессия в тесных коридорах — держи пути отхода, используй гранаты и топовые патроны.' },
+  bossKillaAgro: { hp: 1050, tip: 'Агрессивная версия Киллы в Лабиринте. Следи за флангами, не стой в проходах и используй тяжёлый бронебойный калибр.' },
+  sectantPriest: { hp: 740, tip: 'Жрец сектантов появляется ночью. Бесшумен, атакует отравленным ножом и держится в кустах с сектантами-бойцами. Бери антидот и тепловизор.' },
+  exUsec: { hp: 500, tip: 'Отступники на водоочистных Маяка. Стреляют со стационарных АГС/пулемётов с огромной дистанции — заходи по флангам и снимай крыши первыми.' },
+  pmcBot: { hp: 540, tip: 'Рейдеры (Лаборатория, Резерв). Работают группой с гранатами и хорошими патронами — принимай из-за углов по одному.' },
+};
+
+function formatAgo(ts) {
+  if (!ts) return '';
+  const tMs = typeof ts === 'string' ? Date.parse(ts) : (ts < 1e12 ? ts * 1000 : ts);
+  if (!Number.isFinite(tMs)) return '';
+  const diffMin = Math.max(0, Math.floor((Date.now() - tMs) / 60000));
+  if (diffMin < 1) return 'только что';
+  if (diffMin < 60) return `${diffMin} мин назад`;
+  const h = Math.floor(diffMin / 60);
+  if (h < 24) return `${h} ч назад`;
+  return `${Math.floor(h / 24)} дн. назад`;
+}
+
+function getLatestGoonReport() {
+  const arr = state.meta?.goonReports;
+  if (!Array.isArray(arr) || arr.length === 0) return null;
+  const sorted = [...arr].sort((a, b) => {
+    const ta = typeof a.timestamp === 'string' ? Date.parse(a.timestamp) : Number(a.timestamp || 0);
+    const tb = typeof b.timestamp === 'string' ? Date.parse(b.timestamp) : Number(b.timestamp || 0);
+    return tb - ta;
+  });
+  return sorted[0] || null;
+}
+
+function bestUnitPrice(it) {
+  if (!it) return 0;
+  const p = it.p || 0;
+  const bp = it.bp || 0;
+  if (bp > 0 && (p === 0 || bp < p)) return bp;
+  return p || bp || 0;
+}
+
+// ---------------- 1. OVERVIEW ----------------
+export function renderOverview(container, navTo) {
+  container.classList.remove('map-mode');
+  const maps = getPlayableMaps();
+  const counts = countActiveTasksByMap();
+  const ranked = [...maps].sort((a, b) => (counts[b.normalizedName] || 0) - (counts[a.normalizedName] || 0));
+  const maxCnt = Math.max(1, counts[ranked[0]?.normalizedName] || 1);
+
+  const collectorIds = state.meta?.collectorItems || [];
+  const kappaFound = collectorIds.filter((id) => state.progress.kappaFound[id]).length;
+  const totalTasks = Object.keys(state.tasksById).length;
+
+  const topMap = ranked[0];
+  const topMapTasks = topMap ? getTasksForMap(topMap.id, 'active') : [];
+  const neededKeys = new Set();
+  for (const t of topMapTasks) {
+    for (const ob of t.objs || []) {
+      for (const grp of ob.keys || []) {
+        for (const kid of grp) neededKeys.add(kid);
+      }
+    }
+  }
+
+  const goon = getLatestGoonReport();
+  const goonMapObj = goon ? (state.mapsByNorm[goon.mapNorm] || Object.values(state.mapsById).find((m) => m.normalizedName === goon.mapNorm || m.name === goon.map)) : null;
+
+  const wShotOk = !!state.watchers.screenshotsExists;
+  const wLogOk = !!state.watchers.logsExists;
+  const baseOk = !!state.dataLoaded;
+
+  container.innerHTML = `
+    <div class="page">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">ОПЕРАТИВНЫЙ <span>ШТАБ</span></h1>
+          <div class="page-sub">Личный помощник без подписки · v${escapeHtml(state.appVersion || '0.3.0')} · Режим: <b>${modeLabel(state.settings.gameMode)}</b>${state.progress.lastSyncLogInfo ? ` · ${escapeHtml(state.progress.lastSyncLogInfo)}` : ''}</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn" id="ov-scan-logs">Сканировать логи</button>
+          <button class="btn" id="ov-latest-shot">Позиция из скриншота</button>
+          <button class="btn primary" id="ov-open-overlay">Мини-карта (F8)</button>
+        </div>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi">
+          <div class="kpi-label">АКТИВНЫЕ КВЕСТЫ</div>
+          <div class="kpi-val brass">${state.progress.activeTasks.length}</div>
+          <div class="kpi-note">Взято в работу</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">ВЫПОЛНЕНО КВЕСТОВ</div>
+          <div class="kpi-val green">${state.progress.completedTasks.length}</div>
+          <div class="kpi-note">из ${totalTasks || '—'} в базе</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">ПУТЬ К КАППЕ</div>
+          <div class="kpi-val">${kappaFound} / ${collectorIds.length || 44}</div>
+          <div class="kpi-note">Предметов Коллекционера</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">БАЗА TARKOV.DEV</div>
+          <div class="kpi-val" style="font-size:20px;margin-top:10px">${state.dataLoaded ? 'АКТУАЛЬНА' : 'ЗАГРУЗКА'}</div>
+          <div class="kpi-note">${escapeHtml(formatDateRu(state.meta?.updatedAt))}</div>
+        </div>
+      </div>
+
+      <div class="overview-grid">
+        <div class="card">
+          <div class="card-title">
+            <span>ПРИОРИТЕТ КАРТ ПО АКТИВНЫМ КВЕСТАМ</span>
+            <button class="btn sm" id="ov-goto-maps">Открыть карты →</button>
+          </div>
+          <div class="priority-list">
+            ${ranked.slice(0, 10).map((m, idx) => {
+              const c = counts[m.normalizedName] || 0;
+              return `
+                <div class="priority-row" data-map="${escapeHtml(m.normalizedName)}">
+                  <div class="priority-rank">#${idx + 1}</div>
+                  <div>
+                    <div class="priority-name">${escapeHtml(m.name)}</div>
+                    <div class="priority-meta">${m.raidDuration || '—'} мин · ${escapeHtml(m.players || '—')} игроков</div>
+                  </div>
+                  <div class="priority-bar"><i style="width:${Math.round((c / maxCnt) * 100)}%"></i></div>
+                  <div class="priority-count">${c}</div>
+                </div>`;
+            }).join('') || `<div class="empty-state"><p>Загрузите базу данных, нажав «База» в правом верхнем углу.</p></div>`}
+          </div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:14px">
+          ${goon ? `
+            <div class="card goon-tracker-card" id="ov-goon-card" data-goon-map="${escapeHtml(goonMapObj?.normalizedName || goon.mapNorm || '')}">
+              <div class="card-title" style="margin-bottom:6px">
+                <span>ТРЕКЕР ГОЛОВОРЕЗОВ (GOONS)</span>
+                <span class="tag danger">${escapeHtml(formatAgo(goon.timestamp) || 'репорт')}</span>
+              </div>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+                <div style="display:flex;align-items:center;gap:10px">
+                  <img src="./assets/boss_knight.png" alt="Goons" style="width:42px;height:42px;object-fit:contain" />
+                  <div>
+                    <div style="font-weight:700;font-size:15px;color:var(--brass-strong)">${escapeHtml(goonMapObj?.name || goon.map || goon.mapNorm || 'Неизвестно')}</div>
+                    <div style="font-size:11px;color:var(--text-muted)">Последний репорт сообщества</div>
+                  </div>
+                </div>
+                <button class="btn sm primary">На карту →</button>
+              </div>
+            </div>
+          ` : ''}
+
+          <div class="card">
+            <div class="card-title">
+              <span>ПЛАН СЛЕДУЮЩЕГО РЕЙДА</span>
+              <span class="tag active">${topMap ? escapeHtml(topMap.name) : '—'}</span>
+            </div>
+            ${topMapTasks.length > 0 ? `
+              <div style="display:flex;flex-direction:column;gap:7px">
+                ${topMapTasks.slice(0, 6).map((t) => `
+                  <div style="padding:8px 10px;border-radius:6px;background:var(--panel-2);border:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:8px;cursor:pointer" data-focus-task="${escapeHtml(t.id)}" data-focus-map="${escapeHtml(topMap.normalizedName)}">
+                    <div>
+                      <div style="font-weight:600;font-size:12.5px">${escapeHtml(t.name)}</div>
+                      <div style="font-size:11px;color:var(--text-muted)">${escapeHtml(state.tradersById[t.trader]?.name || '')} · Ур. ${t.minLvl}</div>
+                    </div>
+                    ${t.kappa ? '<span class="tag kappa">КАППА</span>' : ''}
+                  </div>
+                `).join('')}
+              </div>
+              ${neededKeys.size > 0 ? `
+                <div style="margin-top:12px;padding-top:10px;border-top:1px dashed var(--line)">
+                  <div style="font-size:10.5px;color:var(--brass);margin-bottom:6px;font-family:'Roboto Mono',monospace">ТРЕБУЕМЫЕ КЛЮЧИ (ОТМЕТЬТЕ В КЛЮЧНИЦЕ):</div>
+                  <div style="display:flex;flex-wrap:wrap;gap:5px">
+                    ${[...neededKeys].slice(0, 10).map((kid) => {
+                      const owned = !!state.progress.keysOwned?.[kid];
+                      const kName = state.itemsById[kid]?.n || kid;
+                      return `<label class="key-chip ${owned ? 'owned' : ''}" data-ov-key-wrap="${escapeHtml(kid)}">
+                        <input type="checkbox" data-ov-key="${escapeHtml(kid)}" ${owned ? 'checked' : ''} style="accent-color:var(--brass)" />
+                        <span>🔑 ${escapeHtml(kName)}</span>
+                      </label>`;
+                    }).join('')}
+                  </div>
+                </div>
+              ` : ''}
+            ` : `<div class="empty-state" style="padding:18px 8px">
+              <p>Пока нет активных квестов. Нажмите <b>«Сканировать логи»</b> или отметьте свои задания в разделе <b>«Квесты»</b> — штаб автоматически отсортирует выгоднейшие карты.</p>
+              <button class="btn sm primary" style="margin-top:12px" id="ov-goto-quests">Выбрать квесты</button>
+            </div>`}
+          </div>
+
+          <div class="card">
+            <div class="card-title"><span>ЧЕК-ЛИСТ ЗАПУСКА</span></div>
+            <div class="checklist">
+              <div class="check-row ${wShotOk ? 'ok' : ''}">
+                <span class="check-dot">${wShotOk ? '✓' : '!'}</span>
+                <span style="flex:1"><b>Папка Screenshots</b> — для метки игрока по PrintScreen</span>
+                <button class="btn sm" id="ov-chk-shot">${wShotOk ? 'Ок' : 'Указать'}</button>
+              </div>
+              <div class="check-row ${wLogOk ? 'ok' : ''}">
+                <span class="check-dot">${wLogOk ? '✓' : '!'}</span>
+                <span style="flex:1"><b>Папка Logs EFT</b> — автокарта и импорт квестов</span>
+                <button class="btn sm" id="ov-chk-logs">${wLogOk ? 'Скан' : 'Указать'}</button>
+              </div>
+              <div class="check-row ${baseOk ? 'ok' : ''}">
+                <span class="check-dot">${baseOk ? '✓' : '!'}</span>
+                <span style="flex:1"><b>База tarkov.dev</b> — карты, патроны, крафты и цены</span>
+                <button class="btn sm" id="ov-chk-base">${baseOk ? 'Обновить' : 'Скачать'}</button>
+              </div>
+            </div>
+            <div style="font-size:11.5px;color:var(--text-muted);margin-top:10px">Для друзей используйте раздел <b>«Живой отряд»</b> — общие квесты, пинги <b>Shift+Клик</b> и позиции союзников.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  document.getElementById('ov-scan-logs')?.addEventListener('click', () => postHost('scanPastLogs'));
+  document.getElementById('ov-latest-shot')?.addEventListener('click', () => postHost('readLatestScreenshot'));
+  document.getElementById('ov-open-overlay')?.addEventListener('click', () => postHost('toggleOverlay'));
+  document.getElementById('ov-goto-maps')?.addEventListener('click', () => navTo('maps'));
+  document.getElementById('ov-goto-quests')?.addEventListener('click', () => navTo('quests'));
+  document.getElementById('ov-chk-shot')?.addEventListener('click', () => navTo('settings'));
+  document.getElementById('ov-chk-logs')?.addEventListener('click', () => {
+    if (wLogOk) postHost('scanPastLogs');
+    else navTo('settings');
+  });
+  document.getElementById('ov-chk-base')?.addEventListener('click', () => postHost('syncData', { mode: state.settings.gameMode }));
+
+  document.getElementById('ov-goon-card')?.addEventListener('click', (e) => {
+    const mapNorm = e.currentTarget.dataset.goonMap;
+    if (mapNorm) {
+      state.selectedMap = mapNorm;
+      state.mapLayers.bosses = true;
+      navTo('maps');
+    }
+  });
+
+  container.querySelectorAll('.priority-row').forEach((row) => {
+    row.addEventListener('click', () => {
+      state.selectedMap = row.dataset.map;
+      navTo('maps');
+    });
+  });
+
+  container.querySelectorAll('[data-focus-task]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.selectedMap = el.dataset.focusMap;
+      state.focusedTaskId = el.dataset.focusTask;
+      navTo('maps');
+    });
+  });
+
+  container.querySelectorAll('input[data-ov-key]').forEach((cb) => {
+    cb.addEventListener('change', () => {
+      const kid = cb.dataset.ovKey;
+      state.progress.keysOwned[kid] = cb.checked;
+      cb.closest('.key-chip')?.classList.toggle('owned', cb.checked);
+      scheduleSaveProgress();
+    });
+  });
+}
+
+// ---------------- 2. NEEDED ("ЧТО НУЖНО / НЕ ПРОДАВАЙ!") ----------------
+let needSearch = '';
+let needSource = 'all'; // all | quests | hideout | kappa
+let needKappaOnly = false;
+let needHideDone = false;
+
+export function renderNeeded(container) {
+  container.classList.remove('map-mode');
+
+  const agg = {}; // itemId -> { id, total, sources: [{ kind, label, count, fir }] }
+  const addNeed = (itemId, count, kind, label, fir = false) => {
+    if (!itemId || count <= 0) return;
+    if (!agg[itemId]) agg[itemId] = { id: itemId, total: 0, fir: false, sources: [] };
+    agg[itemId].total += count;
+    if (fir) agg[itemId].fir = true;
+    agg[itemId].sources.push({ kind, label, count, fir });
+  };
+
+  // Remaining quests (not completed, not failed)
+  for (const t of Object.values(state.tasksById || {})) {
+    const st = getTaskStatus(t.id);
+    if (st === 'complete' || st === 'failed') continue;
+    if (needKappaOnly && !t.kappa) continue;
+    for (const ob of t.objs || []) {
+      const isItem = ob.item || ob.items?.length;
+      if (ob.fir && ob.item) {
+        addNeed(ob.item, ob.count || 1, 'quests', t.name, true);
+      } else if (ob.fir && Array.isArray(ob.items)) {
+        for (const iid of ob.items) addNeed(iid, ob.count || 1, 'quests', t.name, true);
+      } else if (isItem && /найт|передат|сдат|find|hand over/i.test(ob.desc || '')) {
+        const iid = ob.item || ob.items?.[0];
+        if (iid) addNeed(iid, ob.count || 1, 'quests', t.name, !!ob.fir);
+      }
+    }
+  }
+
+  // Unbuilt hideout modules
+  if (!needKappaOnly) {
+    for (const st of state.hideout || []) {
+      const curLvl = state.progress.hideoutLevels?.[st.id] || 0;
+      for (const lv of st.levels || []) {
+        if (lv.level <= curLvl) continue;
+        for (const ir of lv.items || []) {
+          addNeed(ir.item, ir.count || 1, 'hideout', `${st.name} Ур.${lv.level}`, !!ir.fir);
+        }
+      }
+    }
+  }
+
+  // Collector (Kappa)
+  for (const cid of state.meta?.collectorItems || []) {
+    if (state.progress.kappaFound?.[cid]) continue;
+    addNeed(cid, 1, 'kappa', 'Коллекционер (Каппа)', true);
+  }
+
+  container.innerHTML = `
+    <div class="page">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">ЧТО НУЖНО · <span>НЕ ПРОДАВАЙ!</span></h1>
+          <div class="page-sub">Единый список предметов для оставшихся квестов, непостроенного Убежища и Коллекционера</div>
+        </div>
+        <div class="pill-tabs" id="nd-tabs">
+          <button class="pill-tab ${needSource === 'all' ? 'active' : ''}" data-ns="all">Все</button>
+          <button class="pill-tab ${needSource === 'quests' ? 'active' : ''}" data-ns="quests">Квесты</button>
+          <button class="pill-tab ${needSource === 'hideout' ? 'active' : ''}" data-ns="hideout">Убежище</button>
+          <button class="pill-tab ${needSource === 'kappa' ? 'active' : ''}" data-ns="kappa">Каппа</button>
+        </div>
+      </div>
+
+      <div class="toolbar">
+        <input class="input" id="nd-search" placeholder="Поиск предмета..." value="${escapeHtml(needSearch)}" style="width:260px" />
+        <label class="btn sm" style="gap:6px"><input type="checkbox" id="nd-kappa-only" ${needKappaOnly ? 'checked' : ''} style="accent-color:var(--brass)" /><span>Только Каппа</span></label>
+        <label class="btn sm" style="gap:6px"><input type="checkbox" id="nd-hide-done" ${needHideDone ? 'checked' : ''} style="accent-color:var(--brass)" /><span>Скрыть собранные</span></label>
+        <span class="mono" id="nd-count" style="font-size:11px;color:var(--text-dim);margin-left:auto"></span>
+      </div>
+
+      <div class="items-table-wrap">
+        <table class="items-table">
+          <thead>
+            <tr>
+              <th>Предмет</th>
+              <th>Нужно</th>
+              <th>В схроне</th>
+              <th>Где требуется</th>
+              <th>Цена</th>
+            </tr>
+          </thead>
+          <tbody id="nd-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  const paint = () => {
+    const tbody = document.getElementById('nd-tbody');
+    const cntEl = document.getElementById('nd-count');
+    if (!tbody) return;
+    const q = needSearch.trim().toLowerCase();
+
+    const rows = Object.values(agg)
+      .filter((r) => {
+        if (needSource !== 'all' && !r.sources.some((s) => s.kind === needSource)) return false;
+        const have = Number(state.progress.objectiveCounts?.[`need_${r.id}`] || 0);
+        if (needHideDone && have >= r.total) return false;
+        const it = state.itemsById[r.id];
+        if (q) {
+          const hit = (it?.n || r.id).toLowerCase().includes(q)
+            || (it?.s || '').toLowerCase().includes(q)
+            || r.sources.some((s) => s.label.toLowerCase().includes(q));
+          if (!hit) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const ha = Number(state.progress.objectiveCounts?.[`need_${a.id}`] || 0) >= a.total ? 1 : 0;
+        const hb = Number(state.progress.objectiveCounts?.[`need_${b.id}`] || 0) >= b.total ? 1 : 0;
+        return ha - hb || (b.fir ? 1 : 0) - (a.fir ? 1 : 0) || b.total - a.total;
+      });
+
+    if (cntEl) cntEl.textContent = rows.length > 100 ? `Показано 100 из ${rows.length}` : `Показано ${rows.length}`;
+
+    tbody.innerHTML = rows.slice(0, 100).map((r) => {
+      const it = state.itemsById[r.id] || { n: r.id };
+      const iconSrc = safeUrl(it.ic);
+      const have = Number(state.progress.objectiveCounts?.[`need_${r.id}`] || 0);
+      const done = have >= r.total;
+      const srcHtml = r.sources.slice(0, 3).map((s) => `<span class="tag ${s.kind === 'kappa' ? 'kappa' : s.kind === 'hideout' ? 'active' : ''}">${escapeHtml(s.label)} ×${s.count}${s.fir ? ' [FIR]' : ''}</span>`).join(' ');
+      const extra = r.sources.length > 3 ? `<span class="tag">+${r.sources.length - 3}</span>` : '';
+      return `
+        <tr style="${done ? 'opacity:0.55' : ''}">
+          <td>
+            <div class="item-cell">
+              ${iconSrc ? `<img src="${escapeHtml(iconSrc)}" loading="lazy" alt="" onerror="this.style.visibility='hidden'" />` : ''}
+              <div>
+                <div style="font-weight:600">${escapeHtml(it.n)} ${r.fir ? '<span class="tag fir">[FIR]</span>' : ''}</div>
+                <div style="font-size:10.5px;color:var(--text-dim)">${escapeHtml(it.s || '')}</div>
+              </div>
+            </div>
+          </td>
+          <td class="mono" style="font-weight:700;color:var(--brass-strong)">×${r.total}</td>
+          <td>
+            <div class="need-counter">
+              <button class="btn sm" data-nd-dec="${escapeHtml(r.id)}" style="padding:2px 7px">−</button>
+              <span class="mono" style="min-width:28px;text-align:center;color:${done ? '#6ad48a' : 'var(--text)'}">${have}</span>
+              <button class="btn sm" data-nd-inc="${escapeHtml(r.id)}" style="padding:2px 7px">+</button>
+            </div>
+          </td>
+          <td style="max-width:340px"><div style="display:flex;flex-wrap:wrap;gap:4px">${srcHtml}${extra}</div></td>
+          <td class="mono">${formatRub(it.p || it.t)}</td>
+        </tr>`;
+    }).join('') || `<tr><td colspan="5" class="empty-state">Всё собрано или база не загружена</td></tr>`;
+
+    tbody.querySelectorAll('[data-nd-inc]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const k = `need_${b.dataset.ndInc}`;
+        state.progress.objectiveCounts[k] = Number(state.progress.objectiveCounts[k] || 0) + 1;
+        scheduleSaveProgress();
+        paint();
+      });
+    });
+    tbody.querySelectorAll('[data-nd-dec]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const k = `need_${b.dataset.ndDec}`;
+        state.progress.objectiveCounts[k] = Math.max(0, Number(state.progress.objectiveCounts[k] || 0) - 1);
+        scheduleSaveProgress();
+        paint();
+      });
+    });
+  };
+
+  container.querySelectorAll('#nd-tabs button').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      needSource = btn.dataset.ns;
+      container.querySelectorAll('#nd-tabs button').forEach((b) => b.classList.toggle('active', b === btn));
+      paint();
+    });
+  });
+  document.getElementById('nd-search')?.addEventListener('input', (e) => { needSearch = e.target.value; paint(); });
+  document.getElementById('nd-kappa-only')?.addEventListener('change', (e) => { needKappaOnly = e.target.checked; renderNeeded(container); });
+  document.getElementById('nd-hide-done')?.addEventListener('change', (e) => { needHideDone = e.target.checked; paint(); });
+  paint();
+}
+
+// ---------------- 3. QUESTS + ACHIEVEMENTS/PRESTIGE + SEASON PERKS ----------------
+let qSubView = 'quests'; // quests | extras | season
+let qFilterStatus = 'all'; // all | available | active | none | complete | kappa
+let qFilterTrader = '';
+let qFilterMap = '';
+let qSearch = '';
+
+function getTaskPrereqs(task) {
+  const raw = task?.req || task?.pre || task?.prev || task?.taskRequirements || [];
+  if (!Array.isArray(raw)) return [];
+  return raw.map((x) => (typeof x === 'string' ? x : (x?.task?.id || x?.id || ''))).filter(Boolean);
+}
+
+export function renderQuests(container, navTo) {
+  container.classList.remove('map-mode');
+  const traders = Object.values(state.tradersById).sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+  const maps = getPlayableMaps();
+  const hasSeason = !!state.season || state.settings.gameMode === 'pvp-season';
+
+  // Build reverse chain map (prev -> next[])
+  const nextByTask = {};
+  for (const t of Object.values(state.tasksById || {})) {
+    for (const preId of getTaskPrereqs(t)) {
+      if (!nextByTask[preId]) nextByTask[preId] = [];
+      nextByTask[preId].push(t.id);
+    }
+  }
+
+  container.innerHTML = `
+    <div class="page">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">КВЕСТЫ <span>И ПРОГРЕСС</span></h1>
+          <div class="page-sub">Активных: <b>${state.progress.activeTasks.length}</b> · Выполнено: <b>${state.progress.completedTasks.length}</b> · Ур. ЧВК: <b>${state.settings.playerLevel || 1}</b> · Всего: ${Object.keys(state.tasksById).length}</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <div class="pill-tabs" id="q-sub-tabs">
+            <button class="pill-tab ${qSubView === 'quests' ? 'active' : ''}" data-sv="quests">Квесты</button>
+            <button class="pill-tab ${qSubView === 'extras' ? 'active' : ''}" data-sv="extras">Ачивки и Престиж</button>
+            ${hasSeason ? `<button class="pill-tab ${qSubView === 'season' ? 'active' : ''}" data-sv="season">Сезонные перки</button>` : ''}
+          </div>
+          <button class="btn sm" id="q-scan-logs">Импорт из логов</button>
+          <button class="btn danger sm" id="q-clear-all">Сброс</button>
+        </div>
+      </div>
+      <div id="q-sub-body"></div>
+    </div>
+  `;
+
+  container.querySelectorAll('#q-sub-tabs button').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      qSubView = btn.dataset.sv;
+      renderQuests(container, navTo);
+    });
+  });
+  document.getElementById('q-scan-logs')?.addEventListener('click', () => postHost('scanPastLogs'));
+  document.getElementById('q-clear-all')?.addEventListener('click', async () => {
+    const ok = window.__confirmModal
+      ? await window.__confirmModal('Сброс прогресса', 'Сбросить отмеченные квесты в текущем режиме?')
+      : true;
+    if (!ok) return;
+    state.progress.activeTasks = [];
+    state.progress.completedTasks = [];
+    state.progress.failedTasks = [];
+    scheduleSaveProgress();
+    window.dispatchEvent(new CustomEvent('raidcmd:badges'));
+    renderQuests(container, navTo);
+  });
+
+  const subBody = document.getElementById('q-sub-body');
+  if (qSubView === 'extras') { renderExtrasView(subBody); return; }
+  if (qSubView === 'season' && hasSeason) { renderSeasonPerksView(subBody); return; }
+
+  subBody.innerHTML = `
+    <div class="toolbar">
+      <div class="pill-tabs" id="q-status-tabs">
+        <button class="pill-tab ${qFilterStatus === 'all' ? 'active' : ''}" data-st="all">Все</button>
+        <button class="pill-tab ${qFilterStatus === 'available' ? 'active' : ''}" data-st="available">Доступны сейчас</button>
+        <button class="pill-tab ${qFilterStatus === 'active' ? 'active' : ''}" data-st="active">Активные</button>
+        <button class="pill-tab ${qFilterStatus === 'none' ? 'active' : ''}" data-st="none">Не начаты</button>
+        <button class="pill-tab ${qFilterStatus === 'complete' ? 'active' : ''}" data-st="complete">Выполнены</button>
+        <button class="pill-tab ${qFilterStatus === 'kappa' ? 'active' : ''}" data-st="kappa">Для Каппы</button>
+      </div>
+      <input class="input" id="q-search" type="text" placeholder="Поиск по названию или цели..." value="${escapeHtml(qSearch)}" style="width:220px" />
+      <select class="select" id="q-trader">
+        <option value="">Все торговцы</option>
+        ${traders.map((tr) => `<option value="${escapeHtml(tr.id)}" ${qFilterTrader === tr.id ? 'selected' : ''}>${escapeHtml(tr.name)}</option>`).join('')}
+      </select>
+      <select class="select" id="q-map">
+        <option value="">Все карты</option>
+        ${maps.map((m) => `<option value="${escapeHtml(m.id)}" ${qFilterMap === m.id ? 'selected' : ''}>${escapeHtml(m.name)}</option>`).join('')}
+      </select>
+      <span class="mono" id="q-count" style="font-size:11px;color:var(--text-dim);margin-left:auto"></span>
+    </div>
+    <div id="q-grid" class="quest-grid"></div>
+  `;
+
+  const paintList = () => {
+    const grid = document.getElementById('q-grid');
+    const cntEl = document.getElementById('q-count');
+    if (!grid) return;
+    const term = qSearch.trim().toLowerCase();
+    const myLvl = Number(state.settings.playerLevel || 1);
+    const completedSet = new Set(state.progress.completedTasks || []);
+
+    const list = Object.values(state.tasksById)
+      .filter((t) => {
+        const st = getTaskStatus(t.id);
+        if (qFilterStatus === 'active' && st !== 'active') return false;
+        if (qFilterStatus === 'none' && st !== 'none') return false;
+        if (qFilterStatus === 'complete' && st !== 'complete') return false;
+        if (qFilterStatus === 'kappa' && !t.kappa) return false;
+        if (qFilterStatus === 'available') {
+          if (st !== 'none') return false;
+          if ((t.minLvl || 0) > myLvl) return false;
+          const prereqs = getTaskPrereqs(t);
+          if (prereqs.some((pid) => state.tasksById[pid] && !completedSet.has(pid))) return false;
+        }
+        if (qFilterTrader && t.trader !== qFilterTrader) return false;
+        if (qFilterMap && t.map !== qFilterMap && !t.maps?.includes(qFilterMap)) return false;
+        if (term) {
+          const hit = t.name.toLowerCase().includes(term) || (t.objs || []).some((o) => o.desc.toLowerCase().includes(term));
+          if (!hit) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => a.minLvl - b.minLvl || a.name.localeCompare(b.name, 'ru'));
+
+    if (cntEl) cntEl.textContent = list.length > 90 ? `Показано 90 из ${list.length}` : `Показано ${list.length}`;
+
+    if (list.length === 0) {
+      grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1"><h3>Ничего не найдено</h3><p>Измените фильтры, уровень ЧВК в Настройках или строку поиска.</p></div>`;
+      return;
+    }
+
+    grid.innerHTML = list.slice(0, 90).map((t) => {
+      const st = getTaskStatus(t.id);
+      const trader = state.tradersById[t.trader]?.name || 'Торговец';
+      const firstMapId = t.map || t.maps?.[0];
+      const mapObj = state.mapsById[firstMapId];
+      const mapNorm = mapObj?.normalizedName === 'night-factory' ? 'factory' :
+        mapObj?.normalizedName?.startsWith('ground-zero') ? 'ground-zero' : mapObj?.normalizedName;
+      const safeWiki = safeUrl(t.wiki || '');
+
+      const prereqs = getTaskPrereqs(t).filter((pid) => state.tasksById[pid]);
+      const nextIds = (nextByTask[t.id] || []).filter((nid) => state.tasksById[nid]);
+      const chainHtml = (prereqs.length || nextIds.length) ? `
+        <div class="q-chain">
+          ${prereqs.slice(0, 2).map((pid) => `<button class="q-chain-btn" data-jump-q="${escapeHtml(state.tasksById[pid].name)}" title="Предыдущий квест">← ${escapeHtml(state.tasksById[pid].name)}</button>`).join('')}
+          ${nextIds.slice(0, 2).map((nid) => `<button class="q-chain-btn" data-jump-q="${escapeHtml(state.tasksById[nid].name)}" title="Следующий квест">${escapeHtml(state.tasksById[nid].name)} →</button>`).join('')}
+        </div>` : '';
+
+      const rewItems = Array.isArray(t.rew) ? t.rew.slice(0, 3).map((r) => {
+        const it = state.itemsById[r.id];
+        return `${it?.s || it?.n || r.id} ×${r.count || 1}`;
+      }) : [];
+      const repParts = Array.isArray(t.repRew) ? t.repRew.slice(0, 2).map((r) => {
+        const tn = state.tradersById[r.trader]?.name || r.trader;
+        return `${tn} ${r.amount >= 0 ? '+' : ''}${r.amount}`;
+      }) : [];
+      const hasRew = (t.xp > 0) || rewItems.length || repParts.length;
+
+      return `
+        <div class="quest-card ${st === 'active' ? 'is-active' : st === 'complete' ? 'is-done' : ''}">
+          <div class="quest-card-top">
+            <div class="quest-title">${escapeHtml(t.name)}</div>
+            ${st === 'active' ? '<span class="tag active">АКТИВЕН</span>' : st === 'complete' ? '<span class="tag done">СДАН</span>' : ''}
+          </div>
+          <div class="quest-meta">
+            <span class="tag">${escapeHtml(trader)}</span>
+            <span class="tag">Ур. ${t.minLvl}</span>
+            ${mapObj ? `<span class="tag">${escapeHtml(mapObj.name)}</span>` : '<span class="tag">Любая карта</span>'}
+            ${t.kappa ? '<span class="tag kappa">КАППА</span>' : ''}
+            ${t.lk ? '<span class="tag lk">СМОТРИТЕЛЬ</span>' : ''}
+          </div>
+          <div class="quest-objs">
+            ${(t.objs || []).slice(0, 4).map((o) => `<div>• ${escapeHtml(o.desc)}${o.fir ? ' <span style="color:var(--amber)">[FIR]</span>' : ''}</div>`).join('')}
+          </div>
+          ${hasRew ? `<div class="q-rewards">${t.xp ? `<b>+${t.xp.toLocaleString('ru-RU')} XP</b>` : ''}${repParts.length ? ` · ${escapeHtml(repParts.join(', '))}` : ''}${rewItems.length ? ` · ${escapeHtml(rewItems.join(', '))}` : ''}</div>` : ''}
+          ${chainHtml}
+          <div class="quest-card-foot">
+            <button class="btn sm ${st === 'active' ? 'primary' : ''}" data-qa="active" data-id="${escapeHtml(t.id)}">Активен</button>
+            <button class="btn sm ${st === 'complete' ? 'success' : ''}" data-qa="complete" data-id="${escapeHtml(t.id)}">Выполнен</button>
+            ${st !== 'none' ? `<button class="btn sm" data-qa="none" data-id="${escapeHtml(t.id)}">Сброс</button>` : ''}
+            ${mapNorm ? `<button class="btn sm" data-go-map="${escapeHtml(mapNorm)}" data-id="${escapeHtml(t.id)}" style="margin-left:auto">На карту</button>` : ''}
+            ${safeWiki ? `<button class="btn sm" data-wiki="${escapeHtml(safeWiki)}">Wiki</button>` : ''}
+          </div>
+        </div>`;
+    }).join('');
+
+    grid.querySelectorAll('button[data-qa]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        setTaskStatus(btn.dataset.id, btn.dataset.qa);
+        window.dispatchEvent(new CustomEvent('raidcmd:badges'));
+        paintList();
+      });
+    });
+    grid.querySelectorAll('button[data-go-map]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.selectedMap = btn.dataset.goMap;
+        state.focusedTaskId = btn.dataset.id;
+        navTo('maps');
+      });
+    });
+    grid.querySelectorAll('button[data-wiki]').forEach((btn) => {
+      btn.addEventListener('click', () => postHost('openExternal', { url: btn.dataset.wiki }));
+    });
+    grid.querySelectorAll('button[data-jump-q]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        qSearch = btn.dataset.jumpQ;
+        qFilterStatus = 'all';
+        const s = document.getElementById('q-search');
+        if (s) s.value = qSearch;
+        subBody.querySelectorAll('#q-status-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.st === 'all'));
+        paintList();
+      });
+    });
+  };
+
+  subBody.querySelectorAll('#q-status-tabs button').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      qFilterStatus = btn.dataset.st;
+      subBody.querySelectorAll('#q-status-tabs button').forEach((b) => b.classList.toggle('active', b === btn));
+      paintList();
+    });
+  });
+  document.getElementById('q-search')?.addEventListener('input', (e) => { qSearch = e.target.value; paintList(); });
+  document.getElementById('q-trader')?.addEventListener('change', (e) => { qFilterTrader = e.target.value; paintList(); });
+  document.getElementById('q-map')?.addEventListener('change', (e) => { qFilterMap = e.target.value; paintList(); });
+  paintList();
+}
+
+let achSearch = '';
+function renderExtrasView(mount) {
+  const achs = state.extras?.achievements || [];
+  const prestige = state.extras?.prestige || [];
+  if (achs.length === 0 && prestige.length === 0) {
+    mount.innerHTML = `<div class="card empty-state"><h3>Нет данных по достижениям и престижу</h3><p>Нажмите <b>«База»</b> в правом верхнем углу, чтобы загрузить <code>extras.json</code>.</p></div>`;
+    return;
+  }
+
+  mount.innerHTML = `
+    ${prestige.length > 0 ? `
+      <div class="card" style="margin-bottom:14px">
+        <div class="card-title"><span>УРОВНИ ПРЕСТИЖА (${prestige.length})</span></div>
+        <div style="display:flex;flex-wrap:wrap;gap:10px">
+          ${prestige.map((p) => {
+            const ic = safeUrl(p.ic);
+            return `<div class="prestige-chip">
+              ${ic ? `<img src="${escapeHtml(ic)}" alt="" onerror="this.style.visibility='hidden'" />` : ''}
+              <div>
+                <div style="font-weight:700;font-size:12.5px">${escapeHtml(p.name || `Престиж ${p.lvl || ''}`)}</div>
+                <div class="mono" style="font-size:10px;color:var(--brass)">Уровень ${p.lvl ?? '—'}</div>
+              </div>
+            </div>`;
+          }).join('')}
+        </div>
+      </div>` : ''}
+
+    <div class="toolbar">
+      <input class="input" id="ach-search" placeholder="Поиск достижения..." value="${escapeHtml(achSearch)}" style="width:280px" />
+      <span class="mono" style="font-size:11px;color:var(--text-dim)">Всего: ${achs.length}</span>
+    </div>
+    <div class="quest-grid" id="ach-grid"></div>
+  `;
+
+  const paint = () => {
+    const grid = document.getElementById('ach-grid');
+    if (!grid) return;
+    const q = achSearch.trim().toLowerCase();
+    const list = achs.filter((a) => !q || (a.name || '').toLowerCase().includes(q) || (a.desc || '').toLowerCase().includes(q));
+    grid.innerHTML = list.slice(0, 120).map((a) => {
+      const ic = safeUrl(a.ic);
+      const rareCls = String(a.rarity || '').toLowerCase().includes('legend') ? 'kappa' :
+        String(a.rarity || '').toLowerCase().includes('rare') ? 'active' : '';
+      return `
+        <div class="quest-card" style="gap:6px">
+          <div style="display:flex;align-items:center;gap:10px">
+            ${ic ? `<img src="${escapeHtml(ic)}" loading="lazy" alt="" style="width:42px;height:42px;object-fit:contain;border-radius:6px;background:var(--bg-elevated);border:1px solid var(--line)" onerror="this.style.visibility='hidden'" />` : ''}
+            <div style="flex:1;min-width:0">
+              <div class="quest-title">${escapeHtml(a.name || a.id)}</div>
+              <div style="display:flex;gap:4px;margin-top:3px;flex-wrap:wrap">
+                ${a.rarity ? `<span class="tag ${rareCls}">${escapeHtml(a.rarity)}</span>` : ''}
+                ${a.side ? `<span class="tag">${escapeHtml(a.side)}</span>` : ''}
+                ${a.hidden ? `<span class="tag danger">Скрытое</span>` : ''}
+              </div>
+            </div>
+          </div>
+          <div style="font-size:12px;color:var(--text-muted)">${escapeHtml(a.desc || '')}</div>
+        </div>`;
+    }).join('') || `<div class="empty-state" style="grid-column:1/-1">Ничего не найдено</div>`;
+  };
+
+  document.getElementById('ach-search')?.addEventListener('input', (e) => { achSearch = e.target.value; paint(); });
+  paint();
+}
+
+function renderSeasonPerksView(mount) {
+  const s = state.season;
+  if (!s) {
+    mount.innerHTML = `<div class="card empty-state"><h3>Нет сезонных данных</h3><p>Переключитесь в режим <b>«Сезон»</b> и нажмите <b>«База»</b>, чтобы загрузить <code>season.json</code>.</p></div>`;
+    return;
+  }
+
+  const allPerks = [...(s.perksCommon || []), ...(s.perksPersonal || [])];
+  const chosen = new Set(state.progress.seasonPerks || []);
+  const poster = safeUrl(s.poster);
+  const budget = Number(s.perkPoints || s.maxPoints || 10);
+  const spent = allPerks.filter((p) => chosen.has(p.id)).reduce((sum, p) => sum + Number(p.cost || 1), 0);
+
+  const renderGroup = (title, list) => `
+    <div class="card" style="margin-bottom:14px">
+      <div class="card-title"><span>${escapeHtml(title)} (${list.length})</span></div>
+      <div class="quest-grid">
+        ${list.map((pk) => {
+          const on = chosen.has(pk.id);
+          const ic = safeUrl(pk.ic || pk.icon);
+          const excl = Array.isArray(pk.exclusiveToPerks) ? pk.exclusiveToPerks : [];
+          return `
+            <div class="quest-card ${on ? 'is-active' : ''}" data-perk-card="${escapeHtml(pk.id)}" style="cursor:pointer">
+              <div style="display:flex;align-items:center;gap:10px">
+                ${ic ? `<img src="${escapeHtml(ic)}" alt="" style="width:36px;height:36px;object-fit:contain" onerror="this.style.visibility='hidden'" />` : ''}
+                <div style="flex:1">
+                  <div class="quest-title">${escapeHtml(pk.name || pk.id)}</div>
+                  <div class="mono" style="font-size:10px;color:var(--brass)">Стоимость: ${pk.cost || 1} очк.${excl.length ? ` · Взаимоискл.: ${excl.length}` : ''}</div>
+                </div>
+                <span class="tag ${on ? 'done' : ''}">${on ? 'ВЫБРАН' : 'ВЫБРАТЬ'}</span>
+              </div>
+              <div style="font-size:12px;color:var(--text-muted)">${escapeHtml(pk.desc || pk.description || '')}</div>
+            </div>`;
+        }).join('')}
+      </div>
+    </div>`;
+
+  mount.innerHTML = `
+    <div class="card" style="margin-bottom:14px;display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+      ${poster ? `<img src="${escapeHtml(poster)}" alt="" style="width:120px;height:72px;object-fit:cover;border-radius:6px;border:1px solid var(--line)" />` : ''}
+      <div style="flex:1">
+        <div style="font-family:'Oswald',sans-serif;font-size:20px;color:var(--brass-strong)">${escapeHtml(s.name || 'Сезон')}</div>
+        <div class="mono" style="font-size:11px;color:var(--text-muted)">${s.start ? escapeHtml(formatDateRu(s.start)) : '—'} → ${s.end ? escapeHtml(formatDateRu(s.end)) : '—'}</div>
+      </div>
+      <div style="text-align:right">
+        <div class="mono" style="font-size:11px;color:var(--text-dim)">ОЧКИ ПЕРКОВ</div>
+        <div class="mono" style="font-size:20px;font-weight:700;color:${spent > budget ? 'var(--danger)' : 'var(--brass-strong)'}">${spent} / ${budget}</div>
+      </div>
+    </div>
+    ${(s.perksCommon?.length ? renderGroup('Общие перки', s.perksCommon) : '')}
+    ${(s.perksPersonal?.length ? renderGroup('Личные перки', s.perksPersonal) : '')}
+  `;
+
+  mount.querySelectorAll('[data-perk-card]').forEach((card) => {
+    card.addEventListener('click', () => {
+      const id = card.dataset.perkCard;
+      const pk = allPerks.find((x) => x.id === id);
+      if (!pk) return;
+      if (chosen.has(id)) {
+        chosen.delete(id);
+      } else {
+        // Remove mutually exclusive perks automatically
+        for (const ex of pk.exclusiveToPerks || []) {
+          const exId = typeof ex === 'string' ? ex : ex?.id;
+          if (exId) chosen.delete(exId);
+        }
+        chosen.add(id);
+      }
+      state.progress.seasonPerks = [...chosen];
+      scheduleSaveProgress();
+      renderSeasonPerksView(mount);
+    });
+  });
+}
+
+// ---------------- 4. KAPPA ----------------
+let kappaFilter = 'all';
+
+export function renderKappa(container) {
+  container.classList.remove('map-mode');
+  const ids = state.meta?.collectorItems || [];
+  const foundCount = ids.filter((id) => state.progress.kappaFound[id]).length;
+  const pct = ids.length ? Math.round((foundCount / ids.length) * 100) : 0;
+
+  container.innerHTML = `
+    <div class="page">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">ПУТЬ К <span>КАППЕ</span></h1>
+          <div class="page-sub">Предметы для квеста «Коллекционер» (требуется статус <b>Найдено в рейде</b>)</div>
+        </div>
+        <div class="pill-tabs" id="kp-tabs">
+          <button class="pill-tab ${kappaFilter === 'all' ? 'active' : ''}" data-k="all">Все (${ids.length})</button>
+          <button class="pill-tab ${kappaFilter === 'missing' ? 'active' : ''}" data-k="missing">Не найдены (${ids.length - foundCount})</button>
+          <button class="pill-tab ${kappaFilter === 'found' ? 'active' : ''}" data-k="found">Найдены (${foundCount})</button>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:16px">
+        <div style="display:flex;justify-content:space-between;margin-bottom:6px;font-size:12px">
+          <span>Прогресс «Коллекционера»</span>
+          <b class="mono" style="color:var(--brass-strong)">${foundCount} / ${ids.length} (${pct}%)</b>
+        </div>
+        <div class="sync-track" style="height:8px"><div class="sync-fill" style="width:${pct}%"></div></div>
+      </div>
+
+      <div class="kappa-grid" id="kp-grid"></div>
+    </div>
+  `;
+
+  const paint = () => {
+    const grid = document.getElementById('kp-grid');
+    if (!grid) return;
+    const shown = ids.filter((id) => {
+      const f = !!state.progress.kappaFound[id];
+      if (kappaFilter === 'missing' && f) return false;
+      if (kappaFilter === 'found' && !f) return false;
+      return true;
+    });
+    if (shown.length === 0) {
+      grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1"><h3>${ids.length ? 'Пусто по фильтру' : 'Загрузите базу данных'}</h3></div>`;
+      return;
+    }
+    grid.innerHTML = shown.map((id) => {
+      const it = state.itemsById[id] || { n: id };
+      const f = !!state.progress.kappaFound[id];
+      const iconSrc = safeUrl(it.ic);
+      return `
+        <div class="kappa-card ${f ? 'found' : ''}" data-id="${escapeHtml(id)}">
+          ${iconSrc ? `<img src="${escapeHtml(iconSrc)}" alt="" loading="lazy" onerror="this.style.opacity='0.15'" />` : ''}
+          <div class="kappa-name">${escapeHtml(it.n)}</div>
+          <div class="mono" style="font-size:10px;color:var(--text-dim)">${formatRub(it.p)}</div>
+        </div>`;
+    }).join('');
+    grid.querySelectorAll('.kappa-card').forEach((card) => {
+      card.addEventListener('click', () => {
+        const id = card.dataset.id;
+        state.progress.kappaFound[id] = !state.progress.kappaFound[id];
+        scheduleSaveProgress();
+        window.dispatchEvent(new CustomEvent('raidcmd:badges'));
+        renderKappa(container);
+      });
+    });
+  };
+
+  container.querySelectorAll('#kp-tabs button').forEach((b) => {
+    b.addEventListener('click', () => {
+      kappaFilter = b.dataset.k;
+      container.querySelectorAll('#kp-tabs button').forEach((x) => x.classList.toggle('active', x === b));
+      paint();
+    });
+  });
+  paint();
+}
+
+const BOSS_MODELS = BOSS_AVATARS;
+
+const BOSS_MASCOT_IDS = {
+  bossBully: 'reshala',
+  bossKilla: 'killa',
+  bossTagilla: 'tagilla',
+  bossGluhar: 'glukhar',
+  bossKojaniy: 'shturman',
+  bossSanitar: 'sanitar',
+  bossBoar: 'kaban',
+  bossZryachiy: 'zryachiy',
+  bossKolontay: 'kollontay',
+  bossPartisan: 'partisan',
+  bossKnight: 'knight',
+};
+
+// ---------------- 5. BOSSES ----------------
+export function renderBosses(container, navTo) {
+  container.classList.remove('map-mode');
+  const mapByMob = {};
+  for (const m of getPlayableMaps()) {
+    for (const b of m.bosses || []) {
+      if (!BOSS_INFO[b.mob]) continue;
+      if (!mapByMob[b.mob]) mapByMob[b.mob] = [];
+      mapByMob[b.mob].push({
+        mapName: m.name,
+        norm: m.normalizedName,
+        chance: Math.round((b.spawnChance || 0) * 100),
+      });
+    }
+  }
+  const goon = getLatestGoonReport();
+  const goonMapObj = goon ? (state.mapsByNorm[goon.mapNorm] || Object.values(state.mapsById).find((m) => m.normalizedName === goon.mapNorm || m.name === goon.map)) : null;
+
+  container.innerHTML = `
+    <div class="page">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">БОССЫ <span>3D И ТАКТИКА</span></h1>
+          <div class="page-sub">11 3D-моделей + особые враги (Лабиринт, Сектанты, Отступники, Рейдеры) · Актуальные шансы спавна</div>
+        </div>
+        ${goon ? `<button class="btn brass" id="bs-goon-btn">Головорезы сейчас: ${escapeHtml(goonMapObj?.name || goon.map || goon.mapNorm)} (${escapeHtml(formatAgo(goon.timestamp))})</button>` : ''}
+      </div>
+      <div class="boss-grid">
+        ${Object.entries(BOSS_INFO).map(([mob, info]) => {
+          const spawns = (mapByMob[mob] || []).sort((a, b) => b.chance - a.chance);
+          const model = BOSS_MODELS[mob];
+          const mascotId = BOSS_MASCOT_IDS[mob] || '';
+          const isMascotActive = !!mascotId && state.settings.bossMascotId === mascotId;
+          const isGoon = mob === 'bossKnight' && goon;
+          return `
+            <div class="boss-card ${isMascotActive ? 'mascot-active' : ''}">
+              ${model ? `<div class="boss-3d-wrap"><img src="${escapeHtml(model)}" alt="${escapeHtml(getBossNameRu(mob))}" /></div>` : ''}
+              <div class="boss-head">
+                <div class="boss-name">${escapeHtml(getBossNameRu(mob))}</div>
+                <div class="boss-head-right">
+                  <div class="boss-hp">${info.hp} HP</div>
+                  ${mascotId ? `<button class="btn sm boss-mascot-btn ${isMascotActive ? 'brass active' : ''}" data-set-mascot="${escapeHtml(mascotId)}" aria-pressed="${isMascotActive ? 'true' : 'false'}" title="${isMascotActive ? 'Сейчас выбран маскотом в левом верхнем углу' : 'Поставить маскотом в левый верхний угол'}">${isMascotActive ? 'Активен' : 'В угол'}</button>` : ''}
+                </div>
+              </div>
+              ${isGoon ? `<div class="tag danger" style="align-self:flex-start">Репорт: ${escapeHtml(goonMapObj?.name || goon.map)} · ${escapeHtml(formatAgo(goon.timestamp))}</div>` : ''}
+              <div style="display:flex;flex-wrap:wrap;gap:5px">
+                ${spawns.map((s) => `<button class="btn sm" data-boss-map="${escapeHtml(s.norm)}">${escapeHtml(s.mapName)} <b style="color:var(--brass-strong)">${s.chance}%</b></button>`).join('') || '<span class="tag">Событие / Нет данных</span>'}
+              </div>
+              <p style="font-size:12.5px;color:var(--text-muted);line-height:1.45">${escapeHtml(info.tip)}</p>
+            </div>`;
+        }).join('')}
+      </div>
+    </div>
+  `;
+
+  document.getElementById('bs-goon-btn')?.addEventListener('click', () => {
+    const mapNorm = goonMapObj?.normalizedName || goon?.mapNorm;
+    if (mapNorm) {
+      state.selectedMap = mapNorm;
+      state.mapLayers.bosses = true;
+      navTo('maps');
+    }
+  });
+
+  const syncMascotButtons = () => {
+    const activeId = state.settings.bossMascotId;
+    container.querySelectorAll('[data-set-mascot]').forEach((b) => {
+      const on = b.dataset.setMascot === activeId;
+      b.classList.toggle('brass', on);
+      b.classList.toggle('active', on);
+      b.textContent = on ? 'Активен' : 'В угол';
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      b.closest('.boss-card')?.classList.toggle('mascot-active', on);
+    });
+  };
+
+  container.querySelectorAll('.boss-3d-wrap').forEach((wrap) => {
+    const img = wrap.querySelector('img');
+    wrap.addEventListener('mousemove', (e) => {
+      const r = wrap.getBoundingClientRect();
+      const nx = ((e.clientX - r.left) / r.width) * 2 - 1;
+      const ny = ((e.clientY - r.top) / r.height) * 2 - 1;
+      img.style.transform = `rotateY(${nx * 24}deg) rotateX(${-ny * 16}deg) scale(1.06)`;
+    });
+    wrap.addEventListener('mouseleave', () => {
+      img.style.transform = 'rotateY(0deg) rotateX(0deg) scale(1)';
+    });
+  });
+
+  container.querySelectorAll('[data-set-mascot]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.settings.bossMascotId = btn.dataset.setMascot;
+      saveSettingsNow();
+      window.dispatchEvent(new CustomEvent('raidcmd:mascots'));
+      syncMascotButtons();
+    });
+  });
+
+  if (!window.__viewsMascotSyncBound) {
+    window.__viewsMascotSyncBound = true;
+    window.addEventListener('raidcmd:mascots', () => {
+      const activeId = state.settings.bossMascotId;
+      document.querySelectorAll('[data-set-mascot]').forEach((b) => {
+        const on = b.dataset.setMascot === activeId;
+        b.classList.toggle('brass', on);
+        b.classList.toggle('active', on);
+        b.textContent = on ? 'Активен' : 'В угол';
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        b.closest('.boss-card')?.classList.toggle('mascot-active', on);
+      });
+      const sel = document.getElementById('st-boss-mascot');
+      if (sel && sel.value !== activeId) sel.value = activeId;
+    });
+  }
+
+  container.querySelectorAll('[data-boss-map]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.selectedMap = btn.dataset.bossMap;
+      state.mapLayers.bosses = true;
+      navTo('maps');
+    });
+  });
+}
+
+// ---------------- 6. ITEMS, BARTERS & KEYS ----------------
+let itemTab = 'items'; // items | barters | keys
+let itemSort = 'p';
+let barterSearch = '';
+let barterOnlyProfit = false;
+let keySearch = '';
+let keyMapFilter = '';
+
+export function renderItems(container) {
+  container.classList.remove('map-mode');
+  const collectorSet = new Set(state.meta?.collectorItems || []);
+
+  container.innerHTML = `
+    <div class="page">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">БАРАХОЛКА <span>И ЦЕНЫ</span></h1>
+          <div class="page-sub">${Object.keys(state.itemsById).length.toLocaleString('ru-RU')} предметов · Бартеры: ${(state.barters || []).length} · Кликните по предмету для графика цен за 7/30 дн.</div>
+        </div>
+        <div class="pill-tabs" id="it-tabs">
+          <button class="pill-tab ${itemTab === 'items' ? 'active' : ''}" data-it="items">Предметы</button>
+          <button class="pill-tab ${itemTab === 'barters' ? 'active' : ''}" data-it="barters">Бартеры</button>
+          <button class="pill-tab ${itemTab === 'keys' ? 'active' : ''}" data-it="keys">Мои ключи</button>
+        </div>
+      </div>
+      <div id="it-body"></div>
+    </div>
+  `;
+
+  container.querySelectorAll('#it-tabs button').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      itemTab = btn.dataset.it;
+      renderItems(container);
+    });
+  });
+
+  const body = document.getElementById('it-body');
+  if (itemTab === 'barters') { renderBartersTab(body); return; }
+  if (itemTab === 'keys') { renderKeysTab(body); return; }
+
+  body.innerHTML = `
+    <div class="toolbar">
+      <input class="input" id="it-search" type="text" placeholder="Название предмета, ключа или короткое имя..." value="${escapeHtml(state.itemSearchQuery || '')}" style="width:300px" />
+      <select class="select" id="it-sort">
+        <option value="p" ${itemSort === 'p' ? 'selected' : ''}>Сортировка: Цена барахолки</option>
+        <option value="slot" ${itemSort === 'slot' ? 'selected' : ''}>Сортировка: ₽ за слот</option>
+        <option value="t" ${itemSort === 't' ? 'selected' : ''}>Сортировка: Цена торговца</option>
+        <option value="bp0" ${itemSort === 'bp0' ? 'selected' : ''}>Сортировка: Base Price</option>
+        <option value="ch" ${itemSort === 'ch' ? 'selected' : ''}>Сортировка: Рост за 48ч</option>
+      </select>
+      <span class="mono" id="it-count" style="font-size:11px;color:var(--text-dim);margin-left:auto"></span>
+    </div>
+    <div class="items-table-wrap">
+      <table class="items-table">
+        <thead>
+          <tr>
+            <th>Предмет (клик — график)</th>
+            <th>Барахолка</th>
+            <th>24ч ср.</th>
+            <th>48ч</th>
+            <th>Торговец</th>
+            <th>Base Price</th>
+            <th>₽ / слот</th>
+          </tr>
+        </thead>
+        <tbody id="it-tbody"></tbody>
+      </table>
+    </div>
+  `;
+
+  const paint = () => {
+    const tbody = document.getElementById('it-tbody');
+    const cntEl = document.getElementById('it-count');
+    if (!tbody) return;
+    const q = (state.itemSearchQuery || '').trim().toLowerCase();
+    const matched = Object.entries(state.itemsById)
+      .map(([id, it]) => ({ id, ...it, slot: (it.w * it.h) > 0 ? Math.round((Math.max(it.p || 0, it.t || 0)) / (it.w * it.h)) : 0 }))
+      .filter((it) => !q || (it.n || '').toLowerCase().includes(q) || (it.s || '').toLowerCase().includes(q) || (it.en || '').toLowerCase().includes(q))
+      .sort((a, b) => (b[itemSort] || 0) - (a[itemSort] || 0));
+
+    if (cntEl) cntEl.textContent = matched.length > 80 ? `Показано 80 из ${matched.length}` : `Показано ${matched.length}`;
+
+    tbody.innerHTML = matched.slice(0, 80).map((it) => {
+      const ch = it.ch || 0;
+      const chColor = ch > 0 ? '#6ad48a' : ch < 0 ? '#e07a6f' : 'var(--text-dim)';
+      const traderName = state.tradersById[it.ti]?.name || '';
+      const iconSrc = safeUrl(it.ic);
+      return `
+        <tr class="clickable-row" data-price-item="${escapeHtml(it.id)}">
+          <td>
+            <div class="item-cell">
+              ${iconSrc ? `<img src="${escapeHtml(iconSrc)}" loading="lazy" alt="" onerror="this.style.visibility='hidden'" />` : ''}
+              <div>
+                <div style="font-weight:600;display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+                  <span>${escapeHtml(it.n)}</span>
+                  ${collectorSet.has(it.id) ? '<span class="tag kappa">КАППА</span>' : ''}
+                  ${it.nf ? '<span class="tag danger">NO FLEA</span>' : ''}
+                </div>
+                <div style="font-size:11px;color:var(--text-dim)">${escapeHtml(it.s || '')} · ${it.w}×${it.h} · ${it.wt} кг${typeof it.oc === 'number' ? ` · Лотов: ${it.oc}` : ''}</div>
+              </div>
+            </div>
+          </td>
+          <td class="mono" style="color:var(--brass-strong);font-weight:600">${formatRub(it.p)}</td>
+          <td class="mono" style="color:var(--text-muted)">${formatRub(it.p24)}</td>
+          <td class="mono" style="color:${chColor}">${ch > 0 ? '+' : ''}${ch}%</td>
+          <td><span class="mono">${formatRub(it.t)}</span> <span style="font-size:10.5px;color:var(--text-dim)">${escapeHtml(traderName)}</span></td>
+          <td class="mono" style="color:var(--text-muted)">${formatRub(it.bp0)}</td>
+          <td class="mono">${formatRub(it.slot)}</td>
+        </tr>`;
+    }).join('') || `<tr><td colspan="7" class="empty-state">Ничего не найдено</td></tr>`;
+
+    tbody.querySelectorAll('[data-price-item]').forEach((row) => {
+      row.addEventListener('click', () => openPriceHistoryModal(row.dataset.priceItem));
+    });
+  };
+
+  document.getElementById('it-search')?.addEventListener('input', (e) => { state.itemSearchQuery = e.target.value; paint(); });
+  document.getElementById('it-sort')?.addEventListener('change', (e) => { itemSort = e.target.value; paint(); });
+  paint();
+}
+
+function renderBartersTab(body) {
+  const barters = Array.isArray(state.barters) ? state.barters : [];
+  if (barters.length === 0) {
+    body.innerHTML = `<div class="card empty-state"><h3>Нет данных по бартерам</h3><p>Нажмите <b>«База»</b> в правом верхнем углу, чтобы загрузить <code>barters.json</code>.</p></div>`;
+    return;
+  }
+
+  body.innerHTML = `
+    <div class="toolbar">
+      <input class="input" id="bt-search" placeholder="Поиск товара или ингредиента..." value="${escapeHtml(barterSearch)}" style="width:280px" />
+      <label class="btn sm" style="gap:6px"><input type="checkbox" id="bt-profit" ${barterOnlyProfit ? 'checked' : ''} style="accent-color:var(--brass)" /><span>Только выгодные</span></label>
+      <span class="mono" id="bt-count" style="font-size:11px;color:var(--text-dim);margin-left:auto"></span>
+    </div>
+    <div class="items-table-wrap">
+      <table class="items-table">
+        <thead>
+          <tr>
+            <th>Получаете</th>
+            <th>Торговец</th>
+            <th>Ингредиенты</th>
+            <th>Цена бартера</th>
+            <th>Прямая покупка</th>
+            <th>Выгода ₽</th>
+          </tr>
+        </thead>
+        <tbody id="bt-tbody"></tbody>
+      </table>
+    </div>
+  `;
+
+  const paint = () => {
+    const tbody = document.getElementById('bt-tbody');
+    const cntEl = document.getElementById('bt-count');
+    if (!tbody) return;
+    const q = barterSearch.trim().toLowerCase();
+
+    const rows = barters.map((b) => {
+      const offIt = state.itemsById[b.off?.id];
+      const offCount = b.off?.c || 1;
+      const direct = offIt ? bestUnitPrice(offIt) * offCount : 0;
+      let cost = 0;
+      const reqInfo = (b.req || []).map((r) => {
+        const it = state.itemsById[r.id];
+        const u = bestUnitPrice(it);
+        cost += u * (r.c || 1);
+        return { name: it?.s || it?.n || r.id, c: r.c || 1, u };
+      });
+      const profit = (direct > 0 && cost > 0) ? (direct - cost) : -Infinity;
+      const traderName = state.tradersById[b.tr]?.name || b.tr || '';
+      return { b, offIt, offCount, direct, cost, reqInfo, profit, traderName };
+    }).filter((r) => {
+      if (barterOnlyProfit && !(r.profit > 0)) return false;
+      if (!q) return true;
+      return (r.offIt?.n || '').toLowerCase().includes(q)
+        || (r.traderName || '').toLowerCase().includes(q)
+        || r.reqInfo.some((x) => x.name.toLowerCase().includes(q));
+    }).sort((a, b) => b.profit - a.profit);
+
+    if (cntEl) cntEl.textContent = rows.length > 80 ? `Показано 80 из ${rows.length}` : `Показано ${rows.length}`;
+
+    tbody.innerHTML = rows.slice(0, 80).map((r) => {
+      const ic = safeUrl(r.offIt?.ic);
+      const pColor = r.profit > 0 ? '#6ad48a' : r.profit === -Infinity ? 'var(--text-dim)' : '#e07a6f';
+      return `
+        <tr class="clickable-row" data-price-item="${escapeHtml(r.b.off?.id || '')}">
+          <td>
+            <div class="item-cell">
+              ${ic ? `<img src="${escapeHtml(ic)}" loading="lazy" alt="" onerror="this.style.visibility='hidden'" />` : ''}
+              <div>
+                <div style="font-weight:600">${escapeHtml(r.offIt?.n || r.b.off?.id)}${r.offCount > 1 ? ` ×${r.offCount}` : ''}</div>
+                ${r.b.task ? `<div style="font-size:10px;color:var(--amber)">Треб. квест</div>` : ''}
+              </div>
+            </div>
+          </td>
+          <td>${escapeHtml(r.traderName)} <span class="tag">УЛ${r.b.lvl || 1}</span></td>
+          <td style="font-size:11.5px;color:var(--text-muted)">${r.reqInfo.map((x) => `${escapeHtml(x.name)} ×${x.c}`).join(', ')}</td>
+          <td class="mono">${r.cost > 0 ? formatRub(r.cost) : '—'}</td>
+          <td class="mono">${r.direct > 0 ? formatRub(r.direct) : '—'}</td>
+          <td class="mono" style="font-weight:700;color:${pColor}">${r.profit !== -Infinity ? `${r.profit > 0 ? '+' : ''}${formatRub(r.profit)}` : '—'}</td>
+        </tr>`;
+    }).join('') || `<tr><td colspan="6" class="empty-state">Бартеры не найдены</td></tr>`;
+
+    tbody.querySelectorAll('[data-price-item]').forEach((row) => {
+      row.addEventListener('click', () => {
+        if (row.dataset.priceItem) openPriceHistoryModal(row.dataset.priceItem);
+      });
+    });
+  };
+
+  document.getElementById('bt-search')?.addEventListener('input', (e) => { barterSearch = e.target.value; paint(); });
+  document.getElementById('bt-profit')?.addEventListener('change', (e) => { barterOnlyProfit = e.target.checked; paint(); });
+  paint();
+}
+
+function renderKeysTab(body) {
+  // Collect all keys referenced by maps locks/quests plus items with key/ключ/keycard
+  const keyMap = {}; // keyId -> Set(mapName)
+  for (const m of Object.values(state.mapsById || {})) {
+    for (const lk of m.locks || []) {
+      if (!lk.key) continue;
+      if (!keyMap[lk.key]) keyMap[lk.key] = new Set();
+      keyMap[lk.key].add(m.name);
+    }
+    for (const ak of m.accessKeys || []) {
+      if (!keyMap[ak]) keyMap[ak] = new Set();
+      keyMap[ak].add(m.name);
+    }
+  }
+  for (const t of Object.values(state.tasksById || {})) {
+    const mName = state.mapsById[t.map]?.name || '';
+    for (const ob of t.objs || []) {
+      for (const grp of ob.keys || []) {
+        for (const kid of grp) {
+          if (!keyMap[kid]) keyMap[kid] = new Set();
+          if (mName) keyMap[kid].add(mName);
+        }
+      }
+    }
+  }
+  for (const [id, it] of Object.entries(state.itemsById || {})) {
+    if (/ключ|key|карта доступа|lab\.\s*карта/i.test(it.n || '') && !keyMap[id]) {
+      keyMap[id] = new Set();
+    }
+  }
+
+  const mapNames = [...new Set(getPlayableMaps().map((m) => m.name))];
+  const ownedCount = Object.values(state.progress.keysOwned || {}).filter(Boolean).length;
+
+  body.innerHTML = `
+    <div class="toolbar">
+      <input class="input" id="ky-search" placeholder="Поиск ключа (Меченый, Dorms, RB-VO...)" value="${escapeHtml(keySearch)}" style="width:280px" />
+      <select class="select" id="ky-map">
+        <option value="">Все карты</option>
+        ${mapNames.map((n) => `<option value="${escapeHtml(n)}" ${keyMapFilter === n ? 'selected' : ''}>${escapeHtml(n)}</option>`).join('')}
+      </select>
+      <span class="tag done" style="margin-left:auto">В ключнице: ${ownedCount}</span>
+    </div>
+    <div class="items-table-wrap">
+      <table class="items-table">
+        <thead>
+          <tr>
+            <th style="width:42px">Есть</th>
+            <th>Ключ</th>
+            <th>Локации</th>
+            <th>Цена</th>
+          </tr>
+        </thead>
+        <tbody id="ky-tbody"></tbody>
+      </table>
+    </div>
+  `;
+
+  const paint = () => {
+    const tbody = document.getElementById('ky-tbody');
+    if (!tbody) return;
+    const q = keySearch.trim().toLowerCase();
+    const rows = Object.entries(keyMap)
+      .map(([id, mSet]) => ({ id, it: state.itemsById[id] || { n: id }, maps: [...mSet], owned: !!state.progress.keysOwned?.[id] }))
+      .filter((r) => {
+        if (keyMapFilter && !r.maps.includes(keyMapFilter)) return false;
+        if (!q) return true;
+        return (r.it.n || '').toLowerCase().includes(q) || (r.it.s || '').toLowerCase().includes(q);
+      })
+      .sort((a, b) => (b.owned ? 1 : 0) - (a.owned ? 1 : 0) || (b.it.p || 0) - (a.it.p || 0));
+
+    tbody.innerHTML = rows.slice(0, 120).map((r) => {
+      const ic = safeUrl(r.it.ic);
+      return `
+        <tr>
+          <td><input type="checkbox" data-ky-cb="${escapeHtml(r.id)}" ${r.owned ? 'checked' : ''} style="accent-color:var(--brass);width:16px;height:16px;cursor:pointer" /></td>
+          <td>
+            <div class="item-cell">
+              ${ic ? `<img src="${escapeHtml(ic)}" loading="lazy" alt="" onerror="this.style.visibility='hidden'" />` : ''}
+              <div>
+                <div style="font-weight:600">${escapeHtml(r.it.n)}</div>
+                <div style="font-size:10.5px;color:var(--text-dim)">${escapeHtml(r.it.s || '')}</div>
+              </div>
+            </div>
+          </td>
+          <td>${r.maps.map((m) => `<span class="tag">${escapeHtml(m)}</span>`).join(' ') || '<span style="color:var(--text-dim)">—</span>'}</td>
+          <td class="mono" style="color:var(--brass-strong)">${formatRub(r.it.p || r.it.t)}</td>
+        </tr>`;
+    }).join('') || `<tr><td colspan="4" class="empty-state">Ключи не найдены</td></tr>`;
+
+    tbody.querySelectorAll('input[data-ky-cb]').forEach((cb) => {
+      cb.addEventListener('change', () => {
+        state.progress.keysOwned[cb.dataset.kyCb] = cb.checked;
+        scheduleSaveProgress();
+      });
+    });
+  };
+
+  document.getElementById('ky-search')?.addEventListener('input', (e) => { keySearch = e.target.value; paint(); });
+  document.getElementById('ky-map')?.addEventListener('change', (e) => { keyMapFilter = e.target.value; paint(); });
+  paint();
+}
+
+// ---------------- 7. HIDEOUT, CRAFTS & CULTIST CIRCLE ----------------
+let hdTab = 'stations'; // stations | crafts | cultist
+let crSearch = '';
+let crOnlyAvail = false;
+
+function formatDuration(sec) {
+  if (!sec || sec <= 0) return '—';
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  return h > 0 ? `${h} ч ${m} м` : `${m} мин`;
+}
+
+export function renderHideout(container) {
+  container.classList.remove('map-mode');
+
+  container.innerHTML = `
+    <div class="page">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">УБЕЖИЩЕ <span>И ПРОИЗВОДСТВО</span></h1>
+          <div class="page-sub">Уровни модулей, прибыльность крафтов (₽/час) и калькулятор Круга сектантов</div>
+        </div>
+        <div class="pill-tabs" id="hd-tabs">
+          <button class="pill-tab ${hdTab === 'stations' ? 'active' : ''}" data-ht="stations">Станции</button>
+          <button class="pill-tab ${hdTab === 'crafts' ? 'active' : ''}" data-ht="crafts">Крафты</button>
+          <button class="pill-tab ${hdTab === 'cultist' ? 'active' : ''}" data-ht="cultist">Круг сектантов</button>
+        </div>
+      </div>
+      <div id="hd-body"></div>
+    </div>
+  `;
+
+  container.querySelectorAll('#hd-tabs button').forEach((b) => {
+    b.addEventListener('click', () => {
+      hdTab = b.dataset.ht;
+      renderHideout(container);
+    });
+  });
+
+  const body = document.getElementById('hd-body');
+  if (hdTab === 'cultist') { renderCultistCircle(body); return; }
+  if (hdTab === 'crafts') { renderCraftsTab(body); return; }
+
+  const stations = state.hideout || [];
+  body.innerHTML = `
+    <div class="hideout-grid" id="hd-grid">
+      ${stations.map((st) => {
+        const curLvl = state.progress.hideoutLevels[st.id] || 0;
+        const maxLvl = st.levels?.length || 0;
+        const next = (st.levels || []).find((l) => l.level === curLvl + 1);
+        const bonuses = Array.isArray(next?.bonuses) ? next.bonuses.slice(0, 2) : [];
+        const trReq = Array.isArray(next?.trReq) ? next.trReq : [];
+        const stReq = Array.isArray(next?.stReq) ? next.stReq : [];
+        return `
+          <div class="hideout-card">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <div style="font-weight:700;font-size:14px">${escapeHtml(st.name)}</div>
+              <span class="tag ${curLvl >= maxLvl && maxLvl > 0 ? 'done' : 'active'}">УР. ${curLvl}/${maxLvl}</span>
+            </div>
+            <div class="hideout-lvl-btns" data-st="${escapeHtml(st.id)}">
+              <button class="${curLvl === 0 ? 'active' : ''}" data-lv="0">0</button>
+              ${(st.levels || []).map((l) => `<button class="${curLvl === l.level ? 'active' : ''}" data-lv="${l.level}">${l.level}</button>`).join('')}
+            </div>
+            ${next ? `
+              <div style="margin-top:10px;padding-top:8px;border-top:1px dashed var(--line);font-size:11.5px">
+                <div style="display:flex;justify-content:space-between;color:var(--brass);margin-bottom:4px">
+                  <span>На ур. ${next.level}:</span>
+                  ${next.time ? `<span class="mono" style="font-size:10px;color:var(--text-dim)">⏱ ${escapeHtml(formatDuration(next.time))}</span>` : ''}
+                </div>
+                ${(next.items || []).map((ir) => {
+                  const it = state.itemsById[ir.item];
+                  return `<div style="display:flex;justify-content:space-between;gap:8px;color:var(--text-muted)">
+                    <span>${escapeHtml(it?.n || ir.item)}${ir.fir ? ' <span style="color:var(--amber);font-size:10px">[FIR]</span>' : ''}</span>
+                    <span class="mono">×${ir.count}</span>
+                  </div>`;
+                }).join('') || '<span style="color:var(--text-dim)">Предметы не требуются</span>'}
+                ${trReq.length || stReq.length ? `
+                  <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px">
+                    ${trReq.map((r) => `<span class="tag">${escapeHtml(state.tradersById[r.trader]?.name || r.trader)} УЛ${r.level}</span>`).join('')}
+                    ${stReq.map((r) => {
+                      const sName = stations.find((x) => x.id === r.station)?.name || r.station;
+                      return `<span class="tag">${escapeHtml(sName)} ${r.level}</span>`;
+                    }).join('')}
+                  </div>` : ''}
+                ${bonuses.length ? `<div style="margin-top:6px;font-size:10.5px;color:#8fd4a4">${bonuses.map((b) => escapeHtml(typeof b === 'string' ? b : (b.name || b.type || ''))).join(' · ')}</div>` : ''}
+              </div>` : '<div style="margin-top:8px;font-size:11.5px;color:var(--green)">Максимальный уровень</div>'}
+          </div>`;
+      }).join('') || '<div class="empty-state"><h3>Нет данных по убежищу</h3><p>Нажмите «База» вверху для синхронизации.</p></div>'}
+    </div>
+  `;
+
+  body.querySelectorAll('.hideout-lvl-btns button').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const stId = btn.parentElement.dataset.st;
+      state.progress.hideoutLevels[stId] = Number(btn.dataset.lv);
+      scheduleSaveProgress();
+      renderHideout(container);
+    });
+  });
+}
+
+function renderCraftsTab(body) {
+  const crafts = Array.isArray(state.crafts) ? state.crafts : [];
+  if (crafts.length === 0) {
+    body.innerHTML = `<div class="card empty-state"><h3>Нет данных по крафтам</h3><p>Нажмите <b>«База»</b> в правом верхнем углу, чтобы загрузить <code>crafts.json</code>.</p></div>`;
+    return;
+  }
+
+  const stMap = {};
+  for (const s of state.hideout || []) stMap[s.id] = s.name;
+
+  body.innerHTML = `
+    <div class="toolbar">
+      <input class="input" id="cr-search" placeholder="Поиск продукта или ингредиента..." value="${escapeHtml(crSearch)}" style="width:280px" />
+      <label class="btn sm" style="gap:6px"><input type="checkbox" id="cr-avail" ${crOnlyAvail ? 'checked' : ''} style="accent-color:var(--brass)" /><span>Доступны по моим уровням</span></label>
+      <span class="mono" id="cr-count" style="font-size:11px;color:var(--text-dim);margin-left:auto"></span>
+    </div>
+    <div class="items-table-wrap">
+      <table class="items-table">
+        <thead>
+          <tr>
+            <th>Продукт</th>
+            <th>Станция</th>
+            <th>Время</th>
+            <th>Себестоимость</th>
+            <th>Выручка</th>
+            <th>Прибыль</th>
+            <th>₽ / час</th>
+          </tr>
+        </thead>
+        <tbody id="cr-tbody"></tbody>
+      </table>
+    </div>
+  `;
+
+  const paint = () => {
+    const tbody = document.getElementById('cr-tbody');
+    const cntEl = document.getElementById('cr-count');
+    if (!tbody) return;
+    const q = crSearch.trim().toLowerCase();
+
+    const rows = crafts.map((c) => {
+      const prodIt = state.itemsById[c.prod?.id];
+      const prodCount = c.prod?.c || 1;
+      const rev = prodIt ? (Math.max(prodIt.p || 0, prodIt.t || 0) * prodCount) : 0;
+      let cost = 0;
+      const reqNames = (c.req || []).map((r) => {
+        const it = state.itemsById[r.id];
+        cost += bestUnitPrice(it) * (r.c || 1);
+        return `${it?.s || it?.n || r.id}×${r.c || 1}`;
+      });
+      const profit = (rev > 0 && cost > 0) ? (rev - cost) : -Infinity;
+      const durH = (c.dur || 0) / 3600;
+      const perHour = (profit !== -Infinity && durH > 0) ? Math.round(profit / durH) : -Infinity;
+      const stName = stMap[c.st] || c.st || '';
+      const myStLvl = Number(state.progress.hideoutLevels?.[c.st] || 0);
+      return { c, prodIt, prodCount, rev, cost, reqNames, profit, perHour, stName, okLvl: myStLvl >= (c.lvl || 1) };
+    }).filter((r) => {
+      if (crOnlyAvail && !r.okLvl) return false;
+      if (!q) return true;
+      return (r.prodIt?.n || '').toLowerCase().includes(q)
+        || (r.stName || '').toLowerCase().includes(q)
+        || r.reqNames.some((n) => n.toLowerCase().includes(q));
+    }).sort((a, b) => b.perHour - a.perHour);
+
+    if (cntEl) cntEl.textContent = rows.length > 80 ? `Показано 80 из ${rows.length}` : `Показано ${rows.length}`;
+
+    tbody.innerHTML = rows.slice(0, 80).map((r) => {
+      const ic = safeUrl(r.prodIt?.ic);
+      const col = r.profit > 0 ? '#6ad48a' : r.profit === -Infinity ? 'var(--text-dim)' : '#e07a6f';
+      return `
+        <tr>
+          <td>
+            <div class="item-cell">
+              ${ic ? `<img src="${escapeHtml(ic)}" loading="lazy" alt="" onerror="this.style.visibility='hidden'" />` : ''}
+              <div>
+                <div style="font-weight:600">${escapeHtml(r.prodIt?.n || r.c.prod?.id)}${r.prodCount > 1 ? ` ×${r.prodCount}` : ''}</div>
+                <div style="font-size:10px;color:var(--text-dim)">${escapeHtml(r.reqNames.slice(0, 3).join(', '))}${r.reqNames.length > 3 ? '…' : ''}</div>
+              </div>
+            </div>
+          </td>
+          <td>${escapeHtml(r.stName)} <span class="tag ${r.okLvl ? 'done' : ''}">УР.${r.c.lvl || 1}</span></td>
+          <td class="mono">${escapeHtml(formatDuration(r.c.dur))}</td>
+          <td class="mono">${r.cost > 0 ? formatRub(r.cost) : '—'}</td>
+          <td class="mono">${r.rev > 0 ? formatRub(r.rev) : '—'}</td>
+          <td class="mono" style="color:${col}">${r.profit !== -Infinity ? `${r.profit > 0 ? '+' : ''}${formatRub(r.profit)}` : '—'}</td>
+          <td class="mono" style="font-weight:700;color:${col}">${r.perHour !== -Infinity ? `${r.perHour > 0 ? '+' : ''}${formatRub(r.perHour)}/ч` : '—'}</td>
+        </tr>`;
+    }).join('') || `<tr><td colspan="7" class="empty-state">Крафты не найдены</td></tr>`;
+  };
+
+  document.getElementById('cr-search')?.addEventListener('input', (e) => { crSearch = e.target.value; paint(); });
+  document.getElementById('cr-avail')?.addEventListener('change', (e) => { crOnlyAvail = e.target.checked; paint(); });
+  paint();
+}
+
+// ---------------- 8. SQUAD ----------------
+export function renderSquad(container, navTo) {
+  container.classList.remove('map-mode');
+  const myPayload = {
+    n: state.settings.nickname || 'Я',
+    m: state.settings.gameMode,
+    a: state.progress.activeTasks,
+  };
+  const myCode = 'RC1:' + btoa(unescape(encodeURIComponent(JSON.stringify(myPayload))));
+
+  const allMembers = [{ n: myPayload.n + ' (вы)', a: myPayload.a, self: true }, ...state.squadMembers];
+  const maps = getPlayableMaps();
+  const matrix = maps.map((map) => {
+    const memberSets = allMembers.map((mem) => {
+      return (mem.a || []).filter((tid) => {
+        const t = state.tasksById[tid];
+        return t && (t.map === map.id || t.maps?.includes(map.id));
+      });
+    });
+    const freq = {};
+    for (const arr of memberSets) for (const id of arr) freq[id] = (freq[id] || 0) + 1;
+    const shared = Object.entries(freq).filter(([, c]) => c >= 2).map(([id]) => id);
+    const total = memberSets.reduce((s, x) => s + x.length, 0);
+    return { map, memberSets, shared, total };
+  }).filter((r) => r.total > 0).sort((a, b) => b.shared.length - a.shared.length || b.total - a.total);
+
+  const badgeText = state.squadConnecting
+    ? 'ПОДКЛЮЧЕНИЕ...'
+    : state.squadLive?.connected
+      ? `В СЕТИ · ${escapeHtml(state.squadLive.roomCode)}`
+      : 'ОТКЛЮЧЕН';
+  const badgeCls = state.squadConnecting ? 'active' : state.squadLive?.connected ? 'done' : 'danger';
+
+  container.innerHTML = `
+    <div class="page">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">ЖИВОЙ ОТРЯД <span>И СОВПАДЕНИЯ</span></h1>
+          <div class="page-sub">Метки друзей на карте в реальном времени (шифрование AES-256) + офлайн-сравнение квестов</div>
+        </div>
+        <span class="tag ${badgeCls}">${badgeText}</span>
+      </div>
+
+      <div class="card" style="margin-bottom:16px">
+        <div class="card-title">
+          <span>КОМНАТА ПО КОДУ (БЕЗ RADMIN, VPN И СВОЕГО СЕРВЕРА)</span>
+          <span class="tag ${badgeCls}">${state.squadConnecting ? 'ПОДКЛЮЧЕНИЕ...' : state.squadLive?.connected ? (state.squadLive.mode === 'cloud' ? '🔒 AES-256 · ОНЛАЙН' : 'LAN · ОНЛАЙН') : 'НЕ ПОДКЛЮЧЕНО'}</span>
+        </div>
+        <div class="settings-grid">
+          <div>
+            <p style="font-size:12px;color:var(--text-muted);margin-bottom:10px;line-height:1.45">
+              Нажми <b>«Создать комнату»</b> и скинь код другу в Discord/Telegram. Координаты, ники и квесты шифруются <b>AES-256-GCM</b> прямо на вашем ПК ключом из кода. На карте <b>Shift+Клик</b> открывает быстрое меню пингов!
+            </p>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+              <button class="btn primary" id="sq-cloud-create" ${state.squadConnecting ? 'disabled' : ''}>Создать комнату</button>
+              ${state.squadLive?.connected ? `<button class="btn" id="sq-copy-room">Скопировать код комнаты</button><button class="btn danger sm" id="sq-leave">Выйти</button>` : ''}
+            </div>
+            ${state.squadLive?.connected && state.squadLive?.roomCode ? `
+              <div style="margin-top:10px;padding:8px 12px;border-radius:6px;background:var(--bg-elevated);border:1px solid var(--brass);display:inline-flex;align-items:center;gap:10px">
+                <span style="font-size:11px;color:var(--text-muted)">КОД КОМНАТЫ:</span>
+                <b class="mono" style="font-size:16px;color:var(--brass-strong);letter-spacing:0.08em">${escapeHtml(state.squadLive.roomCode)}</b>
+              </div>` : ''}
+          </div>
+          <div>
+            <div class="field" style="margin-bottom:8px">
+              <label>Вступить по коду друга (сторонний софт не нужен)</label>
+              <div class="field-row">
+                <input class="input mono" id="sq-cloud-code" placeholder="Например: K9X2-M4QP-7V3R" value="${state.squadLive?.mode === 'cloud' ? escapeHtml(state.squadLive.roomCode || '') : ''}" />
+                <button class="btn primary" id="sq-cloud-join" ${state.squadConnecting ? 'disabled' : ''}>Войти</button>
+              </div>
+            </div>
+            <details style="margin-top:8px;font-size:11.5px;color:var(--text-dim)">
+              <summary style="cursor:pointer;color:var(--text-muted)">Расширенный режим (LAN / свой WebSocket relay)</summary>
+              <div style="margin-top:8px;display:flex;flex-direction:column;gap:6px">
+                <button class="btn sm" id="sq-host" style="align-self:flex-start">Запустить LAN-хост (порт ${state.settings.squadPort || 47651})</button>
+                <input class="input mono" id="sq-ws-url" placeholder="ws://192.168.1.50:47651/ws или wss://...workers.dev/ws" value="${escapeHtml(state.settings.squadRelayUrl || '')}" />
+                <div class="field-row">
+                  <input class="input mono" id="sq-ws-room" placeholder="Код комнаты (ABCD-1234)" />
+                  <button class="btn sm" id="sq-join">Войти по ws://</button>
+                </div>
+                ${state.squadLive?.shareUrls?.length ? `<div class="mono" style="font-size:10.5px;color:var(--brass)">${state.squadLive.shareUrls.map((u) => escapeHtml(u)).join('<br/>')}</div>` : ''}
+              </div>
+            </details>
+          </div>
+        </div>
+        ${Object.keys(state.squadPeers || {}).length ? `
+          <div style="margin-top:10px;padding-top:8px;border-top:1px dashed var(--line);display:flex;flex-wrap:wrap;gap:6px">
+            ${Object.values(state.squadPeers).map((p) => `<span class="tag active">● ${escapeHtml(p.nickname || 'Боец')} (${escapeHtml(p.map || '—')})</span>`).join('')}
+          </div>` : ''}
+      </div>
+
+      <div class="settings-grid" style="margin-bottom:16px">
+        <div class="card">
+          <div class="card-title"><span>ВАШ RC1-КОД КВЕСТОВ</span></div>
+          <p style="font-size:12px;color:var(--text-muted);margin-bottom:8px">Скопируйте RC1-код и отправьте другу для офлайн-сравнения квестов:</p>
+          <textarea class="textarea" rows="3" readonly id="sq-my-code">${escapeHtml(myCode)}</textarea>
+          <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn primary" id="sq-copy">Скопировать RC1-код</button>
+            <button class="btn" id="sq-briefing">Копировать брифинг для Discord</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>ДОБАВИТЬ ДРУГА</span></div>
+          <textarea class="textarea" rows="3" id="sq-friend-code" placeholder="Вставьте код RC1:... от друга"></textarea>
+          <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn primary" id="sq-add">Добавить в отряд</button>
+            <button class="btn danger sm" id="sq-clear">Очистить список</button>
+          </div>
+          ${state.squadMembers.length ? `
+            <div style="margin-top:10px;display:flex;flex-wrap:wrap;gap:6px">
+              ${state.squadMembers.map((m, i) => `<span class="tag active">${escapeHtml(m.n)} (${m.a?.length || 0}) <b style="cursor:pointer;margin-left:4px" data-del-sq="${i}">×</b></span>`).join('')}
+            </div>` : ''}
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>КВЕСТЫ ОТРЯДА ПО КАРТАМ</span></div>
+        ${matrix.length ? `
+          <div class="table-scroll">
+            <table class="squad-table">
+              <thead>
+                <tr>
+                  <th>Карта</th>
+                  ${allMembers.map((m) => `<th>${escapeHtml(m.n)}</th>`).join('')}
+                  <th>Общие квесты</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${matrix.map((r) => `
+                  <tr>
+                    <td><button class="btn sm" data-sq-map="${escapeHtml(r.map.normalizedName)}">${escapeHtml(r.map.name)}</button></td>
+                    ${r.memberSets.map((arr) => `<td class="mono">${arr.length}</td>`).join('')}
+                    <td>${r.shared.length ? r.shared.map((id) => `<span class="overlap-chip">${escapeHtml(state.tasksById[id]?.name || id)}</span>`).join('') : '<span style="color:var(--text-dim)">—</span>'}</td>
+                  </tr>`).join('')}
+              </tbody>
+            </table>
+          </div>
+        ` : `<div class="empty-state"><p>Отметьте свои активные квесты и добавьте код друга, чтобы увидеть, на какой карте выгоднее идти вместе.</p></div>`}
+      </div>
+    </div>
+  `;
+
+  document.getElementById('sq-cloud-create')?.addEventListener('click', () => {
+    state.squadConnecting = true;
+    renderSquad(container, navTo);
+    postHost('squadCloudCreate');
+  });
+  document.getElementById('sq-cloud-join')?.addEventListener('click', () => {
+    const code = document.getElementById('sq-cloud-code').value.trim();
+    if (!code) { toast('Вставьте код комнаты от друга', 'warn'); return; }
+    state.squadConnecting = true;
+    renderSquad(container, navTo);
+    postHost('squadCloudJoin', { room: code });
+  });
+  document.getElementById('sq-copy-room')?.addEventListener('click', () => {
+    copyText(state.squadLive.roomCode || '', 'Код комнаты скопирован!');
+  });
+  document.getElementById('sq-host')?.addEventListener('click', () => {
+    state.squadConnecting = true;
+    renderSquad(container, navTo);
+    postHost('squadHost', { port: state.settings.squadPort || 47651 });
+  });
+  document.getElementById('sq-join')?.addEventListener('click', () => {
+    const url = document.getElementById('sq-ws-url').value.trim();
+    const room = document.getElementById('sq-ws-room').value.trim();
+    if (!url) { toast('Укажите ws:// или wss:// адрес комнаты', 'warn'); return; }
+    state.squadConnecting = true;
+    renderSquad(container, navTo);
+    postHost('squadJoin', { url, room });
+  });
+  document.getElementById('sq-leave')?.addEventListener('click', () => {
+    postHost('squadLeave');
+    state.squadPeers = {};
+    state.squadPings = [];
+  });
+  document.getElementById('sq-copy')?.addEventListener('click', () => {
+    copyText(myCode, 'RC1-код скопирован!');
+  });
+  document.getElementById('sq-briefing')?.addEventListener('click', () => {
+    const top = matrix[0];
+    const mapName = top ? top.map.name : (state.mapsByNorm[state.selectedMap]?.name || '—');
+    const sharedNames = top ? top.shared.map((id) => state.tasksById[id]?.name || id) : [];
+    const keysSet = new Set();
+    if (top) {
+      const taskIds = new Set(top.memberSets.flat());
+      for (const tid of taskIds) {
+        for (const ob of state.tasksById[tid]?.objs || []) {
+          for (const grp of ob.keys || []) {
+            for (const kid of grp) keysSet.add(state.itemsById[kid]?.n || kid);
+          }
+        }
+      }
+    }
+    const lines = [
+      `**Брифинг отряда · ${mapName}**`,
+      `Бойцы: ${allMembers.map((m) => m.n).join(', ')}`,
+      sharedNames.length ? `Общие квесты: ${sharedNames.join(', ')}` : 'Общие квесты: нет пересечений',
+      keysSet.size ? `Нужные ключи: ${[...keysSet].slice(0, 12).join(', ')}` : 'Ключи: не требуются',
+      state.squadLive?.roomCode ? `Комната F*CK RAID: \`${state.squadLive.roomCode}\`` : '',
+    ].filter(Boolean);
+    copyText(lines.join('\n'), 'Брифинг для Discord скопирован!');
+  });
+  document.getElementById('sq-add')?.addEventListener('click', () => {
+    const raw = document.getElementById('sq-friend-code').value.trim();
+    if (!raw.startsWith('RC1:')) { toast('Неверный формат кода (нужен RC1:...)', 'err'); return; }
+    try {
+      const obj = JSON.parse(decodeURIComponent(escape(atob(raw.slice(4)))));
+      state.squadMembers.push({ n: String(obj.n || 'Друг'), m: String(obj.m || 'regular'), a: Array.isArray(obj.a) ? obj.a : [] });
+      saveSquadLocal();
+      toast(`Добавлен боец: ${obj.n || 'Друг'}`, 'ok');
+      renderSquad(container, navTo);
+    } catch {
+      toast('Не удалось прочитать код друга', 'err');
+    }
+  });
+  document.getElementById('sq-clear')?.addEventListener('click', () => {
+    state.squadMembers = [];
+    saveSquadLocal();
+    renderSquad(container, navTo);
+  });
+  container.querySelectorAll('[data-del-sq]').forEach((x) => {
+    x.addEventListener('click', () => {
+      state.squadMembers.splice(Number(x.dataset.delSq), 1);
+      saveSquadLocal();
+      renderSquad(container, navTo);
+    });
+  });
+  container.querySelectorAll('[data-sq-map]').forEach((b) => {
+    b.addEventListener('click', () => { state.selectedMap = b.dataset.sqMap; navTo('maps'); });
+  });
+}
+
+// ---------------- 9. SETTINGS ----------------
+export function renderSettings(container) {
+  container.classList.remove('map-mode');
+  const s = state.settings;
+  const w = state.watchers;
+  const upd = state.updateInfo;
+  const hk = s.hotkeys || { ocr: 'F7', overlay: 'F8', clickThrough: 'F9', center: 'F10' };
+
+  container.innerHTML = `
+    <div class="page">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">НАСТРОЙКИ <span>И ПУТИ EFT</span></h1>
+          <div class="page-sub">100% локально · Автосохранение всех параметров · Безопасно для BattlEye · v${escapeHtml(state.appVersion || '0.3.0')}</div>
+        </div>
+      </div>
+
+      <div class="settings-grid">
+        <div class="card">
+          <div class="card-title"><span>ПАПКИ ESCAPE FROM TARKOV</span></div>
+          <div class="field">
+            <label>Папка скриншотов (для позиции по PrintScreen) ${w.screenshotsExists ? '<span class="tag done">НАЙДЕНА</span>' : '<span class="tag danger">НЕ НАЙДЕНА</span>'}</label>
+            <div class="field-row">
+              <input class="input mono" id="st-shot-path" value="${escapeHtml(s.screenshotsPath)}" />
+              <button class="btn" id="st-pick-shot">Обзор</button>
+            </div>
+          </div>
+          <div class="field">
+            <label>Папка логов EFT (для автоопределения карты и квестов) ${w.logsExists ? '<span class="tag done">НАЙДЕНА</span>' : '<span class="tag danger">НЕ НАЙДЕНА</span>'}</label>
+            <div class="field-row">
+              <input class="input mono" id="st-logs-path" value="${escapeHtml(s.logsPath)}" />
+              <button class="btn" id="st-pick-logs">Обзор</button>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn" id="st-autodetect">Найти автоматически</button>
+            <button class="btn" id="st-scan-logs">Просканировать логи</button>
+            <button class="btn" id="st-test-pos">Тест позиции</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>ПРОФИЛЬ И АВТОМАТИЗАЦИЯ</span></div>
+          <div style="display:grid;grid-template-columns:1fr 110px;gap:8px;margin-bottom:8px">
+            <div class="field" style="margin-bottom:0">
+              <label>Позывной (для отряда)</label>
+              <input class="input" id="st-nick" value="${escapeHtml(s.nickname)}" />
+            </div>
+            <div class="field" style="margin-bottom:0">
+              <label>Уровень ЧВК</label>
+              <input class="input mono" id="st-lvl" type="number" min="1" max="79" value="${Number(s.playerLevel || 1)}" />
+            </div>
+          </div>
+          <div class="switch-row">
+            <span>Автоудалять скриншот после чтения позиции</span>
+            <input type="checkbox" id="st-autodel" ${s.autoDeleteScreenshots ? 'checked' : ''} />
+          </div>
+          <div class="switch-row">
+            <span>Автопереключение карты при старте рейда</span>
+            <input type="checkbox" id="st-automap" ${s.autoSwitchMap ? 'checked' : ''} />
+          </div>
+          <div class="switch-row">
+            <span>Автопереключение этажа по высоте (Y)</span>
+            <input type="checkbox" id="st-autofloor" ${s.autoSwitchFloor ? 'checked' : ''} />
+          </div>
+          <div class="switch-row">
+            <span>Автопереключение режима (PvP/PvE/Сезон) из логов</span>
+            <input type="checkbox" id="st-automode" ${s.autoSwitchMode ? 'checked' : ''} />
+          </div>
+          <div class="switch-row">
+            <span>Автосинхронизация квестов из живых логов</span>
+            <input type="checkbox" id="st-autosync" ${s.autoSyncQuestsFromLogs ? 'checked' : ''} />
+          </div>
+          <div class="switch-row">
+            <span>Карточка предмета по клавише F7 (Windows OCR)</span>
+            <input type="checkbox" id="st-ocr-en" ${s.enableOcrHotkey ? 'checked' : ''} />
+          </div>
+          <div class="switch-row">
+            <span>Звуковые радио-пинги и таймер Круга сектантов</span>
+            <input type="checkbox" id="st-sound-pings" ${s.soundPingsEnabled !== false ? 'checked' : ''} />
+          </div>
+          <div style="font-size:11px;color:var(--green);margin-top:6px">${escapeHtml(state.ocrStatus || '')}</div>
+          <div class="field-row" style="margin-top:8px">
+            <input class="input" id="st-ocr-test-txt" placeholder="Тест карточки (напр. Ледоруб, LEDX)" />
+            <button class="btn sm" id="st-ocr-test-btn">Тест F7</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>3D-БОСС И ТАНЦУЮЩИЙ МАСКОТ</span></div>
+          <div class="field">
+            <label>Персонаж в левом верхнем углу (следит за курсором)</label>
+            <select class="select" id="st-boss-mascot">
+              <option value="tagilla" ${s.bossMascotId === 'tagilla' ? 'selected' : ''}>Тагилла (3D)</option>
+              <option value="killa" ${s.bossMascotId === 'killa' ? 'selected' : ''}>Килла (3D)</option>
+              <option value="shturman" ${s.bossMascotId === 'shturman' ? 'selected' : ''}>Штурман (3D)</option>
+              <option value="reshala" ${s.bossMascotId === 'reshala' ? 'selected' : ''}>Решала (3D)</option>
+              <option value="glukhar" ${s.bossMascotId === 'glukhar' ? 'selected' : ''}>Глухарь (3D)</option>
+              <option value="sanitar" ${s.bossMascotId === 'sanitar' ? 'selected' : ''}>Санитар (3D)</option>
+              <option value="kaban" ${s.bossMascotId === 'kaban' ? 'selected' : ''}>Кабан (3D)</option>
+              <option value="zryachiy" ${s.bossMascotId === 'zryachiy' ? 'selected' : ''}>Зрячий (3D)</option>
+              <option value="kollontay" ${s.bossMascotId === 'kollontay' ? 'selected' : ''}>Коллонтай (3D)</option>
+              <option value="partisan" ${s.bossMascotId === 'partisan' ? 'selected' : ''}>Партизан (3D)</option>
+              <option value="knight" ${s.bossMascotId === 'knight' ? 'selected' : ''}>Найт (3D)</option>
+              <option value="anime" ${s.bossMascotId === 'anime' ? 'selected' : ''}>Аниме-чиби</option>
+              <option value="off" ${s.bossMascotId === 'off' ? 'selected' : ''}>Выключить</option>
+            </select>
+          </div>
+          <div class="switch-row">
+            <span>Показывать танцующего маскота в сайдбаре</span>
+            <input type="checkbox" id="st-dance-on" ${s.showDancingMascot ? 'checked' : ''} />
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+            <button class="btn sm" id="st-pick-gif">Загрузить свой GIF</button>
+            <button class="btn sm" id="st-reset-gif">Вернуть стандартный</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>ТЕМА И ПАЛИТРА ФОНА</span></div>
+          <div class="theme-grid" style="margin-bottom:14px">
+            ${themeBtn('olive', 'Олива (базовая)', '#c4a665')}
+            ${themeBtn('multicam', 'Чёрный мультикам', '#d4b26a')}
+            ${themeBtn('metal', 'Металл', '#89b4d4')}
+            ${themeBtn('telnyashka', 'Тельняшка', '#6cc2e8')}
+          </div>
+          <div style="font-size:11.5px;color:var(--text-muted);margin-bottom:7px;font-weight:500">Цвет фона (авто-контраст текста для светлых оттенков):</div>
+          <div class="bg-palette-grid" id="st-bg-presets">
+            ${NEUTRAL_BG_PRESETS.map((pr) => `<button class="bg-swatch ${(s.customBgColor || '').toLowerCase() === pr.hex ? 'active' : ''}" data-bg="${pr.hex}" style="background:${pr.hex}" title="${pr.hex}">${pr.name}</button>`).join('')}
+          </div>
+          <div class="bg-picker-row">
+            <input type="color" id="st-bg-picker" value="${/^#[0-9a-f]{6}$/i.test(s.customBgColor || '') ? s.customBgColor : '#0a0f0c'}" />
+            <span class="mono" id="st-bg-hex" style="font-size:11.5px;color:var(--text-muted)">${s.customBgColor ? escapeHtml(s.customBgColor) : 'По умолчанию (из темы)'}</span>
+            <button class="btn sm" id="st-bg-reset" style="margin-left:auto">Сбросить</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>ГОРЯЧИЕ КЛАВИШИ И ОВЕРЛЕЙ</span></div>
+          <div style="display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--text-muted);margin-bottom:12px">
+            <div><kbd>${escapeHtml(hk.ocr || 'F7')}</kbd> — Карточка цены предмета под курсором (Windows OCR)</div>
+            <div><kbd>${escapeHtml(hk.overlay || 'F8')}</kbd> — Показать / скрыть мини-карту поверх игры</div>
+            <div><kbd>${escapeHtml(hk.clickThrough || 'F9')}</kbd> — Включить / выключить прокликивание оверлея</div>
+            <div><kbd>${escapeHtml(hk.center || 'F10')}</kbd> — Центрировать карту на последней позиции игрока</div>
+            <div><kbd>PrintScreen</kbd> — Скриншот в EFT (автоматически ставит метку и этаж)</div>
+            <div><kbd>Shift+Клик</kbd> — Быстрое меню пингов на карте (Враг, Босс, Лут...)</div>
+            <div><kbd>ПКМ</kbd> — Поставить личную метку (или сброс линейки)</div>
+            <div><kbd>Ctrl+K</kbd> — Глобальный поиск по картам, квестам, боссам и ценам</div>
+          </div>
+          <div class="field">
+            <label>Прозрачность мини-карты: <span class="mono" id="st-op-val">${Math.round((s.overlayOpacity || 0.88) * 100)}%</span></label>
+            <input type="range" id="st-opacity" min="0.3" max="1" step="0.05" value="${s.overlayOpacity || 0.88}" style="accent-color:var(--brass)" />
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn" id="st-export">Экспорт прогресса JSON</button>
+            <button class="btn" id="st-import">Импорт JSON</button>
+            <input type="file" id="st-import-file" accept=".json" class="hidden" />
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>ОБНОВЛЕНИЯ (GITHUB RELEASES)</span></div>
+          <label class="check-row" style="margin-bottom:8px">
+            <input type="checkbox" id="st-auto-upd" ${s.autoCheckUpdates !== false ? 'checked' : ''} />
+            <span>Проверять обновления автоматически при запуске</span>
+          </label>
+          <div class="field">
+            <label>Репозиторий (формат <code>owner/repo</code>)</label>
+            <div class="field-row">
+              <input class="input mono" id="st-upd-repo" placeholder="voff41kk/f-ckraid" value="${escapeHtml(s.updateRepo || '')}" />
+              <button class="btn primary" id="st-check-upd">Проверить обновление</button>
+            </div>
+          </div>
+          <div id="st-upd-status" style="font-size:12px;color:var(--text-muted);display:flex;flex-direction:column;gap:8px">
+            ${upd ? (upd.ok
+              ? (upd.hasUpdate
+                ? `<div>Доступна новая версия <b style="color:var(--green)">v${escapeHtml(upd.latestVersion)}</b> (у вас v${escapeHtml(upd.currentVersion)})${upd.assetSize ? ` · ${(upd.assetSize / 1048576).toFixed(1)} МБ` : ''}</div>
+                   <div style="display:flex;gap:8px;flex-wrap:wrap">
+                     <button class="btn sm primary" id="st-install-upd">${upd.downloadUrl ? `Обновить до v${escapeHtml(upd.latestVersion)}` : 'Открыть релиз'}</button>
+                     ${upd.notes ? `<button class="btn sm" id="st-upd-notes">Что нового</button>` : ''}
+                     ${safeUrl(upd.releaseUrl || upd.url) ? `<a href="#" id="st-upd-open" data-external-url="${escapeHtml(safeUrl(upd.releaseUrl || upd.url))}" class="btn sm" style="text-decoration:none">GitHub →</a>` : ''}
+                   </div>`
+                : `<div>${upd.error ? escapeHtml(upd.error) : `У вас актуальная версия <b>v${escapeHtml(upd.currentVersion)}</b>`}</div>`)
+              : `<div style="color:var(--danger)">Ошибка проверки: ${escapeHtml(upd.error || 'неизвестно')}</div>`) : `<div>Текущая версия: <b>v${escapeHtml(state.appVersion || '0.3.0')}</b> · Настройки и прогресс при обновлении сохраняются.</div>`}
+            ${state.updateProgress && !state.updateProgress.done ? `<div class="mono" style="color:var(--green)">${escapeHtml(state.updateProgress.stage || 'Скачивание...')} (${Math.round(state.updateProgress.pct || 0)}%)</div>` : ''}
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title"><span>БАГ-РЕПОРТЫ И ИДЕИ</span></div>
+          <p style="font-size:12px;color:var(--text-muted);margin:0 0 10px;line-height:1.45">
+            Проект делаю один с помощью ИИ — от работяги для работяги, бесплатно и без подписки. Нашёл косяк, кривой выход или есть крутая идея? Напиши прямо отсюда!
+          </p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn primary" id="st-open-bug">🐞 Сообщить о баге / идее</button>
+            <button class="btn" id="st-open-issues">Все тикеты на GitHub →</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const saveField = (msg = 'Сохранено') => {
+    saveSettingsNow();
+    toast(msg, 'ok', 1300);
+  };
+
+  document.getElementById('st-pick-shot')?.addEventListener('click', () => postHost('pickFolder', { target: 'screenshots' }));
+  document.getElementById('st-pick-logs')?.addEventListener('click', () => postHost('pickFolder', { target: 'logs' }));
+  document.getElementById('st-autodetect')?.addEventListener('click', () => postHost('autoDetectFolders'));
+  document.getElementById('st-scan-logs')?.addEventListener('click', () => postHost('scanPastLogs'));
+  document.getElementById('st-test-pos')?.addEventListener('click', () => postHost('testPosition'));
+
+  document.getElementById('st-nick')?.addEventListener('blur', (e) => {
+    state.settings.nickname = e.target.value.trim() || 'Игрок';
+    saveField('Позывной сохранён');
+  });
+  document.getElementById('st-lvl')?.addEventListener('change', (e) => {
+    state.settings.playerLevel = Math.max(1, Math.min(79, Number(e.target.value) || 1));
+    saveField('Уровень ЧВК сохранён');
+  });
+  document.getElementById('st-shot-path')?.addEventListener('blur', (e) => {
+    const v = e.target.value.trim();
+    if (v !== state.settings.screenshotsPath) { state.settings.screenshotsPath = v; saveField('Путь скриншотов сохранён'); }
+  });
+  document.getElementById('st-logs-path')?.addEventListener('blur', (e) => {
+    const v = e.target.value.trim();
+    if (v !== state.settings.logsPath) { state.settings.logsPath = v; saveField('Путь логов сохранён'); }
+  });
+
+  const bindToggle = (id, key) => {
+    document.getElementById(id)?.addEventListener('change', (e) => {
+      state.settings[key] = e.target.checked;
+      saveField();
+    });
+  };
+  bindToggle('st-autodel', 'autoDeleteScreenshots');
+  bindToggle('st-automap', 'autoSwitchMap');
+  bindToggle('st-autofloor', 'autoSwitchFloor');
+  bindToggle('st-automode', 'autoSwitchMode');
+  bindToggle('st-autosync', 'autoSyncQuestsFromLogs');
+  bindToggle('st-ocr-en', 'enableOcrHotkey');
+  bindToggle('st-sound-pings', 'soundPingsEnabled');
+  bindToggle('st-auto-upd', 'autoCheckUpdates');
+
+  document.getElementById('st-opacity')?.addEventListener('input', (e) => {
+    const val = Number(e.target.value);
+    state.settings.overlayOpacity = val;
+    document.getElementById('st-op-val').textContent = Math.round(val * 100) + '%';
+    saveSettingsNow();
+  });
+
+  document.getElementById('st-ocr-test-btn')?.addEventListener('click', () => {
+    const text = document.getElementById('st-ocr-test-txt').value.trim();
+    postHost('testOcr', { text: text || 'LEDX' });
+  });
+  document.getElementById('st-boss-mascot')?.addEventListener('change', (e) => {
+    state.settings.bossMascotId = e.target.value;
+    saveField();
+    window.dispatchEvent(new CustomEvent('raidcmd:mascots'));
+  });
+  document.getElementById('st-dance-on')?.addEventListener('change', (e) => {
+    state.settings.showDancingMascot = e.target.checked;
+    saveField();
+    window.dispatchEvent(new CustomEvent('raidcmd:mascots'));
+  });
+  document.getElementById('st-pick-gif')?.addEventListener('click', () => postHost('pickMascotFile'));
+  document.getElementById('st-reset-gif')?.addEventListener('click', () => postHost('resetMascotFile'));
+
+  document.getElementById('st-upd-open')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    const u = safeUrl(e.currentTarget.dataset.externalUrl);
+    if (u) postHost('openExternal', { url: u });
+  });
+  document.getElementById('st-install-upd')?.addEventListener('click', () => {
+    window.dispatchEvent(new CustomEvent('raidcmd:installUpdate'));
+  });
+  document.getElementById('st-upd-notes')?.addEventListener('click', () => {
+    window.dispatchEvent(new CustomEvent('raidcmd:openUpdate'));
+  });
+  document.getElementById('st-open-bug')?.addEventListener('click', () => {
+    window.dispatchEvent(new CustomEvent('raidcmd:openBugReport'));
+  });
+  document.getElementById('st-open-issues')?.addEventListener('click', () => {
+    const repo = (state.settings.updateRepo || 'voff41kk/f-ckraid').trim();
+    const u = safeUrl(`https://github.com/${repo}/issues`);
+    if (u) postHost('openExternal', { url: u });
+  });
+  document.getElementById('st-upd-repo')?.addEventListener('blur', (e) => {
+    state.settings.updateRepo = e.target.value.trim();
+    saveSettingsNow();
+  });
+  document.getElementById('st-check-upd')?.addEventListener('click', () => {
+    const repo = document.getElementById('st-upd-repo')?.value.trim() || '';
+    state.settings.updateRepo = repo;
+    saveSettingsNow();
+    const st = document.getElementById('st-upd-status');
+    if (st) st.textContent = 'Проверка обновления...';
+    postHost('checkUpdate', { repo });
+  });
+
+  container.querySelectorAll('.theme-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.settings.theme = btn.dataset.th;
+      document.documentElement.setAttribute('data-theme', state.settings.theme);
+      applyCustomBgPalette(state.settings.customBgColor);
+      saveField('Тема обновлена');
+      container.querySelectorAll('.theme-btn').forEach((b) => b.classList.toggle('active', b === btn));
+    });
+  });
+
+  const setBgHex = (hex) => {
+    state.settings.customBgColor = hex;
+    applyCustomBgPalette(hex);
+    const hexLbl = document.getElementById('st-bg-hex');
+    if (hexLbl) hexLbl.textContent = hex || 'По умолчанию (из темы)';
+    const pk = document.getElementById('st-bg-picker');
+    if (pk && /^#[0-9a-f]{6}$/i.test(hex)) pk.value = hex;
+    container.querySelectorAll('.bg-swatch').forEach((sw) => sw.classList.toggle('active', sw.dataset.bg.toLowerCase() === (hex || '').toLowerCase()));
+    saveSettingsNow();
+  };
+  container.querySelectorAll('.bg-swatch').forEach((sw) => {
+    sw.addEventListener('click', () => setBgHex(sw.dataset.bg));
+  });
+  document.getElementById('st-bg-picker')?.addEventListener('input', (e) => setBgHex(e.target.value));
+  document.getElementById('st-bg-reset')?.addEventListener('click', () => setBgHex(''));
+
+  document.getElementById('st-export')?.addEventListener('click', () => {
+    const blob = new Blob([JSON.stringify(state.progress, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    const url = URL.createObjectURL(blob);
+    a.href = url;
+    a.download = `fuck-raid-progress-${state.settings.gameMode}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast('Файл прогресса сохранён', 'ok', 2000);
+  });
+  document.getElementById('st-import')?.addEventListener('click', () => document.getElementById('st-import-file').click());
+  document.getElementById('st-import-file')?.addEventListener('change', (e) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result));
+        state.progress = normalizeProgress(parsed);
+        scheduleSaveProgress();
+        window.dispatchEvent(new CustomEvent('raidcmd:badges'));
+        toast('Прогресс импортирован и проверен!', 'ok');
+      } catch {
+        toast('Ошибка чтения JSON файла', 'err');
+      }
+    };
+    reader.readAsText(f);
+  });
+}
+
+function themeBtn(id, name, color) {
+  return `<button class="theme-btn ${state.settings.theme === id ? 'active' : ''}" data-th="${id}">
+    <span class="theme-dot" style="background:${color}"></span><span>${name}</span>
+  </button>`;
+}
+
+function modeLabel(m) {
+  if (m === 'pve') return 'PvE';
+  if (m === 'pvp-season') return 'Сезон';
+  return 'PvP';
+}

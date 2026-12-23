@@ -1,0 +1,1012 @@
+using System.Diagnostics;
+using System.IO;
+using System.Text.Json;
+using System.Threading;
+using System.Windows;
+using System.Windows.Threading;
+using Microsoft.Web.WebView2.Core;
+using RaidCommand.Services;
+
+namespace RaidCommand;
+
+public partial class MainWindow : Window
+{
+    private static readonly JsonSerializerOptions CamelOpts = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+    };
+
+    private static readonly JsonSerializerOptions CaseInsensitiveOpts = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
+
+    private readonly SettingsService _settings;
+    private readonly TarkovApiService _api;
+    private readonly ProgressStore _progress;
+    private readonly ScreenshotWatcher _shotWatcher;
+    private readonly LogWatcher _logWatcher;
+    private readonly HotkeyService _hotkeys;
+    private readonly ItemOcrService _ocr;
+    private readonly SquadRelayService _squad;
+    private readonly WikiImageService _wiki;
+    private readonly DispatcherTimer _lastMapSaveTimer;
+    private string _pendingLastMap = "";
+    private OverlayWindow? _overlay;
+    private ItemPopupWindow? _itemPopup;
+    private bool _webReady;
+    private int _isSyncingFlag;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+
+        _settings = new SettingsService();
+        _api = new TarkovApiService(_settings.CacheDir);
+        _progress = new ProgressStore(_settings.AppDataDir);
+        _shotWatcher = new ScreenshotWatcher();
+        _logWatcher = new LogWatcher();
+        _hotkeys = new HotkeyService();
+        _ocr = new ItemOcrService();
+        _squad = new SquadRelayService();
+        _wiki = new WikiImageService(_settings.AppDataDir, _settings.CacheDir);
+
+        _lastMapSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+        _lastMapSaveTimer.Tick += (_, _) =>
+        {
+            _lastMapSaveTimer.Stop();
+            if (!string.IsNullOrWhiteSpace(_pendingLastMap) &&
+                !string.Equals(_settings.Current.LastMap, _pendingLastMap, StringComparison.OrdinalIgnoreCase))
+            {
+                var map = _pendingLastMap;
+                _settings.Update(s => s.LastMap = map);
+            }
+        };
+
+        WireEvents();
+
+        Loaded += async (_, _) =>
+        {
+            var hkWarnings = _hotkeys.Attach(this, _settings.Current.Hotkeys);
+            await InitWebViewAsync();
+            StartWatchers();
+            if (hkWarnings.Count > 0)
+            {
+                foreach (var w in hkWarnings)
+                    SendToMain(new { type = "statusToast", text = w, kind = "warn" });
+            }
+        };
+
+        Closing += (_, _) =>
+        {
+            _lastMapSaveTimer.Stop();
+            _hotkeys.Dispose();
+            _shotWatcher.Dispose();
+            _logWatcher.Dispose();
+            _squad.Dispose();
+            _overlay?.Close();
+            _itemPopup?.Close();
+        };
+
+        StateChanged += (_, _) =>
+        {
+            MaxBtn.Content = WindowState == WindowState.Maximized ? "❐" : "□";
+        };
+    }
+
+    private void WireEvents()
+    {
+        _shotWatcher.AutoDelete = _settings.Current.AutoDeleteScreenshots;
+        _shotWatcher.PositionDetected += pos =>
+        {
+            SendToAll(new { type = "position", data = pos });
+            _ = _squad.BroadcastAsync(new
+            {
+                kind = "pos",
+                peerId = _squad.PeerId,
+                nickname = _settings.Current.Nickname,
+                map = string.IsNullOrEmpty(_logWatcher.CurrentMap) ? _settings.Current.LastMap : _logWatcher.CurrentMap,
+                x = pos.X,
+                y = pos.Y,
+                z = pos.Z,
+                fx = pos.ForwardX,
+                fz = pos.ForwardZ,
+                ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+            });
+        };
+        _shotWatcher.StatusChanged += msg =>
+        {
+            SendToMain(new { type = "statusToast", text = msg, kind = "info" });
+        };
+
+        _logWatcher.RaidEventDetected += ev =>
+        {
+            SendToAll(new { type = "raidEvent", data = ev });
+        };
+        _logWatcher.ModeDetected += mode =>
+        {
+            if (!_settings.Current.AutoSwitchMode) return;
+            if (string.Equals(_settings.Current.GameMode, mode, StringComparison.OrdinalIgnoreCase)) return;
+            PostToMainDispatcher(() => _ = SwitchModeInternalAsync(mode, fromLog: true));
+        };
+        _logWatcher.QuestEventDetected += (ev, detectedMode) =>
+        {
+            if (!_settings.Current.AutoSyncQuestsFromLogs) return;
+            var targetMode = detectedMode is "regular" or "pve" or "pvp-season"
+                ? detectedMode
+                : _settings.Current.GameMode;
+            var changed = _progress.ApplyQuestEvents(
+                targetMode,
+                new[] { (ev.TaskId, ev.Status) },
+                $"Автообновление из лога ({ev.Timestamp:HH:mm:ss})");
+            if (changed)
+            {
+                var snap = _progress.GetMode(targetMode);
+                SendToAll(new { type = "progressUpdated", mode = targetMode, data = snap });
+                SendToMain(new
+                {
+                    type = "questEvent",
+                    mode = targetMode,
+                    count = 1,
+                    events = new[] { new { taskId = ev.TaskId, status = ev.Status } },
+                    data = ev
+                });
+            }
+        };
+
+        _squad.MessageReceived += raw =>
+        {
+            SendToAll(new { type = "squadMsg", raw });
+        };
+        _squad.StatusChanged += msg =>
+        {
+            SendToMain(new { type = "squadState", state = _squad.GetState(), message = msg });
+        };
+
+        _hotkeys.OcrItemPressed += () => _ = TriggerOcrAtCursorAsync();
+        _hotkeys.ToggleOverlayPressed += () => PostToMainDispatcher(ToggleOverlay);
+        _hotkeys.ToggleClickThroughPressed += () => PostToMainDispatcher(() => _overlay?.ToggleClickThrough());
+        _hotkeys.CenterPlayerPressed += () => SendToAll(new { type = "centerPlayer" });
+    }
+
+    private void PostToMainDispatcher(Action action)
+    {
+        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+        _ = Dispatcher.BeginInvoke(action);
+    }
+
+    private void StartWatchers()
+    {
+        _shotWatcher.AutoDelete = _settings.Current.AutoDeleteScreenshots;
+        _shotWatcher.Start(_settings.Current.ScreenshotsPath);
+        _logWatcher.Start(_settings.Current.LogsPath);
+    }
+
+    private async Task InitWebViewAsync()
+    {
+        try
+        {
+            var userDataDir = Path.Combine(_settings.AppDataDir, "WebView2Main");
+            Directory.CreateDirectory(userDataDir);
+            var env = await CoreWebView2Environment.CreateAsync(null, userDataDir);
+            await MainWebView.EnsureCoreWebView2Async(env);
+
+            var uiDir = Path.Combine(AppContext.BaseDirectory, "ui");
+            MainWebView.CoreWebView2.SetVirtualHostNameToFolderMapping(
+                "raidcmd.local", uiDir, CoreWebView2HostResourceAccessKind.Allow);
+            MainWebView.CoreWebView2.SetVirtualHostNameToFolderMapping(
+                "raidcmd-cache.local", _settings.CacheDir, CoreWebView2HostResourceAccessKind.Allow);
+
+            MainWebView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = true;
+#if DEBUG
+            MainWebView.CoreWebView2.Settings.AreDevToolsEnabled = true;
+#else
+            MainWebView.CoreWebView2.Settings.AreDevToolsEnabled = false;
+#endif
+
+            MainWebView.CoreWebView2.WebMessageReceived += OnWebMessage;
+            MainWebView.CoreWebView2.NewWindowRequested += (_, e) =>
+            {
+                e.Handled = true;
+                try
+                {
+                    if (Uri.TryCreate(e.Uri, UriKind.Absolute, out var u) &&
+                        (u.Scheme == "https" || u.Scheme == "http"))
+                    {
+                        Process.Start(new ProcessStartInfo(u.AbsoluteUri) { UseShellExecute = true });
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"NewWindowRequested open failed: {ex.Message}");
+                }
+            };
+            MainWebView.CoreWebView2.NavigationCompleted += (_, _) =>
+            {
+                _webReady = true;
+                BootOverlay.Visibility = Visibility.Collapsed;
+            };
+
+            MainWebView.Source = new Uri("https://raidcmd.local/index.html");
+        }
+        catch (Exception ex)
+        {
+            BootStatus.Text = $"Ошибка WebView2: {ex.Message}";
+        }
+    }
+
+    private async Task TriggerOcrAtCursorAsync()
+    {
+        if (!_settings.Current.EnableOcrHotkey) return;
+        try
+        {
+            var cursor = System.Windows.Forms.Cursor.Position;
+            var mode = _settings.Current.GameMode;
+            var progressSnapshot = _progress.GetMode(mode);
+            var (card, raw) = await _ocr.CaptureAndRecognizeAsync(_settings.CacheDir, mode, progressSnapshot, cursor);
+
+            PostToMainDispatcher(() =>
+            {
+                _itemPopup ??= new ItemPopupWindow();
+                if (card != null) _itemPopup.ShowCard(card, cursor);
+                else _itemPopup.ShowNotFound(raw, cursor);
+            });
+            SendToMain(new { type = "ocrResult", card, raw });
+        }
+        catch (Exception ex)
+        {
+            SendToMain(new { type = "statusToast", text = $"OCR ошибка: {ex.Message}", kind = "warn" });
+        }
+    }
+
+    private async Task SwitchModeInternalAsync(string newMode, bool fromLog = false)
+    {
+        if (newMode is not ("regular" or "pve" or "pvp-season")) newMode = "regular";
+        _settings.Update(s => s.GameMode = newMode);
+        SendToAll(new
+        {
+            type = "modeChanged",
+            mode = newMode,
+            hasCache = _api.HasCache(newMode),
+            progress = _progress.GetMode(newMode),
+            fromLog
+        });
+        if (!_api.HasCache(newMode))
+            await RunDataSyncAsync(newMode);
+    }
+
+    private async void OnWebMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(e.WebMessageAsJson);
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("action", out var actEl)) return;
+            var action = actEl.GetString() ?? "";
+
+            switch (action)
+            {
+                case "ready":
+                    await SendInitStateAsync();
+                    break;
+
+                case "syncData":
+                {
+                    var mode = root.TryGetProperty("mode", out var mEl) ? (mEl.GetString() ?? _settings.Current.GameMode) : _settings.Current.GameMode;
+                    await RunDataSyncAsync(mode);
+                    break;
+                }
+
+                case "saveSettings":
+                {
+                    if (root.TryGetProperty("data", out var d))
+                    {
+                        var oldShot = _settings.Current.ScreenshotsPath;
+                        var oldLogs = _settings.Current.LogsPath;
+                        var oldTheme = _settings.Current.Theme;
+                        var oldBg = _settings.Current.CustomBgColor;
+                        var oldHotkeys = _settings.Current.Hotkeys.Normalized();
+
+                        var patch = JsonSerializer.Deserialize<AppSettings>(d.GetRawText(), CaseInsensitiveOpts);
+                        if (patch != null)
+                        {
+                            bool hasHotkeys = d.TryGetProperty("hotkeys", out _);
+                            bool hasSound = d.TryGetProperty("soundPingsEnabled", out _);
+                            bool hasCultEnd = d.TryGetProperty("cultistEndUtc", out _);
+                            bool hasCultMode = d.TryGetProperty("cultistMode", out _);
+                            bool hasLayers = d.TryGetProperty("mapLayers", out _);
+                            bool hasLootFilter = d.TryGetProperty("lootCategoryFilter", out _);
+                            bool hasUpdateRepo = d.TryGetProperty("updateRepo", out _);
+                            bool hasAutoCheckUpdates = d.TryGetProperty("autoCheckUpdates", out _);
+                            bool hasHideoutTimers = d.TryGetProperty("hideoutTimers", out _);
+
+                            _settings.Update(s =>
+                            {
+                                // GameMode MUST only be changed through setMode so caches & progress stay consistent
+                                s.Theme = patch.Theme ?? s.Theme;
+                                s.CustomBgColor = patch.CustomBgColor ?? "";
+                                s.Nickname = patch.Nickname ?? s.Nickname;
+                                s.ScreenshotsPath = patch.ScreenshotsPath ?? "";
+                                s.LogsPath = patch.LogsPath ?? "";
+                                s.AutoDeleteScreenshots = patch.AutoDeleteScreenshots;
+                                s.AutoSwitchMap = patch.AutoSwitchMap;
+                                s.AutoSwitchFloor = patch.AutoSwitchFloor;
+                                s.AutoSwitchMode = patch.AutoSwitchMode;
+                                s.AutoSyncQuestsFromLogs = patch.AutoSyncQuestsFromLogs;
+                                s.EnableOcrHotkey = patch.EnableOcrHotkey;
+                                s.ShowBossMascot = patch.ShowBossMascot;
+                                s.BossMascotId = patch.BossMascotId ?? s.BossMascotId;
+                                s.ShowDancingMascot = patch.ShowDancingMascot;
+                                s.CustomMascotPath = patch.CustomMascotPath ?? "";
+                                s.SquadRelayUrl = patch.SquadRelayUrl ?? "";
+                                s.SquadPort = patch.SquadPort > 1024 && patch.SquadPort < 65535 ? patch.SquadPort : 47651;
+                                s.OverlayOpacity = Math.Clamp(patch.OverlayOpacity, 0.25, 1.0);
+                                if (!string.IsNullOrWhiteSpace(patch.LastMap))
+                                    s.LastMap = patch.LastMap;
+                                s.PlayerLevel = Math.Clamp(patch.PlayerLevel, 1, 79);
+
+                                if (hasSound) s.SoundPingsEnabled = patch.SoundPingsEnabled;
+                                if (hasCultEnd) s.CultistEndUtc = patch.CultistEndUtc ?? "";
+                                if (hasCultMode) s.CultistMode = patch.CultistMode ?? "";
+                                if (hasLayers) s.MapLayers = patch.MapLayers ?? new();
+                                if (hasLootFilter) s.LootCategoryFilter = patch.LootCategoryFilter ?? new();
+                                if (hasUpdateRepo) s.UpdateRepo = (patch.UpdateRepo ?? "").Trim();
+                                if (hasAutoCheckUpdates) s.AutoCheckUpdates = patch.AutoCheckUpdates;
+                                if (hasHideoutTimers) s.HideoutTimers = patch.HideoutTimers ?? new();
+                                if (hasHotkeys) s.Hotkeys = (patch.Hotkeys ?? new HotkeyConfig()).Normalized();
+                            });
+
+                            _shotWatcher.AutoDelete = _settings.Current.AutoDeleteScreenshots;
+                            if (!string.Equals(oldShot, _settings.Current.ScreenshotsPath, StringComparison.OrdinalIgnoreCase))
+                                _shotWatcher.Start(_settings.Current.ScreenshotsPath);
+                            if (!string.Equals(oldLogs, _settings.Current.LogsPath, StringComparison.OrdinalIgnoreCase))
+                                _logWatcher.Start(_settings.Current.LogsPath);
+
+                            if (!oldHotkeys.SameAs(_settings.Current.Hotkeys))
+                            {
+                                var warnings = _hotkeys.Rebind(_settings.Current.Hotkeys);
+                                foreach (var w in warnings)
+                                    SendToMain(new { type = "statusToast", text = w, kind = "warn" });
+                            }
+
+                            if (_overlay != null)
+                            {
+                                _overlay.Opacity = _settings.Current.OverlayOpacity;
+                                if (!string.Equals(oldTheme, _settings.Current.Theme, StringComparison.OrdinalIgnoreCase) ||
+                                    !string.Equals(oldBg, _settings.Current.CustomBgColor, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    _overlay.ApplyThemeChrome(_settings.Current.Theme, _settings.Current.CustomBgColor);
+                                }
+                            }
+
+                            SendToOverlay(new { type = "settingsUpdated", data = _settings.Current });
+                            SendToMain(new { type = "watchersState", data = GetWatchersState() });
+                        }
+                    }
+                    break;
+                }
+
+                case "saveProgress":
+                {
+                    var mode = root.TryGetProperty("mode", out var mEl) ? (mEl.GetString() ?? _settings.Current.GameMode) : _settings.Current.GameMode;
+                    if (root.TryGetProperty("data", out var d))
+                    {
+                        var mp = JsonSerializer.Deserialize<ModeProgress>(d.GetRawText(), CaseInsensitiveOpts);
+                        if (mp != null)
+                        {
+                            _progress.ReplaceMode(mode, mp);
+                            var snap = _progress.GetMode(mode);
+                            SendToOverlay(new { type = "progressUpdated", mode, data = snap });
+                            _ = _squad.BroadcastAsync(new
+                            {
+                                kind = "quests",
+                                peerId = _squad.PeerId,
+                                nickname = _settings.Current.Nickname,
+                                mode,
+                                activeTasks = snap.ActiveTasks.ToList()
+                            });
+                        }
+                    }
+                    break;
+                }
+
+                case "pickFolder":
+                {
+                    var target = root.TryGetProperty("target", out var tEl) ? tEl.GetString() : "screenshots";
+                    using var dlg = new System.Windows.Forms.FolderBrowserDialog
+                    {
+                        Description = target == "logs"
+                            ? "Выберите папку Logs игры Escape from Tarkov"
+                            : "Выберите папку Screenshots игры Escape from Tarkov",
+                        ShowNewFolderButton = false
+                    };
+                    var cur = target == "logs" ? _settings.Current.LogsPath : _settings.Current.ScreenshotsPath;
+                    if (!string.IsNullOrEmpty(cur) && Directory.Exists(cur))
+                        dlg.SelectedPath = cur;
+
+                    if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK)
+                    {
+                        _settings.Update(s =>
+                        {
+                            if (target == "logs") s.LogsPath = dlg.SelectedPath;
+                            else s.ScreenshotsPath = dlg.SelectedPath;
+                        });
+                        StartWatchers();
+                        SendToMain(new { type = "settingsUpdated", data = _settings.Current });
+                        SendToMain(new { type = "watchersState", data = GetWatchersState() });
+                    }
+                    break;
+                }
+
+                case "pickMascotFile":
+                {
+                    using var dlg = new System.Windows.Forms.OpenFileDialog
+                    {
+                        Title = "Выберите GIF / PNG / WebP для маскота",
+                        Filter = "Изображения (*.gif;*.png;*.webp)|*.gif;*.png;*.webp"
+                    };
+                    if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK)
+                    {
+                        var ext = Path.GetExtension(dlg.FileName).ToLowerInvariant();
+                        var dst = Path.Combine(_settings.CacheDir, "custom_mascot" + ext);
+                        foreach (var oldFile in Directory.EnumerateFiles(_settings.CacheDir, "custom_mascot.*"))
+                        {
+                            if (!string.Equals(oldFile, dst, StringComparison.OrdinalIgnoreCase))
+                            {
+                                try { File.Delete(oldFile); }
+                                catch (Exception ex) { Debug.WriteLine($"Delete old mascot failed: {ex.Message}"); }
+                            }
+                        }
+                        File.Copy(dlg.FileName, dst, overwrite: true);
+                        var url = $"https://raidcmd-cache.local/custom_mascot{ext}?v={DateTimeOffset.UtcNow.ToUnixTimeSeconds()}";
+                        _settings.Update(s => s.CustomMascotPath = url);
+                        SendToMain(new { type = "settingsUpdated", data = _settings.Current });
+                        SendToMain(new { type = "statusToast", text = "Свой маскот загружен!", kind = "ok" });
+                    }
+                    break;
+                }
+
+                case "resetMascotFile":
+                {
+                    _settings.Update(s => s.CustomMascotPath = "");
+                    SendToMain(new { type = "settingsUpdated", data = _settings.Current });
+                    break;
+                }
+
+                case "autoDetectFolders":
+                {
+                    _settings.AutoDetectPathsIfMissing(force: true);
+                    _settings.Save();
+                    StartWatchers();
+                    SendToMain(new { type = "settingsUpdated", data = _settings.Current });
+                    SendToMain(new { type = "watchersState", data = GetWatchersState() });
+                    SendToMain(new { type = "statusToast", text = "Поиск папок Escape from Tarkov завершён", kind = "ok" });
+                    break;
+                }
+
+                case "scanPastLogs":
+                {
+                    await Task.Run(async () =>
+                    {
+                        var fallbackMode = _settings.Current.GameMode;
+                        var events = _logWatcher.ScanPastLogsWithMode(out var summary, out var detectedMode, 80, fallbackMode);
+
+                        // Switch active mode BEFORE applying events so UI matches the detected EFT session mode
+                        if (_settings.Current.AutoSwitchMode && !string.IsNullOrEmpty(detectedMode) &&
+                            detectedMode != _settings.Current.GameMode)
+                        {
+                            await Dispatcher.InvokeAsync(() => SwitchModeInternalAsync(detectedMode, fromLog: true)).Task.Unwrap();
+                        }
+
+                        var anyChanged = false;
+                        var activeModeChanged = false;
+                        var currentMode = _settings.Current.GameMode;
+                        foreach (var grp in events.GroupBy(ev => ev.mode is "regular" or "pve" or "pvp-season" ? ev.mode : currentMode))
+                        {
+                            var pairs = grp.Select(ev => (ev.taskId, ev.status)).ToList();
+                            var changed = _progress.ApplyQuestEvents(grp.Key, pairs, summary);
+                            if (changed)
+                            {
+                                anyChanged = true;
+                                if (grp.Key == currentMode) activeModeChanged = true;
+                                SendToOverlay(new { type = "progressUpdated", mode = grp.Key, data = _progress.GetMode(grp.Key) });
+                            }
+                        }
+
+                        var activeSnap = _progress.GetMode(currentMode);
+                        SendToMain(new
+                        {
+                            type = "logScanResult",
+                            summary = summary + (!string.IsNullOrEmpty(detectedMode) ? $" · режим EFT: {detectedMode}" : ""),
+                            foundCount = events.Count,
+                            changed = anyChanged,
+                            activeModeChanged,
+                            currentMap = _logWatcher.CurrentMap,
+                            detectedMode,
+                            progress = activeSnap
+                        });
+                    });
+                    break;
+                }
+
+                case "testOcr":
+                {
+                    var text = root.TryGetProperty("text", out var txtEl) ? txtEl.GetString() : "";
+                    if (!string.IsNullOrWhiteSpace(text))
+                    {
+                        var mode = _settings.Current.GameMode;
+                        _ocr.EnsureLoaded(_settings.CacheDir, mode);
+                        var progressSnapshot = _progress.GetMode(mode);
+                        var card = _ocr.MatchItemByText(text, progressSnapshot);
+                        var cursor = System.Windows.Forms.Cursor.Position;
+                        _itemPopup ??= new ItemPopupWindow();
+                        if (card != null) _itemPopup.ShowCard(card, cursor);
+                        else _itemPopup.ShowNotFound(text, cursor);
+                        SendToMain(new { type = "ocrResult", card, raw = text });
+                    }
+                    else
+                    {
+                        await TriggerOcrAtCursorAsync();
+                    }
+                    break;
+                }
+
+                case "squadCloudCreate":
+                {
+                    var res = await _squad.JoinCloudRoomAsync(null);
+                    SendToMain(new { type = "squadState", state = _squad.GetState(), result = res });
+                    await BroadcastHelloAsync();
+                    break;
+                }
+
+                case "squadCloudJoin":
+                {
+                    var room = root.TryGetProperty("room", out var rEl) ? (rEl.GetString() ?? "") : "";
+                    var res = await _squad.JoinCloudRoomAsync(room);
+                    SendToMain(new { type = "squadState", state = _squad.GetState(), result = res });
+                    await BroadcastHelloAsync();
+                    break;
+                }
+
+                case "squadHelloReply":
+                {
+                    await BroadcastHelloAsync();
+                    break;
+                }
+
+                case "squadHost":
+                {
+                    var port = root.TryGetProperty("port", out var pEl) ? pEl.GetInt32() : _settings.Current.SquadPort;
+                    var room = root.TryGetProperty("room", out var rEl) ? rEl.GetString() : null;
+                    var res = await _squad.StartHostAsync(port, room);
+                    SendToMain(new { type = "squadHostResult", result = res, state = _squad.GetState() });
+                    break;
+                }
+
+                case "squadJoin":
+                {
+                    var url = root.TryGetProperty("url", out var uEl) ? (uEl.GetString() ?? "") : "";
+                    var room = root.TryGetProperty("room", out var rEl) ? (rEl.GetString() ?? "") : "";
+                    if (!SquadRelayService.IsValidWsUrl(url))
+                    {
+                        SendToMain(new { type = "squadState", state = _squad.GetState(), ok = false, error = "Разрешены только адреса ws:// или wss://" });
+                        break;
+                    }
+                    var ok = await _squad.ConnectAsync(url, room);
+                    if (ok)
+                    {
+                        _settings.Update(s => s.SquadRelayUrl = url);
+                        await _squad.BroadcastAsync(new
+                        {
+                            kind = "hello",
+                            peerId = _squad.PeerId,
+                            nickname = _settings.Current.Nickname,
+                            mode = _settings.Current.GameMode,
+                            activeTasks = _progress.GetMode(_settings.Current.GameMode).ActiveTasks.ToList()
+                        });
+                    }
+                    SendToMain(new { type = "squadState", state = _squad.GetState(), ok });
+                    break;
+                }
+
+                case "squadLeave":
+                {
+                    await _squad.LeaveAllAsync();
+                    SendToMain(new { type = "squadState", state = _squad.GetState() });
+                    break;
+                }
+
+                case "squadPing":
+                {
+                    var map = root.TryGetProperty("map", out var mpEl) ? mpEl.GetString() : _settings.Current.LastMap;
+                    var x = root.TryGetProperty("x", out var xEl) ? xEl.GetDouble() : 0;
+                    var z = root.TryGetProperty("z", out var zEl) ? zEl.GetDouble() : 0;
+                    var label = root.TryGetProperty("label", out var lEl) ? lEl.GetString() : "Пинг";
+                    await _squad.BroadcastAsync(new
+                    {
+                        kind = "ping",
+                        peerId = _squad.PeerId,
+                        nickname = _settings.Current.Nickname,
+                        map,
+                        x,
+                        z,
+                        label,
+                        ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                    });
+                    break;
+                }
+
+                case "toggleOverlay":
+                    ToggleOverlay();
+                    break;
+
+                case "toggleOverlayClickThrough":
+                    _overlay?.ToggleClickThrough();
+                    break;
+
+                case "overlayState":
+                    if (root.TryGetProperty("map", out var mapEl))
+                    {
+                        var mapName = mapEl.GetString() ?? "";
+                        if (!string.IsNullOrWhiteSpace(mapName))
+                        {
+                            _pendingLastMap = mapName;
+                            _lastMapSaveTimer.Stop();
+                            _lastMapSaveTimer.Start();
+                        }
+                        SendToOverlay(new { type = "setMap", map = mapName });
+                    }
+                    break;
+
+                case "testPosition":
+                {
+                    var sample = root.TryGetProperty("sample", out var spEl)
+                        ? spEl.GetString()
+                        : "2026-12-23[01-30]_125.4, 2.8, 35.2_0.0, 0.7071, 0.0, 0.7071_1.0.0 (0).png";
+                    if (ScreenshotWatcher.TryParseFilename(sample ?? "", out var pos))
+                    {
+                        SendToAll(new { type = "position", data = pos, isTest = true });
+                    }
+                    break;
+                }
+
+                case "readLatestScreenshot":
+                {
+                    var latest = _shotWatcher.ReadLatestExisting();
+                    if (latest != null)
+                        SendToAll(new { type = "position", data = latest });
+                    else
+                        SendToMain(new { type = "statusToast", text = "В папке скриншотов пока нет снимков с координатами EFT", kind = "warn" });
+                    break;
+                }
+
+                case "fetchStatus":
+                {
+                    var statusJson = await _api.FetchStatusAsync();
+                    SendToMain(new { type = "serverStatus", raw = statusJson });
+                    break;
+                }
+
+                case "fetchPrices":
+                {
+                    var mode = root.TryGetProperty("mode", out var pmEl) ? (pmEl.GetString() ?? _settings.Current.GameMode) : _settings.Current.GameMode;
+                    var itemId = root.TryGetProperty("itemId", out var piEl) ? (piEl.GetString() ?? "") : "";
+                    _ = Task.Run(async () =>
+                    {
+                        var (ok, points, error) = await _api.FetchPriceHistoryAsync(mode, itemId);
+                        SendToMain(new { type = "priceHistory", mode, itemId, ok, points, error });
+                    });
+                    break;
+                }
+
+                case "checkUpdate":
+                {
+                    var repo = root.TryGetProperty("repo", out var rpEl) ? (rpEl.GetString() ?? _settings.Current.UpdateRepo) : _settings.Current.UpdateRepo;
+                    var silent = root.TryGetProperty("silent", out var slEl) && slEl.ValueKind == JsonValueKind.True;
+                    _ = CheckAndSendUpdateAsync(repo, silent);
+                    break;
+                }
+
+                case "installUpdate":
+                {
+                    var dlUrl = root.TryGetProperty("downloadUrl", out var dlEl) ? (dlEl.GetString() ?? "") : "";
+                    var sha = root.TryGetProperty("sha256", out var shEl) ? (shEl.GetString() ?? "") : "";
+                    _ = Task.Run(async () =>
+                    {
+                        var (ok, error) = await UpdateService.DownloadAndLaunchInstallerAsync(
+                            dlUrl,
+                            sha,
+                            (pct, stage) => SendToMain(new { type = "updateProgress", pct, stage, done = false, ok = true, error = "" }));
+                        if (ok)
+                        {
+                            SendToMain(new { type = "updateProgress", pct = 100, stage = "Перезапуск F*CK RAID...", done = true, ok = true, error = "" });
+                            await Task.Delay(350);
+                            PostToMainDispatcher(() => System.Windows.Application.Current.Shutdown());
+                        }
+                        else
+                        {
+                            SendToMain(new { type = "updateProgress", pct = 0, stage = "", done = true, ok = false, error = error ?? "Ошибка обновления" });
+                        }
+                    });
+                    break;
+                }
+
+                case "getDiagnostics":
+                {
+                    var crashPath = System.IO.Path.Combine(_settings.AppDataDir, "crash.log");
+                    var crashTail = "";
+                    try
+                    {
+                        if (System.IO.File.Exists(crashPath))
+                        {
+                            var lines = System.IO.File.ReadAllLines(crashPath);
+                            crashTail = string.Join("\n", lines.TakeLast(20));
+                        }
+                    }
+                    catch { }
+                    var user = Environment.UserName;
+                    if (!string.IsNullOrWhiteSpace(user))
+                        crashTail = crashTail.Replace(user, "<user>", StringComparison.OrdinalIgnoreCase);
+
+                    SendToMain(new
+                    {
+                        type = "diagnostics",
+                        version = SettingsService.AppVersion,
+                        mode = _settings.Current.GameMode,
+                        os = Environment.OSVersion.VersionString,
+                        ocr = ItemOcrService.GetStatusText(),
+                        screenshotsExists = !string.IsNullOrWhiteSpace(_settings.Current.ScreenshotsPath) && System.IO.Directory.Exists(_settings.Current.ScreenshotsPath),
+                        logsExists = !string.IsNullOrWhiteSpace(_settings.Current.LogsPath) && System.IO.Directory.Exists(_settings.Current.LogsPath),
+                        hasCache = _api.HasCache(_settings.Current.GameMode),
+                        updateRepo = _settings.Current.UpdateRepo,
+                        crashTail = crashTail.Length > 1500 ? crashTail[^1500..] : crashTail
+                    });
+                    break;
+                }
+
+                case "fetchWikiImage":
+                {
+                    var key = root.TryGetProperty("key", out var kEl) ? (kEl.GetString() ?? "") : "";
+                    var ruName = root.TryGetProperty("name", out var nEl) ? (nEl.GetString() ?? "") : "";
+                    var rawKey = root.TryGetProperty("rawKey", out var rkEl) ? (rkEl.GetString() ?? "") : "";
+                    var mapNorm = root.TryGetProperty("map", out var mpEl) ? (mpEl.GetString() ?? "") : "";
+                    var kind = root.TryGetProperty("kind", out var kdEl) ? (kdEl.GetString() ?? "extract") : "extract";
+                    _ = Task.Run(async () =>
+                    {
+                        var res = await _wiki.LookupAsync(key, ruName, rawKey, mapNorm, kind);
+                        SendToMain(new { type = "wikiImageResult", data = res });
+                    });
+                    break;
+                }
+
+                case "attachCustomPoiImage":
+                {
+                    var key = root.TryGetProperty("key", out var kEl) ? (kEl.GetString() ?? "") : "";
+                    var ruName = root.TryGetProperty("name", out var nEl) ? (nEl.GetString() ?? "") : "";
+                    var mapNorm = root.TryGetProperty("map", out var mpEl) ? (mpEl.GetString() ?? "") : "";
+                    var kind = root.TryGetProperty("kind", out var kdEl) ? (kdEl.GetString() ?? "extract") : "extract";
+                    using var dlg = new System.Windows.Forms.OpenFileDialog
+                    {
+                        Title = $"Прикрепить скриншот для «{ruName}»",
+                        Filter = "Изображения (*.png;*.jpg;*.jpeg;*.webp)|*.png;*.jpg;*.jpeg;*.webp"
+                    };
+                    if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK)
+                    {
+                        var res = _wiki.SaveCustomImage(key, ruName, mapNorm, kind, dlg.FileName);
+                        SendToMain(new { type = "wikiImageResult", data = res });
+                        SendToMain(new { type = "statusToast", text = $"Фото прикреплено к «{ruName}»!", kind = "ok" });
+                    }
+                    break;
+                }
+
+                case "openExternal":
+                {
+                    var url = root.TryGetProperty("url", out var uEl) ? uEl.GetString() : "";
+                    if (!string.IsNullOrEmpty(url) && Uri.TryCreate(url, UriKind.Absolute, out var u) &&
+                        (u.Scheme == "https" || u.Scheme == "http"))
+                    {
+                        Process.Start(new ProcessStartInfo(u.AbsoluteUri) { UseShellExecute = true });
+                    }
+                    break;
+                }
+
+                case "setMode":
+                {
+                    var newMode = root.TryGetProperty("mode", out var mEl) ? mEl.GetString() ?? "regular" : "regular";
+                    await SwitchModeInternalAsync(newMode, fromLog: false);
+                    break;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            SendToMain(new { type = "statusToast", text = $"Ошибка команды: {ex.Message}", kind = "err" });
+        }
+    }
+
+    private async Task SendInitStateAsync()
+    {
+        var mode = _settings.Current.GameMode;
+        var hasCache = _api.HasCache(mode);
+        var lastPos = _shotWatcher.ReadLatestExisting();
+
+        SendToMain(new
+        {
+            type = "init",
+            version = SettingsService.AppVersion,
+            settings = _settings.Current,
+            progress = _progress.GetMode(mode),
+            hasCache,
+            watchers = GetWatchersState(),
+            squad = _squad.GetState(),
+            ocrStatus = ItemOcrService.GetStatusText(),
+            lastPosition = lastPos,
+            appDataDir = _settings.AppDataDir
+        });
+
+        _ = Task.Run(async () =>
+        {
+            var statusJson = await _api.FetchStatusAsync();
+            SendToMain(new { type = "serverStatus", raw = statusJson });
+        });
+
+        if (!hasCache)
+            await RunDataSyncAsync(mode);
+
+        if (_settings.Current.AutoCheckUpdates && !string.IsNullOrWhiteSpace(_settings.Current.UpdateRepo))
+        {
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(2500);
+                await CheckAndSendUpdateAsync(_settings.Current.UpdateRepo, silent: true);
+            });
+        }
+    }
+
+    private async Task CheckAndSendUpdateAsync(string? repo, bool silent)
+    {
+        var info = await UpdateService.CheckAsync(repo);
+        SendToMain(new
+        {
+            type = "updateInfo",
+            silent,
+            ok = info.Ok,
+            hasUpdate = info.HasUpdate,
+            currentVersion = info.CurrentVersion,
+            latestVersion = info.LatestVersion,
+            releaseUrl = info.ReleaseUrl,
+            downloadUrl = info.DownloadUrl,
+            assetName = info.AssetName,
+            assetSize = info.AssetSize,
+            sha256 = info.Sha256,
+            notes = info.Notes,
+            error = info.Error
+        });
+    }
+
+    private async Task RunDataSyncAsync(string mode)
+    {
+        if (Interlocked.CompareExchange(ref _isSyncingFlag, 1, 0) != 0) return;
+        try
+        {
+            var result = await _api.SyncModeAsync(mode, (msg, pct) =>
+            {
+                SendToMain(new { type = "syncProgress", message = msg, percent = pct, mode });
+            });
+            _ocr.Invalidate(mode);
+            SendToAll(new { type = "dataSynced", mode, result });
+        }
+        catch (Exception ex)
+        {
+            SendToMain(new { type = "syncError", message = ex.Message, mode });
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _isSyncingFlag, 0);
+        }
+    }
+
+    private object GetWatchersState() => new
+    {
+        screenshotsWatching = _shotWatcher.IsWatching,
+        screenshotsPath = _shotWatcher.WatchingPath,
+        screenshotsExists = !string.IsNullOrEmpty(_settings.Current.ScreenshotsPath) && Directory.Exists(_settings.Current.ScreenshotsPath),
+        logsWatching = _logWatcher.IsWatching,
+        logsPath = _logWatcher.WatchingPath,
+        logsExists = !string.IsNullOrEmpty(_settings.Current.LogsPath) && Directory.Exists(_settings.Current.LogsPath),
+        currentMap = _logWatcher.CurrentMap,
+        currentMode = _logWatcher.CurrentMode
+    };
+
+    private async Task BroadcastHelloAsync()
+    {
+        if (!_squad.IsConnected) return;
+        await _squad.BroadcastAsync(new
+        {
+            kind = "hello",
+            peerId = _squad.PeerId,
+            nickname = _settings.Current.Nickname,
+            mode = _settings.Current.GameMode,
+            activeTasks = _progress.GetMode(_settings.Current.GameMode).ActiveTasks.ToList()
+        });
+        if (_shotWatcher.LastPosition is { } pos)
+        {
+            await _squad.BroadcastAsync(new
+            {
+                kind = "pos",
+                peerId = _squad.PeerId,
+                nickname = _settings.Current.Nickname,
+                map = string.IsNullOrEmpty(_logWatcher.CurrentMap) ? _settings.Current.LastMap : _logWatcher.CurrentMap,
+                x = pos.X, y = pos.Y, z = pos.Z, fx = pos.ForwardX, fz = pos.ForwardZ,
+                ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+            });
+        }
+    }
+
+    private void ToggleOverlay()
+    {
+        if (_overlay == null)
+        {
+            _overlay = new OverlayWindow(_settings);
+            _overlay.Closed += (_, _) => _overlay = null;
+        }
+
+        if (_overlay.IsVisible)
+        {
+            _overlay.Hide();
+            _settings.Update(s => s.OverlayEnabled = false);
+            OverlayBtn.Foreground = System.Windows.Media.Brushes.LightGray;
+        }
+        else
+        {
+            _overlay.ApplyThemeChrome(_settings.Current.Theme, _settings.Current.CustomBgColor);
+            _overlay.Show();
+            _settings.Update(s => s.OverlayEnabled = true);
+            OverlayBtn.Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xC4, 0xA6, 0x65));
+            _overlay.SendJson(new
+            {
+                type = "initOverlay",
+                mode = _settings.Current.GameMode,
+                map = _settings.Current.LastMap,
+                theme = _settings.Current.Theme,
+                customBgColor = _settings.Current.CustomBgColor,
+                progress = _progress.GetMode(_settings.Current.GameMode),
+                lastPosition = _shotWatcher.LastPosition
+            });
+        }
+    }
+
+    private void SendToAll(object payload)
+    {
+        SendToMain(payload);
+        SendToOverlay(payload);
+    }
+
+    private void SendToMain(object payload)
+    {
+        var json = JsonSerializer.Serialize(payload, CamelOpts);
+        PostToMainDispatcher(() =>
+        {
+            if (_webReady && MainWebView.CoreWebView2 != null)
+            {
+                try { MainWebView.CoreWebView2.PostWebMessageAsJson(json); }
+                catch (Exception ex) { Debug.WriteLine($"SendToMain failed: {ex.Message}"); }
+            }
+        });
+    }
+
+    private void SendToOverlay(object payload)
+    {
+        if (_overlay is { IsVisible: true } ov)
+        {
+            ov.SendJson(payload);
+        }
+    }
+
+    private void OcrBtn_Click(object sender, RoutedEventArgs e) => _ = TriggerOcrAtCursorAsync();
+    private void OverlayBtn_Click(object sender, RoutedEventArgs e) => ToggleOverlay();
+    private void MinBtn_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+    private void MaxBtn_Click(object sender, RoutedEventArgs e) =>
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+    private void CloseBtn_Click(object sender, RoutedEventArgs e) => Close();
+}

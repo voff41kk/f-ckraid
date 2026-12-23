@@ -1,0 +1,541 @@
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Windows.Globalization;
+using Windows.Graphics.Imaging;
+using Windows.Media.Ocr;
+using Windows.Storage.Streams;
+
+namespace RaidCommand.Services;
+
+public sealed record ItemCardInfo(
+    string Id,
+    string Name,
+    string ShortName,
+    string Icon,
+    int FleaPrice,
+    int Avg24h,
+    double Change48h,
+    int TraderPrice,
+    string TraderName,
+    int PricePerSlot,
+    int Width,
+    int Height,
+    double Weight,
+    bool IsKappa,
+    List<string> NeededForHideout,
+    List<string> NeededForQuests,
+    string OcrText,
+    double MatchScore,
+    int BasePrice = 0,
+    string Verdict = "",
+    string VerdictTone = "neutral",
+    string AmmoInfo = "");
+
+public sealed class ItemOcrService
+{
+    private sealed class CachedItem
+    {
+        public string Id { get; set; } = "";
+        public string Name { get; set; } = "";
+        public string NameNorm { get; set; } = "";
+        public string NameEn { get; set; } = "";
+        public string NameEnNorm { get; set; } = "";
+        public string ShortName { get; set; } = "";
+        public string ShortNorm { get; set; } = "";
+        public int Flea { get; set; }
+        public int Avg24h { get; set; }
+        public int BasePrice { get; set; }
+        public bool NoFlea { get; set; }
+        public double Change { get; set; }
+        public int TraderPrice { get; set; }
+        public string TraderId { get; set; } = "";
+        public string Icon { get; set; } = "";
+        public int W { get; set; } = 1;
+        public int H { get; set; } = 1;
+        public double Wt { get; set; }
+    }
+
+    private sealed record HideoutNeed(string StationId, string StationName, int Level, int Count);
+
+    private readonly List<CachedItem> _items = new();
+    private readonly Dictionary<string, string> _traders = new();
+    private readonly HashSet<string> _kappaIds = new();
+    private readonly Dictionary<string, List<HideoutNeed>> _hideoutByItem = new();
+    private readonly Dictionary<string, List<(string taskId, string taskName)>> _questByItem = new();
+    private readonly Dictionary<string, string> _ammoInfoByItem = new();
+    private readonly object _lock = new();
+    private string _loadedMode = "";
+    private DateTime _loadedItemsWriteUtc = DateTime.MinValue;
+    private DateTime _loadedTasksWriteUtc = DateTime.MinValue;
+    private DateTime _loadedHideoutWriteUtc = DateTime.MinValue;
+    private DateTime _loadedAmmoWriteUtc = DateTime.MinValue;
+
+    private static OcrEngine? _ruEngine;
+    private static OcrEngine? _enEngine;
+
+    static ItemOcrService()
+    {
+        try
+        {
+            var ru = new Language("ru");
+            if (OcrEngine.IsLanguageSupported(ru))
+                _ruEngine = OcrEngine.TryCreateFromLanguage(ru);
+        }
+        catch { }
+        try
+        {
+            var en = new Language("en-US");
+            if (OcrEngine.IsLanguageSupported(en))
+                _enEngine = OcrEngine.TryCreateFromLanguage(en);
+        }
+        catch { }
+        _ruEngine ??= OcrEngine.TryCreateFromUserProfileLanguages();
+    }
+
+    public static string GetStatusText()
+    {
+        var langs = new List<string>();
+        if (_ruEngine != null) langs.Add(_ruEngine.RecognizerLanguage.LanguageTag);
+        if (_enEngine != null && _enEngine.RecognizerLanguage.LanguageTag != _ruEngine?.RecognizerLanguage.LanguageTag)
+            langs.Add(_enEngine.RecognizerLanguage.LanguageTag);
+        return langs.Count > 0 ? $"Windows OCR готов ({string.Join(", ", langs)})" : "Windows OCR недоступен";
+    }
+
+    public void Invalidate(string? mode = null)
+    {
+        lock (_lock)
+        {
+            if (string.IsNullOrEmpty(mode) || string.Equals(_loadedMode, mode, StringComparison.OrdinalIgnoreCase))
+            {
+                _loadedMode = "";
+                _items.Clear();
+                _traders.Clear();
+                _kappaIds.Clear();
+                _hideoutByItem.Clear();
+                _questByItem.Clear();
+                _ammoInfoByItem.Clear();
+                _loadedItemsWriteUtc = DateTime.MinValue;
+                _loadedTasksWriteUtc = DateTime.MinValue;
+                _loadedHideoutWriteUtc = DateTime.MinValue;
+                _loadedAmmoWriteUtc = DateTime.MinValue;
+            }
+        }
+    }
+
+    private static DateTime GetWriteUtc(string path)
+    {
+        try { return File.Exists(path) ? File.GetLastWriteTimeUtc(path) : DateTime.MinValue; }
+        catch { return DateTime.MinValue; }
+    }
+
+    public void EnsureLoaded(string cacheDir, string mode)
+    {
+        lock (_lock)
+        {
+            var dir = Path.Combine(cacheDir, mode);
+            if (!Directory.Exists(dir)) return;
+
+            var itPath = Path.Combine(dir, "items.json");
+            var tkPath = Path.Combine(dir, "tasks.json");
+            var hdPath = Path.Combine(dir, "hideout.json");
+            var amPath = Path.Combine(dir, "ammo.json");
+
+            var itTs = GetWriteUtc(itPath);
+            var tkTs = GetWriteUtc(tkPath);
+            var hdTs = GetWriteUtc(hdPath);
+            var amTs = GetWriteUtc(amPath);
+
+            if (_loadedMode == mode && _items.Count > 0 &&
+                itTs == _loadedItemsWriteUtc &&
+                tkTs == _loadedTasksWriteUtc &&
+                hdTs == _loadedHideoutWriteUtc &&
+                amTs == _loadedAmmoWriteUtc)
+                return;
+
+            _items.Clear();
+            _traders.Clear();
+            _kappaIds.Clear();
+            _hideoutByItem.Clear();
+            _questByItem.Clear();
+            _ammoInfoByItem.Clear();
+
+            try
+            {
+                var trPath = Path.Combine(dir, "traders.json");
+                if (File.Exists(trPath))
+                {
+                    using var doc = JsonDocument.Parse(File.ReadAllText(trPath));
+                    foreach (var p in doc.RootElement.EnumerateObject())
+                        _traders[p.Name] = p.Value.TryGetProperty("name", out var n) ? (n.GetString() ?? "") : "";
+                }
+
+                var metaPath = Path.Combine(dir, "meta.json");
+                if (File.Exists(metaPath))
+                {
+                    using var doc = JsonDocument.Parse(File.ReadAllText(metaPath));
+                    if (doc.RootElement.TryGetProperty("collectorItems", out var ci))
+                        foreach (var el in ci.EnumerateArray())
+                            if (el.GetString() is string sid) _kappaIds.Add(sid);
+                }
+
+                if (File.Exists(hdPath))
+                {
+                    using var doc = JsonDocument.Parse(File.ReadAllText(hdPath));
+                    foreach (var st in doc.RootElement.EnumerateArray())
+                    {
+                        var stId = st.TryGetProperty("id", out var sidEl) ? (sidEl.GetString() ?? "") : "";
+                        var stName = st.TryGetProperty("name", out var sn) ? (sn.GetString() ?? "") : "";
+                        if (!st.TryGetProperty("levels", out var lvs)) continue;
+                        foreach (var lv in lvs.EnumerateArray())
+                        {
+                            var lvNum = lv.TryGetProperty("level", out var ln) ? ln.GetInt32() : 0;
+                            if (!lv.TryGetProperty("items", out var its)) continue;
+                            foreach (var ir in its.EnumerateArray())
+                            {
+                                var iid = ir.TryGetProperty("item", out var ii) ? (ii.GetString() ?? "") : "";
+                                var cnt = ir.TryGetProperty("count", out var cc) ? cc.GetInt32() : 1;
+                                if (string.IsNullOrEmpty(iid)) continue;
+                                if (!_hideoutByItem.TryGetValue(iid, out var list))
+                                {
+                                    list = new List<HideoutNeed>();
+                                    _hideoutByItem[iid] = list;
+                                }
+                                list.Add(new HideoutNeed(stId, stName, lvNum, cnt));
+                            }
+                        }
+                    }
+                }
+
+                if (File.Exists(tkPath))
+                {
+                    using var doc = JsonDocument.Parse(File.ReadAllText(tkPath));
+                    foreach (var p in doc.RootElement.EnumerateObject())
+                    {
+                        var tid = p.Name;
+                        var tname = p.Value.TryGetProperty("name", out var tn) ? (tn.GetString() ?? "") : "";
+                        if (!p.Value.TryGetProperty("objs", out var objs)) continue;
+                        foreach (var ob in objs.EnumerateArray())
+                        {
+                            if (!ob.TryGetProperty("items", out var its)) continue;
+                            foreach (var it in its.EnumerateArray())
+                            {
+                                if (it.GetString() is not string iid || string.IsNullOrEmpty(iid)) continue;
+                                if (!_questByItem.TryGetValue(iid, out var list))
+                                {
+                                    list = new List<(string, string)>();
+                                    _questByItem[iid] = list;
+                                }
+                                if (list.All(x => x.taskId != tid))
+                                    list.Add((tid, tname));
+                            }
+                        }
+                    }
+                }
+
+                if (File.Exists(amPath))
+                {
+                    using var doc = JsonDocument.Parse(File.ReadAllText(amPath));
+                    if (doc.RootElement.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var el in doc.RootElement.EnumerateArray())
+                        {
+                            var aid = el.TryGetProperty("id", out var idEl) ? (idEl.GetString() ?? "") : "";
+                            if (string.IsNullOrEmpty(aid)) continue;
+                            var dmg = el.TryGetProperty("dmg", out var dEl) ? dEl.GetInt32() : 0;
+                            var pen = el.TryGetProperty("pen", out var pEl) ? pEl.GetInt32() : 0;
+                            var cls = pen >= 50 ? 6 : pen >= 40 ? 5 : pen >= 30 ? 4 : pen >= 20 ? 3 : pen >= 10 ? 2 : 1;
+                            _ammoInfoByItem[aid] = $"Урон {dmg} · Проб {pen} · кл.{cls}";
+                        }
+                    }
+                }
+
+                if (File.Exists(itPath))
+                {
+                    using var doc = JsonDocument.Parse(File.ReadAllText(itPath));
+                    foreach (var p in doc.RootElement.EnumerateObject())
+                    {
+                        var v = p.Value;
+                        var n = v.TryGetProperty("n", out var np) ? (np.GetString() ?? "") : "";
+                        var s = v.TryGetProperty("s", out var sp) ? (sp.GetString() ?? "") : "";
+                        var en = v.TryGetProperty("en", out var enp) ? (enp.GetString() ?? "") : "";
+                        _items.Add(new CachedItem
+                        {
+                            Id = p.Name,
+                            Name = n,
+                            NameNorm = Normalize(n),
+                            NameEn = en,
+                            NameEnNorm = Normalize(en),
+                            ShortName = s,
+                            ShortNorm = Normalize(s),
+                            Flea = v.TryGetProperty("p", out var pp) ? pp.GetInt32() : 0,
+                            Avg24h = v.TryGetProperty("p24", out var p24) ? p24.GetInt32() : 0,
+                            BasePrice = v.TryGetProperty("bp0", out var bp0) ? bp0.GetInt32() : 0,
+                            NoFlea = v.TryGetProperty("nf", out var nf) && nf.ValueKind == JsonValueKind.True,
+                            Change = v.TryGetProperty("ch", out var ch) ? ch.GetDouble() : 0,
+                            TraderPrice = v.TryGetProperty("t", out var tp) ? tp.GetInt32() : 0,
+                            TraderId = v.TryGetProperty("ti", out var ti) ? (ti.GetString() ?? "") : "",
+                            Icon = v.TryGetProperty("ic", out var ic) ? (ic.GetString() ?? "") : "",
+                            W = Math.Max(1, v.TryGetProperty("w", out var wp) ? wp.GetInt32() : 1),
+                            H = Math.Max(1, v.TryGetProperty("h", out var hp) ? hp.GetInt32() : 1),
+                            Wt = v.TryGetProperty("wt", out var wtp) ? wtp.GetDouble() : 0
+                        });
+                    }
+                }
+
+                _loadedMode = mode;
+                _loadedItemsWriteUtc = itTs;
+                _loadedTasksWriteUtc = tkTs;
+                _loadedHideoutWriteUtc = hdTs;
+                _loadedAmmoWriteUtc = amTs;
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"ItemOcrService.EnsureLoaded failed: {ex.Message}");
+            }
+        }
+    }
+
+    public async Task<(ItemCardInfo? card, string rawOcr)> CaptureAndRecognizeAsync(
+        string cacheDir, string mode, ModeProgress progressSnapshot, Point cursor)
+    {
+        EnsureLoaded(cacheDir, mode);
+        var bounds = System.Windows.Forms.Screen.FromPoint(cursor).Bounds;
+
+        // Capture tooltip region around cursor (EFT item hover tooltip appears above-right or below-right of cursor)
+        int capW = Math.Min(480, bounds.Width);
+        int capH = Math.Min(150, bounds.Height);
+        int capX = Math.Clamp(cursor.X - 60, bounds.Left, bounds.Right - capW);
+        int capY = Math.Clamp(cursor.Y - 95, bounds.Top, bounds.Bottom - capH);
+
+        using var bmp = new Bitmap(capW, capH, PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.CopyFromScreen(capX, capY, 0, 0, new Size(capW, capH));
+        }
+
+        // Upscale 2x + boost contrast for crisp game tooltip OCR
+        using var scaled = new Bitmap(capW * 2, capH * 2, PixelFormat.Format32bppArgb);
+        using (var g2 = Graphics.FromImage(scaled))
+        {
+            g2.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            g2.DrawImage(bmp, 0, 0, scaled.Width, scaled.Height);
+        }
+
+        var text = await RunOcrAsync(scaled);
+        if (string.IsNullOrWhiteSpace(text))
+            return (null, "");
+
+        var card = MatchItemByText(text, progressSnapshot);
+        return (card, text);
+    }
+
+    public ItemCardInfo? MatchItemByText(string rawText, ModeProgress progressSnapshot)
+    {
+        progressSnapshot ??= new ModeProgress();
+        progressSnapshot.EnsureNonNull();
+
+        var lines = rawText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(Normalize)
+            .Where(l => l.Length >= 2)
+            .ToList();
+
+        var fullNorm = Normalize(rawText);
+        if (lines.Count == 0 && fullNorm.Length < 2) return null;
+
+        CachedItem? best = null;
+        double bestRankScore = 0;
+
+        lock (_lock)
+        {
+            foreach (var it in _items)
+            {
+                if (it.NameNorm.Length < 2 && it.NameEnNorm.Length < 2) continue;
+                double score = 0;
+
+                if (it.NameNorm.Length >= 4 && fullNorm.Contains(it.NameNorm))
+                    score = 1.0 + Math.Min(0.4, it.NameNorm.Length * 0.01);
+                else if (it.NameEnNorm.Length >= 4 && fullNorm.Contains(it.NameEnNorm))
+                    score = 1.0 + Math.Min(0.4, it.NameEnNorm.Length * 0.01);
+                else if (it.ShortNorm.Length >= 3 && lines.Any(l => l == it.ShortNorm))
+                    score = 0.96;
+                else if (it.ShortNorm.Length >= 3 && lines.Any(l => l.StartsWith(it.ShortNorm + " ")))
+                    score = 0.90;
+                else
+                {
+                    foreach (var line in lines)
+                    {
+                        if (line.Length < 3) continue;
+                        if (it.NameNorm.Length >= 2)
+                        {
+                            var s = TokenSimilarity(line, it.NameNorm);
+                            if (s > score) score = s;
+                        }
+                        if (it.NameEnNorm.Length >= 2)
+                        {
+                            var se = TokenSimilarity(line, it.NameEnNorm);
+                            if (se > score) score = se;
+                        }
+                        if (it.ShortNorm.Length >= 3)
+                        {
+                            var ss = TokenSimilarity(line, it.ShortNorm) * 0.82;
+                            if (ss > score) score = ss;
+                        }
+                    }
+                }
+
+                if (score > bestRankScore)
+                {
+                    bestRankScore = score;
+                    best = it;
+                }
+            }
+
+            if (best == null || bestRankScore < 0.48) return null;
+
+            var clampedScore = Math.Clamp(bestRankScore, 0.0, 1.0);
+            var slots = Math.Max(1, best.W * best.H);
+            var bestVal = Math.Max(best.Flea, best.TraderPrice);
+            var traderName = _traders.TryGetValue(best.TraderId, out var tn) ? tn : "";
+
+            // Only show unbuilt hideout levels
+            var hideoutList = new List<string>();
+            if (_hideoutByItem.TryGetValue(best.Id, out var hl))
+            {
+                hideoutList = hl
+                    .Where(h => h.Level > progressSnapshot.HideoutLevels.GetValueOrDefault(h.StationId, 0))
+                    .Select(h => $"{h.StationName} ур.{h.Level} (×{h.Count})")
+                    .Take(4)
+                    .ToList();
+            }
+
+            // Only show not-completed quests
+            var questList = new List<string>();
+            bool hasActiveQuest = false;
+            if (_questByItem.TryGetValue(best.Id, out var ql))
+            {
+                var pending = ql.Where(x => !progressSnapshot.CompletedTasks.Contains(x.taskId)).ToList();
+                hasActiveQuest = pending.Any(x => progressSnapshot.ActiveTasks.Contains(x.taskId));
+                questList = pending
+                    .OrderByDescending(x => progressSnapshot.ActiveTasks.Contains(x.taskId))
+                    .Select(x => progressSnapshot.ActiveTasks.Contains(x.taskId) ? $"★ {x.taskName}" : x.taskName)
+                    .Take(4)
+                    .ToList();
+            }
+
+            bool isKappa = _kappaIds.Contains(best.Id);
+            bool kappaNeeded = isKappa && !progressSnapshot.KappaFound.GetValueOrDefault(best.Id, false);
+            var ammoInfo = _ammoInfoByItem.TryGetValue(best.Id, out var ai) ? ai : "";
+
+            var (verdict, verdictTone) = ComputeVerdict(kappaNeeded, hasActiveQuest, questList.Count > 0, hideoutList.Count > 0, best.Flea, best.TraderPrice, best.NoFlea);
+
+            return new ItemCardInfo(
+                best.Id, best.Name, best.ShortName, best.Icon,
+                best.Flea, best.Avg24h, best.Change,
+                best.TraderPrice, traderName, bestVal / slots,
+                best.W, best.H, best.Wt,
+                isKappa,
+                hideoutList, questList,
+                rawText.Trim(), Math.Round(clampedScore, 2),
+                best.BasePrice, verdict, verdictTone, ammoInfo);
+        }
+    }
+
+    private static (string text, string tone) ComputeVerdict(
+        bool kappaNeeded, bool hasActiveQuest, bool hasAnyQuest, bool neededHideout,
+        int fleaPrice, int traderPrice, bool noFlea)
+    {
+        if (kappaNeeded) return ("ОСТАВИТЬ (Каппа)", "keep");
+        if (hasActiveQuest || hasAnyQuest) return ("ОСТАВИТЬ (квест)", "keep");
+        if (neededHideout) return ("ОСТАВИТЬ (убежище)", "keep");
+
+        if (!noFlea && fleaPrice > 0 && fleaPrice > traderPrice * 1.15)
+            return ("НА БАРАХОЛКУ", "flea");
+
+        if (traderPrice > 0)
+        {
+            var diff = fleaPrice > 0 ? traderPrice - fleaPrice : 0;
+            return diff > 0
+                ? ($"ТОРГОВЦУ (+{diff:N0} ₽)", "trader")
+                : ("ТОРГОВЦУ", "trader");
+        }
+
+        if (!noFlea && fleaPrice > 0)
+            return ("НА БАРАХОЛКУ", "flea");
+
+        return ("ПО СИТУАЦИИ", "neutral");
+    }
+
+    private static async Task<string> RunOcrAsync(Bitmap bmp)
+    {
+        using var ms = new MemoryStream();
+        bmp.Save(ms, ImageFormat.Png);
+        ms.Position = 0;
+
+        using var ras = new InMemoryRandomAccessStream();
+        using (var outStream = ras.AsStreamForWrite())
+        {
+            await ms.CopyToAsync(outStream);
+            await outStream.FlushAsync();
+        }
+        ras.Seek(0);
+
+        var decoder = await BitmapDecoder.CreateAsync(ras);
+        using var softBmp = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied);
+
+        var parts = new List<string>();
+        if (_ruEngine != null)
+        {
+            var r1 = await _ruEngine.RecognizeAsync(softBmp);
+            if (!string.IsNullOrWhiteSpace(r1?.Text)) parts.Add(r1.Text);
+        }
+        if (_enEngine != null && _enEngine.RecognizerLanguage.LanguageTag != _ruEngine?.RecognizerLanguage.LanguageTag)
+        {
+            var r2 = await _enEngine.RecognizeAsync(softBmp);
+            if (!string.IsNullOrWhiteSpace(r2?.Text)) parts.Add(r2.Text);
+        }
+        return string.Join("\n", parts);
+    }
+
+    private static string Normalize(string s)
+    {
+        if (string.IsNullOrWhiteSpace(s)) return "";
+        var clean = s.ToLowerInvariant().Replace('ё', 'е');
+        clean = Regex.Replace(clean, @"[^a-zа-я0-9\s\.\-]", " ");
+        clean = Regex.Replace(clean, @"\s+", " ").Trim();
+        return clean;
+    }
+
+    private static double TokenSimilarity(string a, string b)
+    {
+        if (a == b) return 1.0;
+        var ta = a.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var tb = b.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (ta.Length == 0 || tb.Length == 0) return 0;
+
+        int hits = 0;
+        foreach (var wa in ta)
+        {
+            if (wa.Length < 2) continue;
+            if (tb.Any(wb => wb == wa || (!HasDigitDifference(wa, wb) && ((wa.Length >= 4 && wb.Contains(wa)) || (wb.Length >= 4 && wa.Contains(wb))))))
+                hits++;
+        }
+        return (2.0 * hits) / (ta.Length + tb.Length);
+    }
+
+    private static bool HasDigitDifference(string a, string b)
+    {
+        if (a == b) return false;
+        // Allow caliber tokens with unit suffix like "762x39" vs "762x39mm"/"762x39мм"
+        static bool IsCaliberUnitSuffix(string shorter, string longer) =>
+            longer.StartsWith(shorter, StringComparison.Ordinal) &&
+            longer.Length - shorter.Length == 2 &&
+            longer.Substring(shorter.Length) is "mm" or "мм";
+        if (IsCaliberUnitSuffix(a, b) || IsCaliberUnitSuffix(b, a))
+            return false;
+        // Avoid matching ammo variants like m855 vs m855a1 or 7n40 vs 7n39
+        return a.Any(char.IsDigit) || b.Any(char.IsDigit);
+    }
+}

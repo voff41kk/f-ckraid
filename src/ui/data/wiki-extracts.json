@@ -1,0 +1,991 @@
+{
+    "shoreline":  {
+                      "подвал в адм.корпусе":  {
+                                                   "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/6/6b/Adm_Basement.png/revision/latest/scale-to-width-down/560?cb=20230321204934",
+                                                   "en":  "Admin Basement",
+                                                   "file":  "",
+                                                   "local":  "./assets/extracts/1cd62fc3f044.webp"
+                                               },
+                      "маяк":  {
+                                   "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/b/be/Lighthouse.png/revision/latest/scale-to-width-down/560?cb=20230321203427",
+                                   "en":  "Lighthouse",
+                                   "file":  "",
+                                   "local":  "./assets/extracts/297ab688a38b.webp"
+                               },
+                      "переход на терминал":  {
+                                                  "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/4/40/ShorelineTransitToTerminal.png/revision/latest/scale-to-width-down/560?cb=20251202112726",
+                                                  "en":  "Transit to Terminal",
+                                                  "file":  "",
+                                                  "local":  "./assets/extracts/5f0c580e658e.webp"
+                                              },
+                      "дорога на таможню":  {
+                                                "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/6/67/Road_To_Customs.png/revision/latest/scale-to-width-down/560?cb=20240222223456",
+                                                "en":  "Road to Customs",
+                                                "file":  "",
+                                                "local":  "./assets/extracts/e81adb607cd7.webp"
+                                            },
+                      "лодка на причале":  {
+                                               "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/6/6d/Pier_Boat.png/revision/latest/scale-to-width-down/560?cb=20231228225719",
+                                               "en":  "Pier Boat",
+                                               "file":  "",
+                                               "local":  "./assets/extracts/cc269da848e3.webp"
+                                           },
+                      "тропа альпиниста":  {
+                                               "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/d/dd/Shoreline_Climber%27s_Trail_Extraction.png/revision/latest/scale-to-width-down/560?cb=20231228213419",
+                                               "en":  "Climber\u0027s Trail",
+                                               "file":  "",
+                                               "local":  "./assets/extracts/3a777a3a6d49.webp"
+                                           },
+                      "жд мост":  {
+                                      "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/8/83/Road_at_Railbridge.png/revision/latest/scale-to-width-down/560?cb=20230321202450",
+                                      "en":  "Railway Bridge",
+                                      "file":  "",
+                                      "local":  "./assets/extracts/76e25629cb63.webp"
+                                  },
+                      "а-выход дорога на север":  {
+                                                      "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/6/6d/Shoreline_Road_to_North_V-Ex_Extraction.png/revision/latest/scale-to-width-down/560?cb=20231228212441",
+                                                      "en":  "Road to North V-Ex",
+                                                      "file":  "",
+                                                      "local":  "./assets/extracts/c047cc687278.webp"
+                                                  },
+                      "тоннель":  {
+                                      "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/d/d0/Tunnel.png/revision/latest/scale-to-width-down/560?cb=20240222231645",
+                                      "en":  "Tunnel",
+                                      "file":  "",
+                                      "local":  "./assets/extracts/e42bdf078ab9.webp"
+                                  },
+                      "путь контрабандиста (совм.)":  {
+                                                          "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/2/2d/Smuggler%27s_Path_Extraction.png/revision/latest/scale-to-width-down/560?cb=20231228213153",
+                                                          "en":  "Smugglers\u0027 Path (Co-op)",
+                                                          "file":  "",
+                                                          "local":  "./assets/extracts/10105b58ad34.webp"
+                                                      },
+                      "вход в спортзал п.крыло":  {
+                                                      "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/6/6b/Rwing_Gym_Entrance.png/revision/latest/scale-to-width-down/560?cb=20230321204530",
+                                                      "en":  "East Wing Gym Entrance",
+                                                      "file":  "",
+                                                      "local":  "./assets/extracts/de76162a5542.webp"
+                                                  },
+                      "переход на лабиринт":  {
+                                                  "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/5/58/The_Labyrinth_Transit.png/revision/latest/scale-to-width-down/560?cb=20251012163024",
+                                                  "en":  "Transit to Labyrinth",
+                                                  "file":  "",
+                                                  "local":  "./assets/extracts/312ad9f29c99.webp"
+                                              },
+                      "переход на ледокол":  {
+                                                 "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/e/e1/ShorelineTransitToIcebreaker.png/revision/latest/scale-to-width-down/560?cb=20260604184627",
+                                                 "en":  "Transit to Icebreaker",
+                                                 "file":  "400000 Roubles.png",
+                                                 "local":  "./assets/extracts/2f9d6cbd9e1d.webp"
+                                             },
+                      "разрушенная дорога":  {
+                                                 "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/e/e1/Ruined_Road.png/revision/latest/scale-to-width-down/560?cb=20240222232014",
+                                                 "en":  "Ruined Road",
+                                                 "file":  "",
+                                                 "local":  "./assets/extracts/c044ec5b1309.webp"
+                                             },
+                      "переход на маяк":  {
+                                              "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/d/d3/Path_to_Lighthouse.png/revision/latest/scale-to-width-down/560?cb=20230321200834",
+                                              "en":  "Path to Lighthouse",
+                                              "file":  "",
+                                              "local":  "./assets/extracts/6f4ec759df03.webp"
+                                          },
+                      "бункер в горе":  {
+                                            "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/9/99/South_Fence_Passage.png/revision/latest/scale-to-width-down/560?cb=20231228213655",
+                                            "en":  "Mountain Bunker",
+                                            "file":  "",
+                                            "local":  "./assets/extracts/34b7395ee5b0.webp"
+                                        },
+                      "вход в спортзал восточного крыла":  {
+                                                               "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/6/6b/Rwing_Gym_Entrance.png/revision/latest/scale-to-width-down/560?cb=20230321204530",
+                                                               "en":  "East Wing Gym Entrance",
+                                                               "file":  "",
+                                                               "local":  "./assets/extracts/de76162a5542.webp"
+                                                           },
+                      "подвал в адм. корпусе":  {
+                                                    "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/6/6b/Adm_Basement.png/revision/latest/scale-to-width-down/560?cb=20230321204934",
+                                                    "en":  "Admin Basement",
+                                                    "file":  "",
+                                                    "local":  "./assets/extracts/1cd62fc3f044.webp"
+                                                },
+                      "жд-мост":  {
+                                      "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/8/83/Road_at_Railbridge.png/revision/latest/scale-to-width-down/560?cb=20230321202450",
+                                      "en":  "Railway Bridge",
+                                      "file":  "",
+                                      "local":  "./assets/extracts/76e25629cb63.webp"
+                                  }
+                  },
+    "the-lab":  {
+                    "накопительный коллектор":  {
+                                                    "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/f/ff/LabsSewageConduitExtract.png/revision/latest/scale-to-width-down/560?cb=20221204152257",
+                                                    "en":  "Sewage Conduit",
+                                                    "file":  "",
+                                                    "local":  "./assets/extracts/c16a65dfa4a6.webp"
+                                                },
+                    "грузовой лифт":  {
+                                          "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/7/77/LabsCargoElevatorExtract.png/revision/latest/scale-to-width-down/560?cb=20230327113822",
+                                          "en":  "Cargo Elevator",
+                                          "file":  "",
+                                          "local":  "./assets/extracts/f5ab25b367f1.webp"
+                                      },
+                    "лифт медблока":  {
+                                          "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/2/22/LabsElevatorOfTheMedicaBlockExtract.png/revision/latest/scale-to-width-down/560?cb=20230327120811",
+                                          "en":  "Medical Block Elevator",
+                                          "file":  "",
+                                          "local":  "./assets/extracts/db2c7ba0c7dd.webp"
+                                      },
+                    "парковка":  {
+                                     "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/e/e4/LabsParkingGateExtract.png/revision/latest/scale-to-width-down/560?cb=20221204154457",
+                                     "en":  "Parking Gate",
+                                     "file":  "",
+                                     "local":  "./assets/extracts/78072385c69d.webp"
+                                 },
+                    "центральный лифт":  {
+                                             "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/8/83/LabsMainElevatorExtract.png/revision/latest/scale-to-width-down/560?cb=20230327122108",
+                                             "en":  "Main Elevator",
+                                             "file":  "",
+                                             "local":  "./assets/extracts/9ede427a9298.webp"
+                                         },
+                    "ангар":  {
+                                  "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/c/c6/LabsHangarGateExtract.png/revision/latest/scale-to-width-down/560?cb=20221204161528",
+                                  "en":  "Hangar Gate",
+                                  "file":  "",
+                                  "local":  "./assets/extracts/1f8ca467950d.webp"
+                              },
+                    "переход на улицы таркова":  {
+                                                     "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/9/90/TheLabTranistToStreetsOfTarkov.png/revision/latest/scale-to-width-down/560?cb=20240822204510",
+                                                     "en":  "Transit to Streets of Tarkov",
+                                                     "file":  "",
+                                                     "local":  "./assets/extracts/47f6d00daa8b.webp"
+                                                 },
+                    "вентиляционная шахта":  {
+                                                 "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/8/8d/LabsVentilationShaftExtract.png/revision/latest/scale-to-width-down/560?cb=20221204160754",
+                                                 "en":  "Ventilation Shaft",
+                                                 "file":  "",
+                                                 "local":  "./assets/extracts/913c96acbf98.webp"
+                                             }
+                },
+    "streets-of-tarkov":  {
+                              "кпп у выставочного центра":  {
+                                                                "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/a/a1/Expo_exfil.png/revision/latest/scale-to-width-down/560?cb=20230811191326",
+                                                                "en":  "Expo Checkpoint",
+                                                                "file":  "",
+                                                                "local":  "./assets/extracts/d0385e3c290c.webp"
+                                                            },
+                              "а-выход такси на приморском":  {
+                                                                  "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/2/2f/PrimorskyAveTaxiV-ExExtraction.png/revision/latest/scale-to-width-down/560?cb=20230104022525",
+                                                                  "en":  "Primorsky Ave Taxi V-Ex",
+                                                                  "file":  "",
+                                                                  "local":  "./assets/extracts/9009aee8ea9e.webp"
+                                                              },
+                              "река в коллекторе":  {
+                                                        "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/e/e3/SewerRiverExtraction.png/revision/latest/scale-to-width-down/560?cb=20230104010819",
+                                                        "en":  "Sewer River",
+                                                        "file":  "",
+                                                        "local":  "./assets/extracts/80e5a570b057.webp"
+                                                    },
+                              "выход тц на климова":  {
+                                                          "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/d/df/Klimov_trading_exfil.png/revision/latest/scale-to-width-down/560?cb=20230811193347",
+                                                          "en":  "Klimov Shopping Mall Exfil",
+                                                          "file":  "",
+                                                          "local":  "./assets/extracts/55608ae865a8.webp"
+                                                      },
+                              "улица климова (сигнал)":  {
+                                                             "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/1/1a/KlimovStreetExtraction.png/revision/latest/scale-to-width-down/560?cb=20251004210542",
+                                                             "en":  "Klimov Street (Flare)",
+                                                             "file":  "",
+                                                             "local":  "./assets/extracts/09e889bea718.webp"
+                                                         },
+                              "разрушенный дом":  {
+                                                      "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/e/e3/DamagedHouseExtraction.png/revision/latest/scale-to-width-down/560?cb=20230104011327",
+                                                      "en":  "Damaged House",
+                                                      "file":  "",
+                                                      "local":  "./assets/extracts/755a11902143.webp"
+                                                  },
+                              "подвал контрабандистов":  {
+                                                             "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/7/7d/BasementDescentExtraction.png/revision/latest/scale-to-width-down/560?cb=20230104013738",
+                                                             "en":  "Smugglers\u0027 Basement",
+                                                             "file":  "",
+                                                             "local":  "./assets/extracts/f6914fab37ab.webp"
+                                                         },
+                              "переход на развязку":  {
+                                                          "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/f/f8/StreetsTransitToInterchange.png/revision/latest/scale-to-width-down/560?cb=20240824233949",
+                                                          "en":  "Transit to Interchange",
+                                                          "file":  "",
+                                                          "local":  "./assets/extracts/e5d7f66cabdd.webp"
+                                                      },
+                              "канализационный люк":  {
+                                                          "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/1/14/SewerExtraction.png/revision/latest/scale-to-width-down/560?cb=20230104013925",
+                                                          "en":  "Sewer Manhole",
+                                                          "file":  "",
+                                                          "local":  "./assets/extracts/26a28f1c0cec.webp"
+                                                      },
+                              "паркинг жк кардинал":  {
+                                                          "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/3/31/Cardinal_parking.png/revision/latest/scale-to-width-down/560?cb=20230811183939",
+                                                          "en":  "Cardinal Apartment Complex Parking",
+                                                          "file":  "",
+                                                          "local":  "./assets/extracts/db3bc9848626.webp"
+                                                      },
+                              "место крушения":  {
+                                                     "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/3/38/StreetsCrashSiteExtract.png/revision/latest/scale-to-width-down/560?cb=20230811184535",
+                                                     "en":  "Crash Site",
+                                                     "file":  "",
+                                                     "local":  "./assets/extracts/ec8c5915ab3e.webp"
+                                                 },
+                              "переход на эпицентр":  {
+                                                          "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/8/8c/StreetsOfTarkovTransitToGroundZero.png/revision/latest/scale-to-width-down/560?cb=20240927074500",
+                                                          "en":  "Transit to Ground Zero",
+                                                          "file":  "",
+                                                          "local":  "./assets/extracts/49e82a778c6c.webp"
+                                                      },
+                              "лифт в стилобате":  {
+                                                       "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/d/dc/StreetsStylobateElevatorExtract.png/revision/latest/scale-to-width-down/560?cb=20230811191043",
+                                                       "en":  "Stylobate Building Elevator",
+                                                       "file":  "",
+                                                       "local":  "./assets/extracts/5b025bc965ed.webp"
+                                                   },
+                              "вход у арки на камчатской":  {
+                                                                "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/a/a8/Near_arch_exfil.png/revision/latest/scale-to-width-down/560?cb=20230811194004",
+                                                                "en":  "Near Kamchatskaya Arch",
+                                                                "file":  "",
+                                                                "local":  "./assets/extracts/51a351a14a56.webp"
+                                                            },
+                              "вход в катакомбы":  {
+                                                       "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/e/ee/EntranceToCatacombsExtraction.png/revision/latest/scale-to-width-down/560?cb=20230104015913",
+                                                       "en":  "Entrance to Catacombs",
+                                                       "file":  "",
+                                                       "local":  "./assets/extracts/f08790bdc63e.webp"
+                                                   },
+                              "упавший кран":  {
+                                                   "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/9/9b/CollapsedCraneExtraction.png/revision/latest/scale-to-width-down/560?cb=20230104012801",
+                                                   "en":  "Collapsed Crane",
+                                                   "file":  "",
+                                                   "local":  "./assets/extracts/81547a338802.webp"
+                                               },
+                              "переход на лабораторию":  {
+                                                             "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/4/42/StreetsTransitToLabsDownstairs.png/revision/latest/scale-to-width-down/560?cb=20240824233942",
+                                                             "en":  "Transit to The Lab",
+                                                             "file":  "",
+                                                             "local":  "./assets/extracts/61cc1b22f4b6.webp"
+                                                         },
+                              "двор-колодец":  {
+                                                   "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/1/1e/CourtyardExtraction.png/revision/latest/scale-to-width-down/560?cb=20230110033416",
+                                                   "en":  "Courtyard",
+                                                   "file":  "",
+                                                   "local":  "./assets/extracts/d0354c2c8202.webp"
+                                               },
+                              "вентиляционная шахта":  {
+                                                           "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/8/89/VentilationShaftExtraction.png/revision/latest/scale-to-width-down/560?cb=20230104014257",
+                                                           "en":  "Ventilation Shaft",
+                                                           "file":  "",
+                                                           "local":  "./assets/extracts/62ea67be8246.webp"
+                                                       },
+                              "канализация":  {
+                                                  "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/1/14/SewerExtraction.png/revision/latest/scale-to-width-down/560?cb=20230104013925",
+                                                  "en":  "Sewer Manhole",
+                                                  "file":  "",
+                                                  "local":  "./assets/extracts/26a28f1c0cec.webp"
+                                              }
+                          },
+    "interchange":  {
+                        "кпп мчс":  {
+                                        "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/9/9d/InterchangeSouthEastExit.png/revision/latest/scale-to-width-down/560?cb=20230417005736",
+                                        "en":  "Emercom Checkpoint",
+                                        "file":  "",
+                                        "local":  "./assets/extracts/a67e4c652148.webp"
+                                    },
+                        "а-выход у тэц":  {
+                                              "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/1/17/InterchangePowerPlantExit.png/revision/latest/scale-to-width-down/560?cb=20251116171026",
+                                              "en":  "Power Station V-Ex",
+                                              "file":  "",
+                                              "local":  "./assets/extracts/c0e9b171dd62.webp"
+                                          },
+                        "переход на таможню":  {
+                                                   "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/3/33/InterchangeTransitToCustoms.png/revision/latest/scale-to-width-down/560?cb=20251116002139",
+                                                   "en":  "Transit to Customs",
+                                                   "file":  "",
+                                                   "local":  "./assets/extracts/03a4438d3e46.webp"
+                                               },
+                        "тропа к реке (сигнал)":  {
+                                                      "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/d/d7/Path_to_River.png/revision/latest/scale-to-width-down/560?cb=20251116000510",
+                                                      "en":  "Path to River (Flare)",
+                                                      "file":  "",
+                                                      "local":  "./assets/extracts/9454f2a1260b.webp"
+                                                  },
+                        "переход на улицы таркова":  {
+                                                         "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/8/8c/InterchangeTransitToStreetsOfTarkov.png/revision/latest/scale-to-width-down/560?cb=20251116001552",
+                                                         "en":  "Transit to Streets of Tarkov",
+                                                         "file":  "",
+                                                         "local":  "./assets/extracts/fa4546575261.webp"
+                                                     },
+                        "выход на железной дороге":  {
+                                                         "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/7/7d/InterchangeNorthWestExit.png/revision/latest/scale-to-width-down/560?cb=20251116171927",
+                                                         "en":  "Railway Exfil",
+                                                         "file":  "",
+                                                         "local":  "./assets/extracts/86ae98ea5637.webp"
+                                                     },
+                        "лагерь диких (совм.)":  {
+                                                     "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/e/e4/IC-Scav_Camp.png/revision/latest/scale-to-width-down/560?cb=20251115235501",
+                                                     "en":  "Scav Camp (Co-Op)",
+                                                     "file":  "",
+                                                     "local":  "./assets/extracts/2b2181e16ffb.webp"
+                                                 },
+                        "безопасная комната":  {
+                                                   "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/5/58/IC-Saferoom_EXFIL.png/revision/latest/scale-to-width-down/560?cb=20230417011505",
+                                                   "en":  "Saferoom Exfil",
+                                                   "file":  "",
+                                                   "local":  "./assets/extracts/b9ff2e66acbe.webp"
+                                               },
+                        "тоннель контрабандистов":  {
+                                                        "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/d/d1/Smugglers%27_Tunnel.png/revision/latest/scale-to-width-down/560?cb=20251201205733",
+                                                        "en":  "Smugglers\u0027 Tunnel",
+                                                        "file":  "",
+                                                        "local":  "./assets/extracts/4e98201a5692.webp"
+                                                    }
+                    },
+    "customs":  {
+                    "блокпост снайперов":  {
+                                               "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/9/9d/Sniper_Roadblock.png/revision/latest/scale-to-width-down/560?cb=20250316144131",
+                                               "en":  "Sniper Roadblock",
+                                               "file":  "",
+                                               "local":  "./assets/extracts/4e0546f3ce8e.webp"
+                                           },
+                    "трейлерный парк":  {
+                                            "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/3/31/Trailer_Park.png/revision/latest/scale-to-width-down/560?cb=20250316144526",
+                                            "en":  "Trailer Park",
+                                            "file":  "",
+                                            "local":  "./assets/extracts/286ad7718c67.webp"
+                                        },
+                    "проход через скалы":  {
+                                               "img":  "",
+                                               "en":  "Passage Between Rocks",
+                                               "file":  "Passage between Rocks.png"
+                                           },
+                    "переход на развязку":  {
+                                                "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/2/27/CustomsTransitToInterchange.png/revision/latest/scale-to-width-down/560?cb=20250316150744",
+                                                "en":  "Transit to Interchange",
+                                                "file":  "",
+                                                "local":  "./assets/extracts/312f5a2b8fdc.webp"
+                                            },
+                    "проход через жд пути (сигнал)":  {
+                                                          "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/4/48/Railroad_Passage.png/revision/latest/scale-to-width-down/560?cb=20250316141948",
+                                                          "en":  "Railroad Passage (Flare)",
+                                                          "file":  "",
+                                                          "local":  "./assets/extracts/67496ef72fc8.webp"
+                                                      },
+                    "склад 4":  {
+                                    "img":  "",
+                                    "en":  "Warehouse 4",
+                                    "file":  "Warehouse 4.png"
+                                },
+                    "переход на берег":  {
+                                             "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/9/91/CustomsTransitToShoreline.png/revision/latest/scale-to-width-down/560?cb=20250316151507",
+                                             "en":  "Transit to Shoreline",
+                                             "file":  "",
+                                             "local":  "./assets/extracts/a61f37fe5cbd.webp"
+                                         },
+                    "а-выход у общаги":  {
+                                             "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/e/e1/Dorms_V-Ex.png/revision/latest/scale-to-width-down/560?cb=20250316135411",
+                                             "en":  "Dorms V-Ex",
+                                             "file":  "",
+                                             "local":  "./assets/extracts/0669d3311299.webp"
+                                         },
+                    "бункер контрабандистов (зб-1012)":  {
+                                                             "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/2/20/ZB-1012.png/revision/latest/scale-to-width-down/560?cb=20250316143902",
+                                                             "en":  "Smugglers\u0027 Bunker (ZB-1012)",
+                                                             "file":  "",
+                                                             "local":  "./assets/extracts/82c7f4c13c2c.webp"
+                                                         },
+                    "дальний угол завода":  {
+                                                "img":  "",
+                                                "en":  "Factory Far Corner",
+                                                "file":  "Factory Far Corner.png"
+                                            },
+                    "времянка на трейлерном парке":  {
+                                                         "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/3/31/Trailer_Park.png/revision/latest/scale-to-width-down/560?cb=20250316144526",
+                                                         "en":  "Trailer Park Workers\u0027 Shack",
+                                                         "file":  "Trailer Park Workers\u0026#39; Shack.png",
+                                                         "local":  "./assets/extracts/286ad7718c67.webp"
+                                                     },
+                    "блокпост вс рф":  {
+                                           "img":  "",
+                                           "en":  "RUAF Roadblock",
+                                           "file":  "RUAF Roadblock Customs.png"
+                                       },
+                    "административные ворота":  {
+                                                    "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/8/82/Administration_Gate.png/revision/latest/scale-to-width-down/560?cb=20250316134027",
+                                                    "en":  "Administration Gate",
+                                                    "file":  "",
+                                                    "local":  "./assets/extracts/525efc65a846.webp"
+                                                },
+                    "переход на резерв":  {
+                                              "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/f/fe/CustomsTransitToReserve.png/revision/latest/scale-to-width-down/560?cb=20250316151200",
+                                              "en":  "Transit to Reserve",
+                                              "file":  "",
+                                              "local":  "./assets/extracts/5490a55ae1d1.webp"
+                                          },
+                    "старая заправка":  {
+                                            "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/6/61/Old_Gas_Station_Extraction.png/revision/latest/scale-to-width-down/560?cb=20250316141004",
+                                            "en":  "Old Gas Station",
+                                            "file":  "",
+                                            "local":  "./assets/extracts/8613a9ea716d.webp"
+                                        },
+                    "военный кпп":  {
+                                        "img":  "",
+                                        "en":  "Military Base CP",
+                                        "file":  "Military Base CP.png"
+                                    },
+                    "ворота на старой дороге":  {
+                                                    "img":  "",
+                                                    "en":  "Old Road Gate",
+                                                    "file":  "Old Road Gate.png"
+                                                },
+                    "лодка контрабандиста":  {
+                                                 "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/8/86/Smuggler%27s_Boat.png/revision/latest/scale-to-width-down/560?cb=20250908201720",
+                                                 "en":  "Smugglers\u0027 Boat",
+                                                 "file":  "",
+                                                 "local":  "./assets/extracts/e8ded2c033f4.webp"
+                                             },
+                    "зб-1011":  {
+                                    "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/5/5e/ZB-1011.png/revision/latest/scale-to-width-down/560?cb=20250316145610",
+                                    "en":  "ZB-1011",
+                                    "file":  "",
+                                    "local":  "./assets/extracts/e010f91bd2d1.webp"
+                                },
+                    "переход на завод":  {
+                                             "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/8/8b/CustomsTransitToFactory.png/revision/latest/scale-to-width-down/560?cb=20250316150605",
+                                             "en":  "Transit to Factory",
+                                             "file":  "",
+                                             "local":  "./assets/extracts/b4fe77b7b6ac.webp"
+                                         },
+                    "склад 17":  {
+                                     "img":  "",
+                                     "en":  "Warehouse 17",
+                                     "file":  "Warehouse 17.png"
+                                 },
+                    "жд к порту":  {
+                                       "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/f/f5/Railroad_to_Port.png/revision/latest/scale-to-width-down/560?cb=20250316142505",
+                                       "en":  "Railroad to Port",
+                                       "file":  "",
+                                       "local":  "./assets/extracts/ec02e961a187.webp"
+                                   },
+                    "зб-013":  {
+                                   "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/0/0c/ZB013_Grate.png/revision/latest/scale-to-width-down/560?cb=20250316150132",
+                                   "en":  "ZB-013",
+                                   "file":  "",
+                                   "local":  "./assets/extracts/01d2e4ea4b53.webp"
+                               },
+                    "заводские времянки":  {
+                                               "img":  "",
+                                               "en":  "Factory Shacks",
+                                               "file":  "Factory Shacks.png"
+                                           },
+                    "кпп диких":  {
+                                      "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/d/d1/Scavs_checkpoint.png/revision/latest/scale-to-width-down/560?cb=20261008072458",
+                                      "en":  "Scav Checkpoint",
+                                      "file":  "",
+                                      "local":  "./assets/extracts/c5fed9f0e12e.webp"
+                                  },
+                    "жд к военной базе":  {
+                                              "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/0/07/Railroad_To_Military_Base.png/revision/latest/scale-to-width-down/560?cb=20250316142148",
+                                              "en":  "Railroad to Military Base",
+                                              "file":  "",
+                                              "local":  "./assets/extracts/8f043b618266.webp"
+                                          },
+                    "ворота у старой заправки":  {
+                                                     "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/6/61/Old_Gas_Station_Extraction.png/revision/latest/scale-to-width-down/560?cb=20250316141004",
+                                                     "en":  "Old Gas Station Gate",
+                                                     "file":  "Old Gas Gate.png",
+                                                     "local":  "./assets/extracts/8613a9ea716d.webp"
+                                                 },
+                    "перекресток":  {
+                                        "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/d/df/Crossroads.png/revision/latest/scale-to-width-down/560?cb=20250316134309",
+                                        "en":  "Crossroads",
+                                        "file":  "",
+                                        "local":  "./assets/extracts/74bb2158b8e7.webp"
+                                    },
+                    "жд до таркова":  {
+                                          "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/d/d7/Railroad_To_Tarkov.png/revision/latest/scale-to-width-down/560?cb=20250316142822",
+                                          "en":  "Railroad to Tarkov",
+                                          "file":  "",
+                                          "local":  "./assets/extracts/58a59c226f98.webp"
+                                      },
+                    "подвал котельной (совм.)":  {
+                                                     "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/a/a6/Boiler_room_basement.png/revision/latest/scale-to-width-down/560?cb=20241227203927",
+                                                     "en":  "Boiler Room Basement (Co-op)",
+                                                     "file":  "",
+                                                     "local":  "./assets/extracts/45d7cf476397.webp"
+                                                 },
+                    "проход между скалами":  {
+                                                 "img":  "",
+                                                 "en":  "Passage Between Rocks",
+                                                 "file":  "Passage between Rocks.png"
+                                             },
+                    "лодка контрабандистов":  {
+                                                  "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/8/86/Smuggler%27s_Boat.png/revision/latest/scale-to-width-down/560?cb=20250908201720",
+                                                  "en":  "Smugglers\u0027 Boat",
+                                                  "file":  "",
+                                                  "local":  "./assets/extracts/e8ded2c033f4.webp"
+                                              },
+                    "зб-1013":  {
+                                    "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/0/0c/ZB013_Grate.png/revision/latest/scale-to-width-down/560?cb=20250316150132",
+                                    "en":  "ZB-013",
+                                    "file":  "",
+                                    "local":  "./assets/extracts/01d2e4ea4b53.webp"
+                                },
+                    "жд к резерву":  {
+                                         "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/0/07/Railroad_To_Military_Base.png/revision/latest/scale-to-width-down/560?cb=20250316142148",
+                                         "en":  "Railroad to Military Base",
+                                         "file":  "",
+                                         "local":  "./assets/extracts/8f043b618266.webp"
+                                     }
+                },
+    "lighthouse":  {
+                       "боковой тоннель (совместный)":  {
+                                                            "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/3/37/LighthouseSideTunnelExtract.png/revision/latest/scale-to-width-down/560?cb=20230402191156",
+                                                            "en":  "Side tunnel (Co-op)",
+                                                            "file":  "",
+                                                            "local":  "./assets/extracts/762e3e112d7b.webp"
+                                                        },
+                       "бронепоезд":  {
+                                          "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/2/21/Lighthouse_-_Armored_train.png/revision/latest/scale-to-width-down/560?cb=20240729152208",
+                                          "en":  "Armored train",
+                                          "file":  "",
+                                          "local":  "./assets/extracts/76e58a5e616c.webp"
+                                      },
+                       "переход на лес":  {
+                                              "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/4/41/LighthouseTransitToWoods.png/revision/latest/scale-to-width-down/560?cb=20240927091057",
+                                              "en":  "Transit to Woods",
+                                              "file":  "",
+                                              "local":  "./assets/extracts/dc2b2a9677b5.webp"
+                                          },
+                       "переход на резерв":  {
+                                                 "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/7/75/LighthouseTransitToReserve.png/revision/latest/scale-to-width-down/560?cb=20240927090139",
+                                                 "en":  "Transit to Reserve",
+                                                 "file":  "",
+                                                 "local":  "./assets/extracts/7c7ee909439e.webp"
+                                             },
+                       "тропа через перевал":  {
+                                                   "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/e/e8/Lighthouse_-_Mountain_pass.png/revision/latest/scale-to-width-down/560?cb=20260908185749",
+                                                   "en":  "Mountain pass",
+                                                   "file":  "",
+                                                   "local":  "./assets/extracts/c393da065648.webp"
+                                               },
+                       "переход на берег":  {
+                                                "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/d/d4/Lighthouse_-_Path_to_Shoreline.png/revision/latest/scale-to-width-down/560?cb=20230301205227",
+                                                "en":  "Path to Shoreline",
+                                                "file":  "",
+                                                "local":  "./assets/extracts/50b44e3baf66.webp"
+                                            },
+                       "обвал на шоссе":  {
+                                              "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/8/8f/Scav_Coastal_South.png/revision/latest/scale-to-width-down/560?cb=20230402200049",
+                                              "en":  "South road landslide",
+                                              "file":  "",
+                                              "local":  "./assets/extracts/90e22db1b60d.webp"
+                                          },
+                       "дорога к военной базе а-выход":  {
+                                                             "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/0/0a/Lighthousecar.png/revision/latest/scale-to-width-down/560?cb=20240927090457",
+                                                             "en":  "Road to military base V-ex",
+                                                             "file":  "",
+                                                             "local":  "./assets/extracts/83e251e605d7.webp"
+                                                         },
+                       "схрон под дебаркадером":  {
+                                                      "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/9/9e/Hideout_under_the_landing_stage.png/revision/latest/scale-to-width-down/560?cb=20230402190938",
+                                                      "en":  "Hideout under the landing stage",
+                                                      "file":  "",
+                                                      "local":  "./assets/extracts/7fa4deaa8557.webp"
+                                                  },
+                       "проход у озера":  {
+                                              "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/5/5f/Passage_by_the_Lake.png/revision/latest/scale-to-width-down/560?cb=20260915224210",
+                                              "en":  "Passage by the Lake",
+                                              "file":  "",
+                                              "local":  "./assets/extracts/69d4dac9062e.webp"
+                                          },
+                       "переход на ледокол":  {
+                                                  "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/3/30/LighthouseTransitToIcebreaker.png/revision/latest/scale-to-width-down/560?cb=20261122151318",
+                                                  "en":  "Transit to Icebreaker",
+                                                  "file":  "",
+                                                  "local":  "./assets/extracts/bcca12e79bcb.webp"
+                                              },
+                       "северный блокпост":  {
+                                                 "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/d/d7/Lighthouse_-_Northern_checkpoint.png/revision/latest/scale-to-width-down/560?cb=20240927091403",
+                                                 "en":  "Northern checkpoint",
+                                                 "file":  "",
+                                                 "local":  "./assets/extracts/803825236f1f.webp"
+                                             },
+                       "укрытие в гроте":  {
+                                               "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/3/3d/Scav_hideout_at_the_grotto.png/revision/latest/scale-to-width-down/560?cb=20230402194302",
+                                               "en":  "Scav hideout at the grotto",
+                                               "file":  "",
+                                               "local":  "./assets/extracts/28619bb63e86.webp"
+                                           },
+                       "ворота промзоны":  {
+                                               "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/5/5e/Industrial_zone_gates.png/revision/latest/scale-to-width-down/560?cb=20220102203137",
+                                               "en":  "Industrial zone gates",
+                                               "file":  "",
+                                               "local":  "./assets/extracts/0b96eb3755da.webp"
+                                           },
+                       "южная дорога":  {
+                                            "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/b/b4/Lighthouse_-_southern_road.png/revision/latest/scale-to-width-down/560?cb=20230402191541",
+                                            "en":  "Southern road",
+                                            "file":  "",
+                                            "local":  "./assets/extracts/95dac91829fb.webp"
+                                        }
+                   },
+    "ground-zero":  {
+                        "выход в подвале накатани":  {
+                                                         "en":  "Nakatani Basement Stairs",
+                                                         "img":  "",
+                                                         "file":  ""
+                                                     },
+                        "проспект мира":  {
+                                              "en":  "Mira Prospect",
+                                              "img":  "",
+                                              "file":  ""
+                                          },
+                        "лестница в подвал накатани":  {
+                                                           "en":  "Nakatani Basement Stairs",
+                                                           "img":  "",
+                                                           "file":  ""
+                                                       },
+                        "кпп мчс":  {
+                                        "en":  "Emercom Checkpoint",
+                                        "img":  "",
+                                        "file":  ""
+                                    },
+                        "полицейский кпп":  {
+                                                "en":  "Police Checkpoint",
+                                                "img":  "",
+                                                "file":  ""
+                                            },
+                        "пункт мчс":  {
+                                          "en":  "Emercom Checkpoint",
+                                          "img":  "",
+                                          "file":  ""
+                                      },
+                        "а-выход полицейский кордон":  {
+                                                           "en":  "Police Checkpoint",
+                                                           "img":  "",
+                                                           "file":  ""
+                                                       },
+                        "спуск в подвал в nakatani":  {
+                                                          "en":  "Nakatani Basement Stairs",
+                                                          "img":  "",
+                                                          "file":  ""
+                                                      },
+                        "выход в подвале nakatani":  {
+                                                         "en":  "Nakatani Basement Stairs",
+                                                         "img":  "",
+                                                         "file":  ""
+                                                     }
+                    },
+    "factory":  {
+                    "ворота 3":  {
+                                     "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/f/fd/Fac_Gate_3.png/revision/latest/scale-to-width-down/560?cb=20240820172737",
+                                     "en":  "Gate 3",
+                                     "file":  "",
+                                     "local":  "./assets/extracts/6738a2473a92.webp"
+                                 },
+                    "подвал":  {
+                                   "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/f/f4/Fac_Cellars.png/revision/latest/scale-to-width-down/560?cb=20240820172855",
+                                   "en":  "Cellars (Underground)",
+                                   "file":  "",
+                                   "local":  "./assets/extracts/155f7e271d2e.webp"
+                               },
+                    "переход на лабораторию (подземка)":  {
+                                                              "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/3/31/FactoryTransitToTheLab.png/revision/latest/scale-to-width-down/560?cb=20240927081031",
+                                                              "en":  "Transit to The Lab (Underground)",
+                                                              "file":  "",
+                                                              "local":  "./assets/extracts/ee3fac7569ff.webp"
+                                                          },
+                    "ворота во дворе":  {
+                                            "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/8/86/Factory_Courtyard_Gate.png/revision/latest/scale-to-width-down/560?cb=20240820181816",
+                                            "en":  "Courtyard Gate",
+                                            "file":  "",
+                                            "local":  "./assets/extracts/072c630c01f8.webp"
+                                        },
+                    "ворота 0":  {
+                                     "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/3/31/Fac_Gate_0.png/revision/latest/scale-to-width-down/560?cb=20240820172558",
+                                     "en":  "Gate 0",
+                                     "file":  "",
+                                     "local":  "./assets/extracts/8b27ea0095ae.webp"
+                                 },
+                    "переход на таможню":  {
+                                               "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/0/0b/FactoryTransitToCustoms.png/revision/latest/scale-to-width-down/560?cb=20240927080543",
+                                               "en":  "Transit to Customs",
+                                               "file":  "",
+                                               "local":  "./assets/extracts/8efb6c80523b.webp"
+                                           },
+                    "бункерная дверь с камерой":  {
+                                                      "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/3/31/Fac_Camera_Bunker_Door.png/revision/latest/scale-to-width-down/560?cb=20240820174351",
+                                                      "en":  "Camera Bunker Door (Underground)",
+                                                      "file":  "",
+                                                      "local":  "./assets/extracts/6ec9049fae87.webp"
+                                                  },
+                    "ворота за мед тентом":  {
+                                                 "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/e/e4/Med_tent_gates.png/revision/latest/scale-to-width-down/560?cb=20240820173749",
+                                                 "en":  "Med Tent Gate",
+                                                 "file":  "",
+                                                 "local":  "./assets/extracts/5a3fb641a636.webp"
+                                             },
+                    "офисное окно":  {
+                                         "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/2/29/Fac_Office_Window.png/revision/latest/scale-to-width-down/560?cb=20240820174036",
+                                         "en":  "Office Window",
+                                         "file":  "",
+                                         "local":  "./assets/extracts/f162af90031c.webp"
+                                     },
+                    "проход контрабандистов":  {
+                                                   "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/7/76/Smuggler%27s_Passage.png/revision/latest/scale-to-width-down/560?cb=20241227215412",
+                                                   "en":  "Smugglers\u0027 Passage (Underground)",
+                                                   "file":  "",
+                                                   "local":  "./assets/extracts/45597c838e35.webp"
+                                               },
+                    "переход на лес":  {
+                                           "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/8/86/Factory_Courtyard_Gate.png/revision/latest/scale-to-width-down/560?cb=20240820181816",
+                                           "en":  "Transit to Woods",
+                                           "file":  "",
+                                           "local":  "./assets/extracts/072c630c01f8.webp"
+                                       },
+                    "ворота у медицинской палатки":  {
+                                                         "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/e/e4/Med_tent_gates.png/revision/latest/scale-to-width-down/560?cb=20240820173749",
+                                                         "en":  "Med Tent Gate",
+                                                         "file":  "",
+                                                         "local":  "./assets/extracts/5a3fb641a636.webp"
+                                                     }
+                },
+    "woods":  {
+                  "переход на маяк":  {
+                                          "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/c/c1/WoodsTransitToLighthouse.png/revision/latest/scale-to-width-down/560?cb=20250323135011",
+                                          "en":  "Transit to Lighthouse",
+                                          "file":  "",
+                                          "local":  "./assets/extracts/d05727b8274a.webp"
+                                      },
+                  "северный пост оон":  {
+                                            "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/1/1e/Northern_UN_roadblock.png/revision/latest/scale-to-width-down/560?cb=20250406095305",
+                                            "en":  "Northern UN Roadblock",
+                                            "file":  "",
+                                            "local":  "./assets/extracts/61a183d55711.webp"
+                                        },
+                  "переход на таможню":  {
+                                             "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/8/8a/WoodsTransitToCustoms.png/revision/latest/scale-to-width-down/560?cb=20250325000057",
+                                             "en":  "Transit to Customs",
+                                             "file":  "",
+                                             "local":  "./assets/extracts/18cc432454f3.webp"
+                                         },
+                  "блокпост вс рф":  {
+                                         "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/0/05/RUAF_Roadblock.png/revision/latest/scale-to-width-down/560?cb=20240315230318",
+                                         "en":  "RUAF Roadblock",
+                                         "file":  "",
+                                         "local":  "./assets/extracts/46820cb6ce6e.webp"
+                                     },
+                  "зб-014":  {
+                                 "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/8/85/ZB-014.png/revision/latest/scale-to-width-down/560?cb=20221213141018",
+                                 "en":  "ZB-014",
+                                 "file":  "",
+                                 "local":  "./assets/extracts/4311d6374082.webp"
+                             },
+                  "переход на резерв":  {
+                                            "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/4/47/WoodsTransitToReserve2.png/revision/latest/scale-to-width-down/560?cb=20241103130858",
+                                            "en":  "Transit to Reserve",
+                                            "file":  "",
+                                            "local":  "./assets/extracts/4b9a657efbb3.webp"
+                                        },
+                  "бункер диких":  {
+                                       "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/6/60/Scav_bunker.png/revision/latest/scale-to-width-down/560?cb=20230402211017",
+                                       "en":  "Scav Bunker",
+                                       "file":  "",
+                                       "local":  "./assets/extracts/8185c73bd32e.webp"
+                                   },
+                  "старое депо":  {
+                                      "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/6/6a/Old_Station.png/revision/latest/scale-to-width-down/560?cb=20230301214701",
+                                      "en":  "Old Railway Depot",
+                                      "file":  "",
+                                      "local":  "./assets/extracts/af31efe602de.webp"
+                                  },
+                  "изба диких":  {
+                                     "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/0/08/Scav_House.png/revision/latest/scale-to-width-down/560?cb=20250406094526",
+                                     "en":  "Scav House",
+                                     "file":  "",
+                                     "local":  "./assets/extracts/a54a6e4c18e6.webp"
+                                 },
+                  "переход на завод":  {
+                                           "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/9/9b/Factory_gate_extract.png/revision/latest/scale-to-width-down/560?cb=20250406201256",
+                                           "en":  "Transit to Factory",
+                                           "file":  "",
+                                           "local":  "./assets/extracts/33e244a917a9.webp"
+                                       },
+                  "южный пост оон":  {
+                                         "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/1/1e/UN_Road.png/revision/latest/scale-to-width-down/560?cb=20240406201827",
+                                         "en":  "UN Roadblock",
+                                         "file":  "",
+                                         "local":  "./assets/extracts/1a27b2a72074.webp"
+                                     },
+                  "окраина":  {
+                                  "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/a/a4/Outskirts.png/revision/latest/scale-to-width-down/560?cb=20230301213259",
+                                  "en":  "Outskirts",
+                                  "file":  "",
+                                  "local":  "./assets/extracts/8b85afa2b665.webp"
+                              },
+                  "ворота вс рф":  {
+                                       "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/b/bb/RUAF_Gate.png/revision/latest/scale-to-width-down/560?cb=20230402210156",
+                                       "en":  "RUAF Gate",
+                                       "file":  "",
+                                       "local":  "./assets/extracts/9c1bf9dd28da.webp"
+                                   },
+                  "восточные скалы":  {
+                                          "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/5/54/West_Border.png/revision/latest/scale-to-width-down/560?cb=20230301213729",
+                                          "en":  "Eastern Rocks",
+                                          "file":  "",
+                                          "local":  "./assets/extracts/0104ce34ce39.webp"
+                                      },
+                  "проход у лэп (сигнал)":  {
+                                                "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/9/92/Power_Line_Passage.png/revision/latest/scale-to-width-down/560?cb=20250326003519",
+                                                "en":  "Power Line Passage (Flare)",
+                                                "file":  "",
+                                                "local":  "./assets/extracts/0495d15ae566.webp"
+                                            },
+                  "а-выход на мосту":  {
+                                           "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/d/d1/Wood_Bridge_extraction.png/revision/latest/scale-to-width-down/560?cb=20250406095126",
+                                           "en":  "Bridge V-Ex",
+                                           "file":  "",
+                                           "local":  "./assets/extracts/d81931425fad.webp"
+                                       },
+                  "зб-016":  {
+                                 "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/7/79/ZB-016.png/revision/latest/scale-to-width-down/560?cb=20221213141031",
+                                 "en":  "ZB-016",
+                                 "file":  "",
+                                 "local":  "./assets/extracts/869cdaaac070.webp"
+                             },
+                  "лодка":  {
+                                "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/c/cf/The_Boat.png/revision/latest/scale-to-width-down/560?cb=20250406094320",
+                                "en":  "Boat",
+                                "file":  "",
+                                "local":  "./assets/extracts/4b52d7422142.webp"
+                            },
+                  "жд-мост к таркову":  {
+                                            "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/7/79/Railway_Bridge_to_Tarkov.png/revision/latest/scale-to-width-down/560?cb=20250324235307",
+                                            "en":  "Railway Bridge to Tarkov",
+                                            "file":  "",
+                                            "local":  "./assets/extracts/42802d407e11.webp"
+                                        },
+                  "дикий мост":  {
+                                     "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/e/ed/Scav_bridge.png/revision/latest/scale-to-width-down/560?cb=20250406102521",
+                                     "en":  "Scav Bridge",
+                                     "file":  "",
+                                     "local":  "./assets/extracts/05381366af60.webp"
+                                 },
+                  "мост дружбы (совм.)":  {
+                                              "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/e/ed/Scav_bridge.png/revision/latest/scale-to-width-down/560?cb=20250406102521",
+                                              "en":  "Friendship Bridge (Co-Op)",
+                                              "file":  "",
+                                              "local":  "./assets/extracts/05381366af60.webp"
+                                          },
+                  "убежище мертвеца":  {
+                                           "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/a/a9/Dead_Mans_Place.png/revision/latest/scale-to-width-down/560?cb=20230301213502",
+                                           "en":  "Dead Man\u0027s Place",
+                                           "file":  "",
+                                           "local":  "./assets/extracts/b58f4d156e92.webp"
+                                       },
+                  "горный тайник":  {
+                                        "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/8/8a/Mountain_Stash.png/revision/latest/scale-to-width-down/560?cb=20250406094938",
+                                        "en":  "Mountain Stash",
+                                        "file":  "",
+                                        "local":  "./assets/extracts/27a8a8fefa31.webp"
+                                    },
+                  "окраины":  {
+                                  "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/a/a4/Outskirts.png/revision/latest/scale-to-width-down/560?cb=20230301213259",
+                                  "en":  "Outskirts",
+                                  "file":  "",
+                                  "local":  "./assets/extracts/8b85afa2b665.webp"
+                              }
+              },
+    "reserve":  {
+                    "гермозатвор бункера":  {
+                                                "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/b/b6/Bunker_hermetic_door.png/revision/latest/scale-to-width-down/560?cb=20230327113304",
+                                                "en":  "Bunker Hermetic Door",
+                                                "file":  "",
+                                                "local":  "./assets/extracts/f299702c1cc9.webp"
+                                            },
+                    "трубопровод отопления":  {
+                                                  "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/2/27/Heating_Pipe.png/revision/latest/scale-to-width-down/560?cb=20260702231358",
+                                                  "en":  "Heating Pipe",
+                                                  "file":  "",
+                                                  "local":  "./assets/extracts/28e2111bfa4f.webp"
+                                              },
+                    "дыра в заборе у скал":  {
+                                                 "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/1/1f/Hole_in_fence_by_the_mountains_%28Northwest_Corner_of_map%29.png/revision/latest/scale-to-width-down/560?cb=20191028234759",
+                                                 "en":  "Hole in the Wall by the Mountains",
+                                                 "file":  "",
+                                                 "local":  "./assets/extracts/d3aca7dcb0e3.webp"
+                                             },
+                    "бронепоезд":  {
+                                       "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/1/1e/Armored_train_3.png/revision/latest/scale-to-width-down/560?cb=20240729151231",
+                                       "en":  "Armored Train",
+                                       "file":  "",
+                                       "local":  "./assets/extracts/701e73eea90f.webp"
+                                   },
+                    "д-2":  {
+                                "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/7/79/D2_Extract.png/revision/latest/scale-to-width-down/560?cb=20260607201034",
+                                "en":  "D-2",
+                                "file":  "",
+                                "local":  "./assets/extracts/b27a9bba83ee.webp"
+                            },
+                    "забор у кпп":  {
+                                        "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/5/59/CP_Fence.png/revision/latest/scale-to-width-down/560?cb=20191028234913",
+                                        "en":  "Checkpoint Fence",
+                                        "file":  "",
+                                        "local":  "./assets/extracts/1e000e4dbfd6.webp"
+                                    },
+                    "переход на таможню":  {
+                                               "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/2/2d/ReserveTransitToCustoms.png/revision/latest/scale-to-width-down/560?cb=20240927084612",
+                                               "en":  "Transit to Customs",
+                                               "file":  "",
+                                               "local":  "./assets/extracts/ff09b4b760ad.webp"
+                                           },
+                    "канализационный люк":  {
+                                                "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/1/19/Sewer_manhole.png/revision/latest/scale-to-width-down/560?cb=20260702231951",
+                                                "en":  "Sewer Manhole",
+                                                "file":  "",
+                                                "local":  "./assets/extracts/506a8b5204e2.webp"
+                                            },
+                    "переход на лес":  {
+                                           "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/5/50/ReserveTransitToWoods.png/revision/latest/scale-to-width-down/560?cb=20250323134420",
+                                           "en":  "Transit to Woods",
+                                           "file":  "",
+                                           "local":  "./assets/extracts/bbcf85b64a71.webp"
+                                       },
+                    "спуск со скалы":  {
+                                           "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/f/f8/Cliff_descent_%28fence_behind_weather_dome%29.png/revision/latest/scale-to-width-down/560?cb=20191028234939",
+                                           "en":  "Cliff Descent",
+                                           "file":  "",
+                                           "local":  "./assets/extracts/fb05c258a7d7.webp"
+                                       },
+                    "дикие места (совм.)":  {
+                                                "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/7/73/Scav_lands.png/revision/latest/scale-to-width-down/560?cb=20260702230453",
+                                                "en":  "Scav Lands (Co-Op)",
+                                                "file":  "",
+                                                "local":  "./assets/extracts/a52a23513166.webp"
+                                            },
+                    "выход в сторону леса":  {
+                                                 "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/5/5e/Exit_to_Woods.png/revision/latest/scale-to-width-down/560?cb=20240927084332",
+                                                 "en":  "Exit to Woods",
+                                                 "file":  "",
+                                                 "local":  "./assets/extracts/af96c436b687.webp"
+                                             },
+                    "переход на маяк":  {
+                                            "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/8/8a/ReserveTransitToLighthouse.png/revision/latest/scale-to-width-down/560?cb=20240825003614",
+                                            "en":  "Transit to Lighthouse",
+                                            "file":  "",
+                                            "local":  "./assets/extracts/7a303215d056.webp"
+                                        },
+                    "гермодверь к депо":  {
+                                              "img":  "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/9/98/Depot_hermetic_door.png/revision/latest/scale-to-width-down/560?cb=20230301210758",
+                                              "en":  "Depot Hermetic Door",
+                                              "file":  "",
+                                              "local":  "./assets/extracts/23f28f1f6373.webp"
+                                          }
+                },
+    "the-labyrinth":  {
+
+                      }
+}

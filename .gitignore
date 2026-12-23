@@ -1,0 +1,26 @@
+# .NET build outputs
+src/bin/
+src/obj/
+bin/
+obj/
+dist/
+
+# Logs / temporary / IDE
+*.user
+*.suo
+*.log
+*.tmp
+.vs/
+.vscode/
+*.bak
+dist_preview.png
+dist_v2_preview.png
+
+# Working art backups / raw refs
+backup_realistic_bosses/
+3d_refs/
+
+# Secrets (never commit!)
+.env
+*.pfx
+*.key

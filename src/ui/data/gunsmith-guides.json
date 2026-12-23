@@ -1,0 +1,581 @@
+﻿{
+    "5ae3280386f7742a41359364":  {
+                                     "taskId":  "5ae3280386f7742a41359364",
+                                     "name":  "Оружейник. АС «Вал»",
+                                     "weaponHint":  "AS VAL",
+                                     "weaponIds":  [
+                                                       "57c44b372459772d2b39b8ce"
+                                                   ],
+                                     "pageUrl":  "https://escapefromtarkov.fandom.com/wiki/Gunsmith_-_AS_VAL",
+                                     "images":  [
+                                                    {
+                                                        "kind":  "modding",
+                                                        "title":  "File:Gunsmith11ASVAL.png",
+                                                        "local":  "./assets/gunsmith/a195ea4d90a5.webp"
+                                                    },
+                                                    {
+                                                        "kind":  "inspect",
+                                                        "title":  "File:Gunsmith-Pt 11 Inspect View.png",
+                                                        "local":  "./assets/gunsmith/d6b82817eb6a.webp"
+                                                    }
+                                                ]
+                                 },
+    "639872fe8871e1272b10ccf6":  {
+                                     "taskId":  "639872fe8871e1272b10ccf6",
+                                     "name":  "Оружейник - Мастер. Часть 1",
+                                     "weaponHint":  "HK 416A5",
+                                     "weaponIds":  [
+                                                       "5bb2475ed4351e00853264e3"
+                                                   ],
+                                     "pageUrl":  "https://escapefromtarkov.fandom.com/wiki/Gunsmith_Master_-_Part_1",
+                                     "images":  [
+                                                    {
+                                                        "kind":  "modding",
+                                                        "title":  "File:GS14 Mods.png",
+                                                        "local":  "./assets/gunsmith/a998bf4ca400.webp"
+                                                    },
+                                                    {
+                                                        "kind":  "inspect",
+                                                        "title":  "File:GS14 Insp.png",
+                                                        "local":  "./assets/gunsmith/f72d52989423.webp"
+                                                    }
+                                                ]
+                                 },
+    "5b47825886f77468074618d3":  {
+                                     "taskId":  "5b47825886f77468074618d3",
+                                     "name":  "Оружейник - Мастер. Часть 9",
+                                     "weaponHint":  "M4A1",
+                                     "weaponIds":  [
+                                                       "5447a9cd4bdc2dbd208b4567"
+                                                   ],
+                                     "pageUrl":  "https://escapefromtarkov.fandom.com/wiki/Gunsmith_Master_-_Part_9",
+                                     "images":  [
+                                                    {
+                                                        "kind":  "modding",
+                                                        "title":  "File:GunsmithPart16Mods2.png",
+                                                        "local":  "./assets/gunsmith/8ea8e0ca0669.webp"
+                                                    },
+                                                    {
+                                                        "kind":  "inspect",
+                                                        "title":  "File:GunsmithPart16Mods.png",
+                                                        "local":  "./assets/gunsmith/b43fad7faeca.webp"
+                                                    }
+                                                ]
+                                 },
+    "64f83bb69878a0569d6ecfbe":  {
+                                     "taskId":  "64f83bb69878a0569d6ecfbe",
+                                     "name":  "Оружейник - Мастер. Часть 10",
+                                     "weaponHint":  "CMMG Mk47 Mutant",
+                                     "weaponIds":  [
+                                                       "606587252535c57a13424cfd"
+                                                   ],
+                                     "pageUrl":  "https://escapefromtarkov.fandom.com/wiki/Gunsmith_Master_-_Part_10",
+                                     "images":  [
+                                                    {
+                                                        "kind":  "modding",
+                                                        "title":  "File:GunsmithPart23Mods.png",
+                                                        "local":  "./assets/gunsmith/ad16d277d37c.webp"
+                                                    },
+                                                    {
+                                                        "kind":  "inspect",
+                                                        "title":  "File:GunsmithPart23insp.png",
+                                                        "local":  "./assets/gunsmith/071eee739234.webp"
+                                                    }
+                                                ]
+                                 },
+    "5b477f7686f7744d1b23c4d2":  {
+                                     "taskId":  "5b477f7686f7744d1b23c4d2",
+                                     "name":  "Оружейник - Мастер. Часть 7",
+                                     "weaponHint":  "M1A",
+                                     "weaponIds":  [
+                                                       "5aafa857e5b5b00018480968"
+                                                   ],
+                                     "pageUrl":  "https://escapefromtarkov.fandom.com/wiki/Gunsmith_Master_-_Part_7",
+                                     "images":  [
+                                                    {
+                                                        "kind":  "modding",
+                                                        "title":  "File:GunsmithPart15Mods2.png",
+                                                        "local":  "./assets/gunsmith/7624baa266cc.webp"
+                                                    },
+                                                    {
+                                                        "kind":  "inspect",
+                                                        "title":  "File:GunsmithPart15Mods.png",
+                                                        "local":  "./assets/gunsmith/7a7d5c3b7def.webp"
+                                                    }
+                                                ]
+                                 },
+    "5ac2426c86f774138762edfe":  {
+                                     "taskId":  "5ac2426c86f774138762edfe",
+                                     "name":  "Оружейник. АКС-74У",
+                                     "weaponHint":  "AKS-74U",
+                                     "weaponIds":  [
+                                                       "57dc2fa62459775949412633"
+                                                   ],
+                                     "pageUrl":  "https://escapefromtarkov.fandom.com/wiki/Gunsmith_-_AKS-74U",
+                                     "images":  [
+                                                    {
+                                                        "kind":  "modding",
+                                                        "title":  "File:Gunsmithpart2Modding.png",
+                                                        "local":  "./assets/gunsmith/d39fab54c69e.webp"
+                                                    },
+                                                    {
+                                                        "kind":  "inspect",
+                                                        "title":  "File:Gunsmithpart2Modding2.png",
+                                                        "local":  "./assets/gunsmith/3194637f25c6.webp"
+                                                    }
+                                                ]
+                                 },
+    "5ac2428686f77412450b42bf":  {
+                                     "taskId":  "5ac2428686f77412450b42bf",
+                                     "name":  "Оружейник. HK MP5",
+                                     "weaponHint":  "HK MP5",
+                                     "weaponIds":  [
+                                                       "5926bb2186f7744b1c6c6e60"
+                                                   ],
+                                     "pageUrl":  "https://escapefromtarkov.fandom.com/wiki/Gunsmith_-_HK_MP5",
+                                     "images":  [
+                                                    {
+                                                        "kind":  "modding",
+                                                        "title":  "File:Gunsmithpart3Modding.png",
+                                                        "local":  "./assets/gunsmith/5f0c79f4de1b.webp"
+                                                    },
+                                                    {
+                                                        "kind":  "inspect",
+                                                        "title":  "File:Gunsmithpart3Modding2.png",
+                                                        "local":  "./assets/gunsmith/864a11652839.webp"
+                                                    }
+                                                ]
+                                 },
+    "639872f9decada40426d3447":  {
+                                     "taskId":  "639872f9decada40426d3447",
+                                     "name":  "Оружейник. ОП-СКС",
+                                     "weaponHint":  "OP-SKS",
+                                     "weaponIds":  [
+                                                       "587e02ff24597743df3deaeb"
+                                                   ],
+                                     "pageUrl":  "https://escapefromtarkov.fandom.com/wiki/Gunsmith_-_OP-SKS",
+                                     "images":  [
+                                                    {
+                                                        "kind":  "modding",
+                                                        "title":  "File:GunSmithPart4Guide.png",
+                                                        "local":  "./assets/gunsmith/068ba3510d8b.webp"
+                                                    },
+                                                    {
+                                                        "kind":  "inspect",
+                                                        "title":  "File:GunSmithPart4Guide2.png",
+                                                        "local":  "./assets/gunsmith/84fd36316230.webp"
+                                                    }
+                                                ]
+                                 },
+    "5ac244c486f77413e12cf945":  {
+                                     "taskId":  "5ac244c486f77413e12cf945",
+                                     "name":  "Оружейник - Мастер. Часть 2",
+                                     "weaponHint":  "R11 RSASS",
+                                     "weaponIds":  [
+                                                       "5a367e5dc4a282000e49738f"
+                                                   ],
+                                     "pageUrl":  "https://escapefromtarkov.fandom.com/wiki/Gunsmith_Master_-_Part_2",
+                                     "images":  [
+                                                    {
+                                                        "kind":  "modding",
+                                                        "title":  "File:GunsmithPart13AlternateModdingScreen.png",
+                                                        "local":  "./assets/gunsmith/34e73bc80be3.webp"
+                                                    },
+                                                    {
+                                                        "kind":  "inspect",
+                                                        "title":  "File:GunsmithPart13AlternateInspectScreen.png",
+                                                        "local":  "./assets/gunsmith/918316d7e024.webp"
+                                                    }
+                                                ]
+                                 },
+    "5b47799d86f7746c5d6a5fd8":  {
+                                     "taskId":  "5b47799d86f7746c5d6a5fd8",
+                                     "name":  "Оружейник. SIG MPX",
+                                     "weaponHint":  "SIG MPX",
+                                     "weaponIds":  [
+                                                       "58948c8e86f77409493f7266"
+                                                   ],
+                                     "pageUrl":  "https://escapefromtarkov.fandom.com/wiki/Gunsmith_-_MPX",
+                                     "images":  [
+                                                    {
+                                                        "kind":  "modding",
+                                                        "title":  "File:GunsmithPart13Mods2.png",
+                                                        "local":  "./assets/gunsmith/3e0fb613afca.webp"
+                                                    },
+                                                    {
+                                                        "kind":  "inspect",
+                                                        "title":  "File:GunsmithPart13Mods.png",
+                                                        "local":  "./assets/gunsmith/7cb840b058c6.webp"
+                                                    }
+                                                ]
+                                 },
+    "639873003693c63d86328f25":  {
+                                     "taskId":  "639873003693c63d86328f25",
+                                     "name":  "Оружейник - Мастер. Часть 6",
+                                     "weaponHint":  "SVDS",
+                                     "weaponIds":  [
+                                                       "5c46fbd72e2216398b5a8c9c"
+                                                   ],
+                                     "pageUrl":  "https://escapefromtarkov.fandom.com/wiki/Gunsmith_Master_-_Part_6",
+                                     "images":  [
+                                                    {
+                                                        "kind":  "modding",
+                                                        "title":  "File:GS19 Mods.png",
+                                                        "local":  "./assets/gunsmith/f36f24094028.webp"
+                                                    },
+                                                    {
+                                                        "kind":  "inspect",
+                                                        "title":  "File:GS19 Insp.png",
+                                                        "local":  "./assets/gunsmith/50a9d9e7a626.webp"
+                                                    }
+                                                ]
+                                 },
+    "64f83bcdde58fc437700d8fa":  {
+                                     "taskId":  "64f83bcdde58fc437700d8fa",
+                                     "name":  "Оружейник - Мастер. Часть 11",
+                                     "weaponHint":  "KAC SR-25",
+                                     "weaponIds":  [
+                                                       "5df8ce05b11454561e39243b"
+                                                   ],
+                                     "pageUrl":  "https://escapefromtarkov.fandom.com/wiki/Gunsmith_Master_-_Part_11",
+                                     "images":  [
+                                                    {
+                                                        "kind":  "modding",
+                                                        "title":  "File:GunsmithPart24Mods.png",
+                                                        "local":  "./assets/gunsmith/e94759589397.webp"
+                                                    },
+                                                    {
+                                                        "kind":  "inspect",
+                                                        "title":  "File:GunsmithPart24Insp.png",
+                                                        "local":  "./assets/gunsmith/f2f6026b6503.webp"
+                                                    }
+                                                ]
+                                 },
+    "5b477b6f86f7747290681823":  {
+                                     "taskId":  "5b477b6f86f7747290681823",
+                                     "name":  "Оружейник - Мастер. Часть 5",
+                                     "weaponHint":  "AKMN",
+                                     "weaponIds":  [
+                                                       "5a0ec13bfcdbcb00165aa685"
+                                                   ],
+                                     "pageUrl":  "https://escapefromtarkov.fandom.com/wiki/Gunsmith_Master_-_Part_5",
+                                     "images":  [
+                                                    {
+                                                        "kind":  "modding",
+                                                        "title":  "File:GunsmithPart14Mods2.png",
+                                                        "local":  "./assets/gunsmith/2820d20369fc.webp"
+                                                    },
+                                                    {
+                                                        "kind":  "inspect",
+                                                        "title":  "File:GunsmithPart14Mods.png",
+                                                        "local":  "./assets/gunsmith/3b90ae9c2225.webp"
+                                                    }
+                                                ]
+                                 },
+    "5b47749f86f7746c5d6a5fd4":  {
+                                     "taskId":  "5b47749f86f7746c5d6a5fd4",
+                                     "name":  "Оружейник - Мастер. Часть 4",
+                                     "weaponHint":  "AK-102",
+                                     "weaponIds":  [
+                                                       "5ac66d015acfc400180ae6e4"
+                                                   ],
+                                     "pageUrl":  "https://escapefromtarkov.fandom.com/wiki/Gunsmith_Master_-_Part_4",
+                                     "images":  [
+                                                    {
+                                                        "kind":  "modding",
+                                                        "title":  "File:Gunsmith17Mods.png",
+                                                        "local":  "./assets/gunsmith/91583bd21ca4.webp"
+                                                    },
+                                                    {
+                                                        "kind":  "inspect",
+                                                        "title":  "File:Gunsmith17Insp.png",
+                                                        "local":  "./assets/gunsmith/9d0241ab97bb.webp"
+                                                    }
+                                                ]
+                                 },
+    "5ac242ab86f77412464f68b4":  {
+                                     "taskId":  "5ac242ab86f77412464f68b4",
+                                     "name":  "Оружейник - Мастер. Часть 3",
+                                     "weaponHint":  "DVL-10",
+                                     "weaponIds":  [
+                                                       "588892092459774ac91d4b11"
+                                                   ],
+                                     "pageUrl":  "https://escapefromtarkov.fandom.com/wiki/Gunsmith_Master_-_Part_3",
+                                     "images":  [
+                                                    {
+                                                        "kind":  "modding",
+                                                        "title":  "File:GunsmithPart5Guide.png",
+                                                        "local":  "./assets/gunsmith/50bc44788044.webp"
+                                                    },
+                                                    {
+                                                        "kind":  "inspect",
+                                                        "title":  "File:Gunsmith-Pt 5 Inspect View.png",
+                                                        "local":  "./assets/gunsmith/e3cd5d9f26bc.webp"
+                                                    }
+                                                ]
+                                 },
+    "5ae327c886f7745c7b3f2f3f":  {
+                                     "taskId":  "5ae327c886f7745c7b3f2f3f",
+                                     "name":  "Оружейник. АК-105",
+                                     "weaponHint":  "AK-105",
+                                     "weaponIds":  [
+                                                       "5ac66d9b5acfc4001633997a"
+                                                   ],
+                                     "pageUrl":  "https://escapefromtarkov.fandom.com/wiki/Gunsmith_-_AK-105",
+                                     "images":  [
+                                                    {
+                                                        "kind":  "modding",
+                                                        "title":  "File:Gunsmith10AK105.png",
+                                                        "local":  "./assets/gunsmith/06840a55194b.webp"
+                                                    },
+                                                    {
+                                                        "kind":  "inspect",
+                                                        "title":  "File:Gunsmith-Pt 10 Inspect View.png",
+                                                        "local":  "./assets/gunsmith/817fb7c23a96.webp"
+                                                    }
+                                                ]
+                                 },
+    "5ac23c6186f7741247042bad":  {
+                                     "taskId":  "5ac23c6186f7741247042bad",
+                                     "name":  "Оружейник. МР-133",
+                                     "weaponHint":  "MP-133",
+                                     "weaponIds":  [
+                                                       "54491c4f4bdc2db1078b4568"
+                                                   ],
+                                     "pageUrl":  "https://escapefromtarkov.fandom.com/wiki/Gunsmith_-_MP-133",
+                                     "images":  [
+                                                    {
+                                                        "kind":  "modding",
+                                                        "title":  "File:Gunsmithpart1Modding.png",
+                                                        "local":  "./assets/gunsmith/fc277de4137b.webp"
+                                                    },
+                                                    {
+                                                        "kind":  "inspect",
+                                                        "title":  "File:Gunsmithpart1Modding2.png",
+                                                        "local":  "./assets/gunsmith/47ee21dd3ae0.webp"
+                                                    }
+                                                ]
+                                 },
+    "5ae3267986f7742a413592fe":  {
+                                     "taskId":  "5ae3267986f7742a413592fe",
+                                     "name":  "Оружейник. Remington M870",
+                                     "weaponHint":  "Remington Model 870",
+                                     "weaponIds":  [
+                                                       "5a7828548dc32e5a9c28b516"
+                                                   ],
+                                     "pageUrl":  "https://escapefromtarkov.fandom.com/wiki/Gunsmith_-_Model_870",
+                                     "images":  [
+                                                    {
+                                                        "kind":  "modding",
+                                                        "title":  "File:Gunsmith7M870.PNG",
+                                                        "local":  "./assets/gunsmith/b0ce0868ec2e.webp"
+                                                    },
+                                                    {
+                                                        "kind":  "inspect",
+                                                        "title":  "File:Gunsmith-Pt 7 Inspect View.png",
+                                                        "local":  "./assets/gunsmith/8216df3e065a.webp"
+                                                    }
+                                                ]
+                                 },
+    "639872fc93ae507d5858c3a6":  {
+                                     "taskId":  "639872fc93ae507d5858c3a6",
+                                     "name":  "Оружейник. Vector 9x19",
+                                     "weaponHint":  "KRISS Vector 9x19",
+                                     "weaponIds":  [
+                                                       "5fc3f2d5900b1d5091531e57"
+                                                   ],
+                                     "pageUrl":  "https://escapefromtarkov.fandom.com/wiki/Gunsmith_-_Vector_9x19",
+                                     "images":  [
+                                                    {
+                                                        "kind":  "modding",
+                                                        "title":  "File:Gunsmith11VectorMod.png",
+                                                        "local":  "./assets/gunsmith/5c800754eb59.webp"
+                                                    },
+                                                    {
+                                                        "kind":  "inspect",
+                                                        "title":  "File:Gunsmith11VectorIns.png",
+                                                        "local":  "./assets/gunsmith/8d1cd6780315.webp"
+                                                    }
+                                                ]
+                                 },
+    "639872fa9b4fb827b200d8e5":  {
+                                     "taskId":  "639872fa9b4fb827b200d8e5",
+                                     "name":  "Оружейник. P226R",
+                                     "weaponHint":  "SIG Sauer P226R",
+                                     "weaponIds":  [
+                                                       "56d59856d2720bd8418b456a"
+                                                   ],
+                                     "pageUrl":  "https://escapefromtarkov.fandom.com/wiki/Gunsmith_-_P226R",
+                                     "images":  [
+                                                    {
+                                                        "kind":  "modding",
+                                                        "title":  "File:Gunsmith9P226RMod.png",
+                                                        "local":  "./assets/gunsmith/ec06fdc89b5f.webp"
+                                                    },
+                                                    {
+                                                        "kind":  "inspect",
+                                                        "title":  "File:Gunsmith9P226RIns.png",
+                                                        "local":  "./assets/gunsmith/322081818876.webp"
+                                                    }
+                                                ]
+                                 },
+    "63987301e11ec11ff5504036":  {
+                                     "taskId":  "63987301e11ec11ff5504036",
+                                     "name":  "Оружейник - Мастер. Часть 8",
+                                     "weaponHint":  "M700, M1911A1",
+                                     "weaponIds":  [
+                                                       "5bfea6e90db834001b7347f3",
+                                                       "5e81c3cbac2bb513793cdc75"
+                                                   ],
+                                     "pageUrl":  "https://escapefromtarkov.fandom.com/wiki/Gunsmith_Master_-_Part_8",
+                                     "images":  [
+                                                    {
+                                                        "kind":  "modding",
+                                                        "title":  "File:GS21 Mods M700.png",
+                                                        "local":  "./assets/gunsmith/dde4af16d98f.webp"
+                                                    },
+                                                    {
+                                                        "kind":  "inspect",
+                                                        "title":  "File:GS21 Insp M700.png",
+                                                        "local":  "./assets/gunsmith/59f7f2c349ab.webp"
+                                                    },
+                                                    {
+                                                        "kind":  "modding",
+                                                        "title":  "File:GS21 Mods 1911.png",
+                                                        "local":  "./assets/gunsmith/77fb077f26cf.webp"
+                                                    },
+                                                    {
+                                                        "kind":  "inspect",
+                                                        "title":  "File:GS21 Insp 1911.png",
+                                                        "local":  "./assets/gunsmith/a26e567446f5.webp"
+                                                    }
+                                                ]
+                                 },
+    "5ae3270f86f77445ba41d4dd":  {
+                                     "taskId":  "5ae3270f86f77445ba41d4dd",
+                                     "name":  "Оружейник. АКМ",
+                                     "weaponHint":  "AKM",
+                                     "weaponIds":  [
+                                                       "59d6088586f774275f37482f"
+                                                   ],
+                                     "pageUrl":  "https://escapefromtarkov.fandom.com/wiki/Gunsmith_-_AKM",
+                                     "images":  [
+                                                    {
+                                                        "kind":  "modding",
+                                                        "title":  "File:Gunsmith8AKM.png",
+                                                        "local":  "./assets/gunsmith/280ea011c5db.webp"
+                                                    },
+                                                    {
+                                                        "kind":  "inspect",
+                                                        "title":  "File:Gunsmith-Pt 8 Inspect View.png",
+                                                        "local":  "./assets/gunsmith/3ec5b2639cfe.webp"
+                                                    }
+                                                ]
+                                 },
+    "5ae3277186f7745973054106":  {
+                                     "taskId":  "5ae3277186f7745973054106",
+                                     "name":  "Оружейник. АКС-74Н",
+                                     "weaponHint":  "AKS-74N",
+                                     "weaponIds":  [
+                                                       "5644bd2b4bdc2d3b4c8b4572"
+                                                   ],
+                                     "pageUrl":  "https://escapefromtarkov.fandom.com/wiki/Gunsmith_-_AKS-74N",
+                                     "images":  [
+                                                    {
+                                                        "kind":  "modding",
+                                                        "title":  "File:Gunsmith9AK74.png",
+                                                        "local":  "./assets/gunsmith/0ccc781b7d65.webp"
+                                                    },
+                                                    {
+                                                        "kind":  "inspect",
+                                                        "title":  "File:Gunsmith-Pt 9 Inspect View.png",
+                                                        "local":  "./assets/gunsmith/f2f21f938334.webp"
+                                                    }
+                                                ]
+                                 },
+    "676529af9c90953d090882e7":  {
+                                     "taskId":  "676529af9c90953d090882e7",
+                                     "name":  "Оружейник - Мастер. Часть 12",
+                                     "weaponHint":  "T-5000M, PP-19-01, Glock 17",
+                                     "weaponIds":  [
+                                                       "5df24cf80dee1b22f862e9bc",
+                                                       "59984ab886f7743e98271174",
+                                                       "5a7ae0c351dfba0017554310"
+                                                   ],
+                                     "pageUrl":  "https://escapefromtarkov.fandom.com/wiki/Gunsmith_Master_-_Part_12",
+                                     "images":  [
+                                                    {
+                                                        "kind":  "modding",
+                                                        "title":  "File:GunsmithOFT-5000MModding.png",
+                                                        "local":  "./assets/gunsmith/c925400586fa.webp"
+                                                    },
+                                                    {
+                                                        "kind":  "inspect",
+                                                        "title":  "File:GunsmithOFT-5000MInspect.png",
+                                                        "local":  "./assets/gunsmith/ed9ee0ee616b.webp"
+                                                    },
+                                                    {
+                                                        "kind":  "modding",
+                                                        "title":  "File:GunsmithOFPP-19-01Modding.png",
+                                                        "local":  "./assets/gunsmith/f9035940c593.webp"
+                                                    },
+                                                    {
+                                                        "kind":  "inspect",
+                                                        "title":  "File:GunsmithOFPP-19-01Inspect.png",
+                                                        "local":  "./assets/gunsmith/bacfad527d01.webp"
+                                                    },
+                                                    {
+                                                        "kind":  "modding",
+                                                        "title":  "File:GunsmithOFGlock 17Modding.png",
+                                                        "local":  "./assets/gunsmith/ccba1d1f9f98.webp"
+                                                    },
+                                                    {
+                                                        "kind":  "inspect",
+                                                        "title":  "File:GunsmithOFGlock 17Inspect.png",
+                                                        "local":  "./assets/gunsmith/5f1018f0e283.webp"
+                                                    }
+                                                ]
+                                 },
+    "5ac244eb86f7741356335af1":  {
+                                     "taskId":  "5ac244eb86f7741356335af1",
+                                     "name":  "Оружейник. М4A1",
+                                     "weaponHint":  "M4A1",
+                                     "weaponIds":  [
+                                                       "5447a9cd4bdc2dbd208b4567"
+                                                   ],
+                                     "pageUrl":  "https://escapefromtarkov.fandom.com/wiki/Gunsmith_-_M4A1",
+                                     "images":  [
+                                                    {
+                                                        "kind":  "modding",
+                                                        "title":  "File:Gunsmith4Mods.png",
+                                                        "local":  "./assets/gunsmith/bd0c832eca8b.webp"
+                                                    },
+                                                    {
+                                                        "kind":  "inspect",
+                                                        "title":  "File:Gunsmith4Inspect.png",
+                                                        "local":  "./assets/gunsmith/97c5ada69692.webp"
+                                                    }
+                                                ]
+                                 },
+    "64f83bd983cfca080a362c82":  {
+                                     "taskId":  "64f83bd983cfca080a362c82",
+                                     "name":  "Оружейник - Мастер. Часть 13",
+                                     "weaponHint":  "PKP",
+                                     "weaponIds":  [
+                                                       "64637076203536ad5600c990"
+                                                   ],
+                                     "pageUrl":  "https://escapefromtarkov.fandom.com/wiki/Gunsmith_Master_-_Part_13",
+                                     "images":  [
+                                                    {
+                                                        "kind":  "modding",
+                                                        "title":  "File:GunsmithPart25Mods.png",
+                                                        "local":  "./assets/gunsmith/f44b4f30c8bd.webp"
+                                                    },
+                                                    {
+                                                        "kind":  "inspect",
+                                                        "title":  "File:GunsmithPart25Insp.png",
+                                                        "local":  "./assets/gunsmith/8fd9df0994a4.webp"
+                                                    }
+                                                ]
+                                 }
+}
