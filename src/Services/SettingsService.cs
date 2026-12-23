@@ -18,20 +18,23 @@ public sealed class HotkeyConfig
     public string Overlay { get; set; } = "F8";
     public string ClickThrough { get; set; } = "F9";
     public string Center { get; set; } = "F10";
+    public string ScreenSync { get; set; } = "F6";
 
     public bool SameAs(HotkeyConfig? other) =>
         other != null
         && string.Equals(Ocr, other.Ocr, StringComparison.OrdinalIgnoreCase)
         && string.Equals(Overlay, other.Overlay, StringComparison.OrdinalIgnoreCase)
         && string.Equals(ClickThrough, other.ClickThrough, StringComparison.OrdinalIgnoreCase)
-        && string.Equals(Center, other.Center, StringComparison.OrdinalIgnoreCase);
+        && string.Equals(Center, other.Center, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(ScreenSync, other.ScreenSync, StringComparison.OrdinalIgnoreCase);
 
     public HotkeyConfig Normalized() => new()
     {
         Ocr = string.IsNullOrWhiteSpace(Ocr) ? "F7" : Ocr.Trim(),
         Overlay = string.IsNullOrWhiteSpace(Overlay) ? "F8" : Overlay.Trim(),
         ClickThrough = string.IsNullOrWhiteSpace(ClickThrough) ? "F9" : ClickThrough.Trim(),
-        Center = string.IsNullOrWhiteSpace(Center) ? "F10" : Center.Trim()
+        Center = string.IsNullOrWhiteSpace(Center) ? "F10" : Center.Trim(),
+        ScreenSync = string.IsNullOrWhiteSpace(ScreenSync) ? "F6" : ScreenSync.Trim()
     };
 }
 
@@ -40,7 +43,7 @@ public sealed class AppSettings
     public string GameMode { get; set; } = "regular"; // regular | pve | pvp-season
     public string Theme { get; set; } = "olive"; // olive | multicam | metal | telnyashka
     public string CustomBgColor { get; set; } = ""; // optional hex override like #101214
-    public string Nickname { get; set; } = Environment.UserName;
+    public string Nickname { get; set; } = "Оператор";
     public string ScreenshotsPath { get; set; } = "";
     public string LogsPath { get; set; } = "";
     public bool AutoDeleteScreenshots { get; set; } = false;
@@ -82,13 +85,17 @@ public sealed class AppSettings
     public bool ScreenSyncLevel { get; set; } = true;
     public bool ScreenSyncQuests { get; set; } = true;
     public bool ScreenSyncShowToasts { get; set; } = true;
+
+    // v0.5.0 additions
+    public bool OnboardingDismissed { get; set; } = false;
+    public string PmcFaction { get; set; } = ""; // "" | "USEC" | "BEAR"
 }
 
 public sealed record EftLogsInstall(string Path, string Version, DateTime LastWriteUtc, string SessionName);
 
 public sealed class SettingsService
 {
-    public const string AppVersion = "0.4.0";
+    public const string AppVersion = "0.5.0";
     // Default GitHub repository so friends get auto-updates out of the box
     public const string DefaultUpdateRepo = "voff41kk/f-ckraid";
 
@@ -136,6 +143,8 @@ public sealed class SettingsService
         s.CustomBgColor ??= "";
         s.CultistEndUtc ??= "";
         s.CultistMode ??= "";
+        var pf = (s.PmcFaction ?? "").Trim().ToUpperInvariant();
+        s.PmcFaction = pf is "USEC" or "BEAR" ? pf : "";
         s.UpdateRepo ??= "";
         if (string.IsNullOrWhiteSpace(s.UpdateRepo) && !string.IsNullOrWhiteSpace(DefaultUpdateRepo))
             s.UpdateRepo = DefaultUpdateRepo;

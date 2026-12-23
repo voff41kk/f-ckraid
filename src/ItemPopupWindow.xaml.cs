@@ -156,7 +156,13 @@ public partial class ItemPopupWindow : Window
             var safeId = new string(itemId.Where(char.IsLetterOrDigit).ToArray());
             if (safeId.Length == 0) return;
 
-            var ext = Path.GetExtension(new Uri(iconUrl).AbsolutePath);
+            if (!Uri.TryCreate(iconUrl, UriKind.Absolute, out var uri) ||
+                !uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase) ||
+                !(uri.Host.Equals("assets.tarkov.dev", StringComparison.OrdinalIgnoreCase) ||
+                  uri.Host.EndsWith(".tarkov.dev", StringComparison.OrdinalIgnoreCase)))
+                return;
+
+            var ext = Path.GetExtension(uri.AbsolutePath);
             if (string.IsNullOrEmpty(ext) || ext.Length > 5) ext = ".webp";
             var localPath = Path.Combine(IconCacheDir, safeId + ext);
 
@@ -165,7 +171,7 @@ public partial class ItemPopupWindow : Window
             {
                 bytes = await File.ReadAllBytesAsync(localPath);
             }
-            else if (Uri.TryCreate(iconUrl, UriKind.Absolute, out var uri) && uri.Scheme == "https")
+            else
             {
                 using var resp = await IconHttp.GetAsync(uri);
                 if (!resp.IsSuccessStatusCode) return;

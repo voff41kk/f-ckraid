@@ -206,6 +206,12 @@ public static class UpdateService
     {
         if (Interlocked.CompareExchange(ref _installingFlag, 1, 0) != 0)
             return (false, "Обновление уже загружается");
+        var normalizedSha = (expectedSha256 ?? "").Trim();
+        if (!Regex.IsMatch(normalizedSha, "^[0-9a-fA-F]{64}$"))
+        {
+            Interlocked.Exchange(ref _installingFlag, 0);
+            return (false, "Отсутствует контрольная сумма SHA-256 для релиза — автообновление отклонено");
+        }
         if (!IsAllowedDownloadUrl(downloadUrl))
         {
             Interlocked.Exchange(ref _installingFlag, 0);
@@ -225,6 +231,7 @@ public static class UpdateService
         var tempExtract = Path.Combine(Path.GetTempPath(), $"FuckRaid-upd-{id}");
         var helperPs1 = Path.Combine(Path.GetTempPath(), $"fuckraid-apply-{id}.ps1");
 
+        var started = false;
         try
         {
             onProgress(2, "Подключение к GitHub...");
@@ -261,13 +268,12 @@ public static class UpdateService
                 }
             }
 
-            if (!string.IsNullOrWhiteSpace(expectedSha256))
+            onProgress(85, "Проверка контрольной суммы SHA-256...");
+            await using (var fs = File.OpenRead(tempZip))
             {
-                onProgress(85, "Проверка контрольной суммы SHA-256...");
-                await using var fs = File.OpenRead(tempZip);
                 var hashBytes = await SHA256.HashDataAsync(fs, ct);
                 var actualHex = Convert.ToHexString(hashBytes);
-                if (!actualHex.Equals(expectedSha256.Trim(), StringComparison.OrdinalIgnoreCase))
+                if (!actualHex.Equals(normalizedSha, StringComparison.OrdinalIgnoreCase))
                 {
                     TryDeleteFile(tempZip);
                     return (false, "Контрольная сумма SHA-256 не совпала — загрузка отклонена");
@@ -306,6 +312,7 @@ public static class UpdateService
                 CreateNoWindow = true
             };
             Process.Start(psi);
+            started = true;
 
             onProgress(100, "Перезапуск F*CK RAID...");
             return (true, null);
@@ -315,8 +322,12 @@ public static class UpdateService
             TryDeleteFile(tempZip);
             TryDeleteDir(tempExtract);
             TryDeleteFile(helperPs1);
-            Interlocked.Exchange(ref _installingFlag, 0);
             return (false, $"Ошибка обновления: {ex.Message}");
+        }
+        finally
+        {
+            if (!started)
+                Interlocked.Exchange(ref _installingFlag, 0);
         }
     }
 

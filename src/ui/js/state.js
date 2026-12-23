@@ -1,4 +1,4 @@
-// Shared reactive state & host bridge (WebView2 <-> C# WPF) — F*CK RAID v0.3.0
+// Shared reactive state & host bridge (WebView2 <-> C# WPF) — F*CK RAID v0.5.0
 
 export const isOverlayMode = new URLSearchParams(location.search).get('mode') === 'overlay';
 export const CACHE_BASE = 'https://raidcmd-cache.local';
@@ -33,12 +33,14 @@ export const DEFAULT_LOOT_FILTER = {
 
 export const state = {
   view: 'overview',
-  appVersion: '0.3.0',
+  appVersion: '0.5.0',
   settings: {
     gameMode: 'regular',
     theme: 'olive',
     customBgColor: '',
     nickname: 'Игрок',
+    pmcFaction: '',
+    onboardingDismissed: false,
     screenshotsPath: '',
     logsPath: '',
     autoDeleteScreenshots: false,
@@ -70,6 +72,7 @@ export const state = {
     autoSyncDataOnStart: true,
     hideoutTimers: {},
     hotkeys: {
+      screenSync: 'F6',
       ocr: 'F7',
       overlay: 'F8',
       clickThrough: 'F9',
@@ -87,6 +90,7 @@ export const state = {
     blackFrameWarning: false,
     ocrAvailable: true,
     ocrLanguages: [],
+    lastOcrLines: [],
     isInRaid: false,
     eftForeground: false,
     canUndo: false,
@@ -99,6 +103,9 @@ export const state = {
       levelChanged: false,
     },
   },
+  screenSyncPreview: null,
+  modeProgressCounts: {},
+  openQuestsChecklistOnce: false,
   squadLive: {
     hosting: false,
     connected: false,
@@ -199,9 +206,52 @@ export function postHost(action, payload = {}) {
 let saveProgTimer = null;
 export function scheduleSaveProgress() {
   clearTimeout(saveProgTimer);
+  recordModeProgressCount(state.settings.gameMode, state.progress);
   saveProgTimer = setTimeout(() => {
     postHost('saveProgress', { mode: state.settings.gameMode, data: state.progress });
   }, 180);
+}
+
+const MODE_COUNTS_STORAGE_KEY = 'raidcmd_mode_counts_v1';
+
+export function loadModeProgressCounts() {
+  try {
+    const raw = localStorage.getItem(MODE_COUNTS_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      state.modeProgressCounts = { ...parsed, ...(state.modeProgressCounts || {}) };
+    }
+  } catch {}
+}
+
+export function mergeModeProgressCounts(raw) {
+  if (!raw || typeof raw !== 'object') return;
+  const next = { ...(state.modeProgressCounts || {}) };
+  for (const [mode, val] of Object.entries(raw)) {
+    if (!mode) continue;
+    if (typeof val === 'number') {
+      next[mode] = { active: 0, completed: val, total: val };
+    } else if (val && typeof val === 'object') {
+      const active = Number(val.active ?? val.activeCount ?? val.activeTasks ?? 0) || 0;
+      const completed = Number(val.completed ?? val.completedCount ?? val.completedTasks ?? 0) || 0;
+      const failed = Number(val.failed ?? val.failedCount ?? val.failedTasks ?? 0) || 0;
+      next[mode] = { active, completed, failed, total: active + completed + failed };
+    }
+  }
+  state.modeProgressCounts = next;
+  try { localStorage.setItem(MODE_COUNTS_STORAGE_KEY, JSON.stringify(next)); } catch {}
+}
+
+export function recordModeProgressCount(mode, prog) {
+  if (!mode || !prog || typeof prog !== 'object') return;
+  const active = Array.isArray(prog.activeTasks) ? prog.activeTasks.length : 0;
+  const completed = Array.isArray(prog.completedTasks) ? prog.completedTasks.length : 0;
+  const failed = Array.isArray(prog.failedTasks) ? prog.failedTasks.length : 0;
+  const next = { ...(state.modeProgressCounts || {}) };
+  next[mode] = { active, completed, failed, total: active + completed + failed };
+  state.modeProgressCounts = next;
+  try { localStorage.setItem(MODE_COUNTS_STORAGE_KEY, JSON.stringify(next)); } catch {}
 }
 
 export function saveSettingsNow() {
@@ -246,10 +296,16 @@ export function mergeScreenSyncState(patch) {
         ? patch.ocrLanguages.split(/[,\s;]+/).filter(Boolean)
         : []))
     : (Array.isArray(prev.ocrLanguages) ? prev.ocrLanguages : []);
+  const nextOcrLines = patch.lastOcrLines !== undefined
+    ? (Array.isArray(patch.lastOcrLines)
+      ? patch.lastOcrLines.slice(0, 15).map((line) => String(line ?? ''))
+      : [])
+    : (Array.isArray(prev.lastOcrLines) ? prev.lastOcrLines : []);
   state.screenSync = {
     ...prev,
     ...patch,
     ocrLanguages: nextLangs,
+    lastOcrLines: nextOcrLines,
     lastStats: nextStats,
   };
   return state.screenSync;
@@ -402,10 +458,34 @@ export function setTaskStatus(taskId, status) {
   p.activeTasks = p.activeTasks.filter((x) => x !== taskId);
   p.completedTasks = p.completedTasks.filter((x) => x !== taskId);
   p.failedTasks = p.failedTasks.filter((x) => x !== taskId);
-  if (status === 'active') p.activeTasks.push(taskId);
-  else if (status === 'complete') p.completedTasks.push(taskId);
-  else if (status === 'failed') p.failedTasks.push(taskId);
+  if (status === 'active') {
+    p.activeTasks.push(taskId);
+    p.deferredTasks = (p.deferredTasks || []).filter((x) => x !== taskId);
+  } else if (status === 'complete') {
+    p.completedTasks.push(taskId);
+    p.deferredTasks = (p.deferredTasks || []).filter((x) => x !== taskId);
+  } else if (status === 'failed') {
+    p.failedTasks.push(taskId);
+  }
   scheduleSaveProgress();
+}
+
+export function isTaskDeferred(taskId) {
+  return Array.isArray(state.progress.deferredTasks) && state.progress.deferredTasks.includes(taskId);
+}
+
+export function toggleTaskDeferred(taskId) {
+  if (!Array.isArray(state.progress.deferredTasks)) state.progress.deferredTasks = [];
+  const idx = state.progress.deferredTasks.indexOf(taskId);
+  let deferred = false;
+  if (idx >= 0) {
+    state.progress.deferredTasks.splice(idx, 1);
+  } else {
+    state.progress.deferredTasks.push(taskId);
+    deferred = true;
+  }
+  scheduleSaveProgress();
+  return deferred;
 }
 
 export function formatRub(val) {

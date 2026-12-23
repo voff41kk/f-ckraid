@@ -11,6 +11,7 @@ public sealed class HotkeyService : IDisposable
     public const int ID_TOGGLE_OVERLAY = 9001;
     public const int ID_TOGGLE_CLICKTHROUGH = 9002;
     public const int ID_CENTER_PLAYER = 9003;
+    public const int ID_SCREEN_SYNC = 9004;
 
     private const uint MOD_ALT = 0x0001;
     private const uint MOD_CONTROL = 0x0002;
@@ -30,6 +31,7 @@ public sealed class HotkeyService : IDisposable
     public event Action? ToggleOverlayPressed;
     public event Action? ToggleClickThroughPressed;
     public event Action? CenterPlayerPressed;
+    public event Action? ScreenSyncPressed;
 
     public List<string> Attach(Window window, HotkeyConfig? config = null)
     {
@@ -52,6 +54,7 @@ public sealed class HotkeyService : IDisposable
         TryBind(ID_TOGGLE_OVERLAY, cfg.Overlay, "F8", "Оверлей", warnings);
         TryBind(ID_TOGGLE_CLICKTHROUGH, cfg.ClickThrough, "F9", "Прокликивание", warnings);
         TryBind(ID_CENTER_PLAYER, cfg.Center, "F10", "Центр игрока", warnings);
+        TryBind(ID_SCREEN_SYNC, cfg.ScreenSync, "F6", "OCR-скан меню", warnings);
 
         return warnings;
     }
@@ -144,6 +147,7 @@ public sealed class HotkeyService : IDisposable
         try { UnregisterHotKey(_hwnd, ID_TOGGLE_OVERLAY); } catch { }
         try { UnregisterHotKey(_hwnd, ID_TOGGLE_CLICKTHROUGH); } catch { }
         try { UnregisterHotKey(_hwnd, ID_CENTER_PLAYER); } catch { }
+        try { UnregisterHotKey(_hwnd, ID_SCREEN_SYNC); } catch { }
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -166,6 +170,10 @@ public sealed class HotkeyService : IDisposable
                     break;
                 case ID_CENTER_PLAYER:
                     CenterPlayerPressed?.Invoke();
+                    handled = true;
+                    break;
+                case ID_SCREEN_SYNC:
+                    ScreenSyncPressed?.Invoke();
                     handled = true;
                     break;
             }

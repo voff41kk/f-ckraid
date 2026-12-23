@@ -315,9 +315,15 @@ public sealed class ItemOcrService
         }
     }
 
+    public const string NotEftForegroundMessage = "Окно Escape from Tarkov не активно — F7 работает только поверх игры";
+
     public async Task<(ItemCardInfo? card, string rawOcr)> CaptureAndRecognizeAsync(
         string cacheDir, string mode, ModeProgress progressSnapshot, Point cursor)
     {
+        // Privacy guard: never capture desktop apps, browsers, chats or passwords outside active EFT window
+        if (!ScreenSyncService.IsEftForegroundWindow(out _))
+            return (null, NotEftForegroundMessage);
+
         EnsureLoaded(cacheDir, mode);
         var bounds = System.Windows.Forms.Screen.FromPoint(cursor).Bounds;
 
@@ -360,6 +366,7 @@ public sealed class ItemOcrService
             .ToList();
 
         var fullNorm = Normalize(rawText);
+        var paddedFull = " " + fullNorm + " ";
         if (lines.Count == 0 && fullNorm.Length < 2) return null;
 
         CachedItem? best = null;
@@ -372,9 +379,9 @@ public sealed class ItemOcrService
                 if (it.NameNorm.Length < 2 && it.NameEnNorm.Length < 2) continue;
                 double score = 0;
 
-                if (it.NameNorm.Length >= 4 && fullNorm.Contains(it.NameNorm))
+                if (it.NameNorm.Length >= 4 && paddedFull.Contains(" " + it.NameNorm + " ", StringComparison.Ordinal))
                     score = 1.0 + Math.Min(0.4, it.NameNorm.Length * 0.01);
-                else if (it.NameEnNorm.Length >= 4 && fullNorm.Contains(it.NameEnNorm))
+                else if (it.NameEnNorm.Length >= 4 && paddedFull.Contains(" " + it.NameEnNorm + " ", StringComparison.Ordinal))
                     score = 1.0 + Math.Min(0.4, it.NameEnNorm.Length * 0.01);
                 else if (it.ShortNorm.Length >= 3 && lines.Any(l => l == it.ShortNorm))
                     score = 0.96;
@@ -512,28 +519,32 @@ public sealed class ItemOcrService
         return list;
     }
 
-    internal static async Task<List<OcrLineBox>> RecognizeLinesAsync(Bitmap bmp, bool runRu = true, bool runEn = true)
+    internal static async Task<(List<OcrLineBox> RuLines, List<OcrLineBox> EnLines)> RecognizeLinesSplitAsync(
+        Bitmap bmp, bool runRu = true, bool runEn = true)
     {
-        var output = new List<OcrLineBox>();
+        var ruLines = new List<OcrLineBox>();
+        var enLines = new List<OcrLineBox>();
         var ru = runRu ? _ruEngine : null;
         var en = runEn && _enEngine != null &&
                  !string.Equals(_enEngine.RecognizerLanguage.LanguageTag, ru?.RecognizerLanguage.LanguageTag, StringComparison.OrdinalIgnoreCase)
             ? _enEngine
             : null;
-        if (ru == null && en == null) return output;
+        if (ru == null && en == null) return (ruLines, enLines);
 
         await _ocrGate.WaitAsync().ConfigureAwait(false);
         try
         {
             using var ms = new MemoryStream();
             bmp.Save(ms, ImageFormat.Png);
-            ms.Position = 0;
+            var pngBytes = ms.ToArray();
 
             using var ras = new InMemoryRandomAccessStream();
-            using (var outStream = ras.AsStreamForWrite())
+            using (var writer = new Windows.Storage.Streams.DataWriter(ras.GetOutputStreamAt(0)))
             {
-                await ms.CopyToAsync(outStream).ConfigureAwait(false);
-                await outStream.FlushAsync().ConfigureAwait(false);
+                writer.WriteBytes(pngBytes);
+                await writer.StoreAsync().AsTask().ConfigureAwait(false);
+                await writer.FlushAsync().AsTask().ConfigureAwait(false);
+                writer.DetachStream();
             }
             ras.Seek(0);
 
@@ -543,19 +554,30 @@ public sealed class ItemOcrService
             if (ru != null)
             {
                 var r1 = await ru.RecognizeAsync(softBmp);
-                output.AddRange(ExtractLines(r1));
+                ruLines.AddRange(ExtractLines(r1));
             }
             if (en != null)
             {
                 var r2 = await en.RecognizeAsync(softBmp);
-                output.AddRange(ExtractLines(r2));
+                enLines.AddRange(ExtractLines(r2));
             }
         }
         finally
         {
             _ocrGate.Release();
         }
-        return output;
+        return (ruLines, enLines);
+    }
+
+    internal static async Task<List<OcrLineBox>> RecognizeLinesAsync(Bitmap bmp, bool runRu = true, bool runEn = true)
+    {
+        var (ru, en) = await RecognizeLinesSplitAsync(bmp, runRu, runEn).ConfigureAwait(false);
+        if (en.Count == 0) return ru;
+        if (ru.Count == 0) return en;
+        var combined = new List<OcrLineBox>(ru.Count + en.Count);
+        combined.AddRange(ru);
+        combined.AddRange(en);
+        return combined;
     }
 
     private static async Task<string> RunOcrAsync(Bitmap bmp)
@@ -573,11 +595,14 @@ public sealed class ItemOcrService
         return clean;
     }
 
+    private static string NormalizeAmmoOcrToken(string tok) =>
+        Regex.Replace(tok, @"(?<=\da)[li](?=$)", "1");
+
     private static double TokenSimilarity(string a, string b)
     {
         if (a == b) return 1.0;
-        var ta = a.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        var tb = b.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var ta = a.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(NormalizeAmmoOcrToken).ToArray();
+        var tb = b.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(NormalizeAmmoOcrToken).ToArray();
         if (ta.Length == 0 || tb.Length == 0) return 0;
 
         int hits = 0;

@@ -7,6 +7,9 @@ import {
   mergeScreenSyncState,
   normalizeProgress,
   loadSquadLocal,
+  loadModeProgressCounts,
+  mergeModeProgressCounts,
+  recordModeProgressCount,
   saveSettingsNow,
   applyCustomBgPalette,
   syncMapPrefsFromSettings,
@@ -44,6 +47,8 @@ import {
   renderSettings,
   updateScreenSyncPillInPlace,
   updateScreenSyncSettingsInPlace,
+  updateScreenSyncPreviewInPlace,
+  submitScreenSyncImageFile,
   clearScreenSyncCountdown,
 } from './views.js';
 import { renderAmmo, updatePriceHistoryModal } from './ammo.js';
@@ -554,7 +559,8 @@ async function handleHostMessage(msg) {
   switch (msg.type) {
     case 'init': {
       state.appVersion = msg.version || state.appVersion;
-      state.settings = { ...state.settings, ...(msg.settings || {}) };
+      const mergedHotkeys = { ...(state.settings.hotkeys || {}), ...(msg.settings?.hotkeys || {}) };
+      state.settings = { ...state.settings, ...(msg.settings || {}), hotkeys: mergedHotkeys };
       syncMapPrefsFromSettings();
       state.watchers = { ...state.watchers, ...(msg.watchers || {}) };
       state.squadLive = { ...state.squadLive, ...(msg.squad || {}) };
@@ -562,6 +568,10 @@ async function handleHostMessage(msg) {
       if (msg.screenSync) mergeScreenSyncState(msg.screenSync);
       else if (!isOverlayMode) postHost('getScreenSyncState', {});
       state.progress = normalizeProgress(msg.progress);
+      if (msg.modeCounts || msg.modeProgressCounts || msg.otherModes) {
+        mergeModeProgressCounts(msg.modeCounts || msg.modeProgressCounts || msg.otherModes);
+      }
+      recordModeProgressCount(state.settings.gameMode, state.progress);
       state.selectedMap = state.settings.lastMap || 'customs';
       document.documentElement.setAttribute('data-theme', state.settings.theme || 'olive');
       applyCustomBgPalette(state.settings.customBgColor || '');
@@ -678,6 +688,7 @@ async function handleHostMessage(msg) {
     }
 
     case 'progressUpdated': {
+      if (msg.data) recordModeProgressCount(msg.mode, normalizeProgress(msg.data));
       if (msg.mode === state.settings.gameMode) {
         state.progress = normalizeProgress(msg.data);
         updateBadges();
@@ -760,16 +771,21 @@ async function handleHostMessage(msg) {
     case 'squadMsg': {
       try {
         const d = JSON.parse(msg.raw);
-        if (!d || d.peerId === state.squadLive.peerId) return;
+        if (!d || typeof d !== 'object' || typeof d.peerId !== 'string' || !d.peerId ||
+            d.peerId === '__proto__' || d.peerId === 'constructor' || d.peerId === 'prototype' ||
+            d.peerId === state.squadLive.peerId) return;
         const now = Date.now();
         if (d.kind === 'pos') {
-          state.squadPeers[d.peerId] = { ...(state.squadPeers[d.peerId] || {}), ...d, ts: now };
+          const px = Number(d.x);
+          const pz = Number(d.z);
+          if (!Number.isFinite(px) || !Number.isFinite(pz)) return;
+          state.squadPeers[d.peerId] = { ...(state.squadPeers[d.peerId] || {}), ...d, x: px, z: pz, ts: now };
           updateBadges();
           if (state.view === 'maps') renderSquadLayer();
           if (isOverlayMode) renderOverlaySquadLayer();
         } else if (d.kind === 'quests' || d.kind === 'hello') {
           const isNew = !state.squadPeers[d.peerId];
-          state.squadPeers[d.peerId] = { ...(state.squadPeers[d.peerId] || {}), nickname: d.nickname, activeTasks: d.activeTasks || [], ts: now };
+          state.squadPeers[d.peerId] = { ...(state.squadPeers[d.peerId] || {}), nickname: d.nickname, activeTasks: Array.isArray(d.activeTasks) ? d.activeTasks : [], ts: now };
           if (isNew) {
             toast(`${d.nickname || 'Боец'} в отряде!`, 'ok', 2200);
             if (d.kind === 'hello') postHost('squadHelloReply');
@@ -849,18 +865,25 @@ async function handleHostMessage(msg) {
 
     case 'settingsUpdated': {
       const prevLvl = Number(state.settings.playerLevel || 1);
-      state.settings = { ...state.settings, ...(msg.data || {}) };
+      const prevFaction = String(state.settings.pmcFaction || '');
+      const mergedHotkeys = { ...(state.settings.hotkeys || {}), ...(msg.data?.hotkeys || {}) };
+      state.settings = { ...state.settings, ...(msg.data || {}), hotkeys: mergedHotkeys };
       const lvlChanged = Number(state.settings.playerLevel || 1) !== prevLvl;
+      const factionChanged = String(state.settings.pmcFaction || '') !== prevFaction;
       syncMapPrefsFromSettings();
       document.documentElement.setAttribute('data-theme', state.settings.theme || 'olive');
       applyCustomBgPalette(state.settings.customBgColor || '');
       applyMascotsUI();
       if (lvlChanged) updateBadges();
+      updateScreenSyncPillInPlace();
       if (state.view === 'settings') {
-        renderSettings(document.getElementById('view-container'));
-      } else if (lvlChanged && (state.view === 'overview' || state.view === 'quests')) {
         const ae = document.activeElement;
-        const typing = ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA');
+        const interacting = ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT');
+        if (interacting) updateScreenSyncSettingsInPlace();
+        else renderSettings(document.getElementById('view-container'));
+      } else if ((lvlChanged || factionChanged) && (state.view === 'overview' || state.view === 'quests')) {
+        const ae = document.activeElement;
+        const typing = ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT');
         if (!typing) renderCurrentView();
       }
       break;
@@ -883,6 +906,62 @@ async function handleHostMessage(msg) {
       updateScreenSyncPillInPlace();
       if (state.view === 'settings') {
         updateScreenSyncSettingsInPlace();
+      }
+      break;
+    }
+
+    case 'screenSyncPreview': {
+      if (isOverlayMode) break;
+      const p = msg.data && typeof msg.data === 'object' ? msg.data : msg;
+      const suggestions = Array.isArray(p.suggestions)
+        ? p.suggestions.filter((s) => s && typeof s === 'object' && s.taskId)
+        : [];
+      const rawLines = Array.isArray(p.rawLines)
+        ? p.rawLines.slice(0, 15).map((l) => String(l ?? ''))
+        : [];
+      const detLvl = Number(p.detectedLevel || 0) || 0;
+      state.screenSyncPreview = {
+        screen: String(p.screen || ''),
+        detectedLevel: detLvl,
+        suggestions,
+        rawLines,
+        message: String(p.message || ''),
+      };
+      if (rawLines.length > 0) {
+        mergeScreenSyncState({
+          lastOcrLines: rawLines,
+          lastScreen: String(p.screen || state.screenSync?.lastScreen || ''),
+        });
+      }
+      const curLvl = Number(state.settings.playerLevel || 1);
+      const hasLvlChange = detLvl >= 1 && detLvl <= 79 && detLvl !== curLvl;
+      if (suggestions.length > 0 || hasLvlChange) {
+        playRadioPing(780);
+      }
+      updateScreenSyncPillInPlace();
+      if (state.view === 'overview' || state.view === 'quests') {
+        updateScreenSyncPreviewInPlace(navTo);
+      } else {
+        if (state.view === 'settings') updateScreenSyncSettingsInPlace();
+        if (suggestions.length > 0) {
+          toastAction(
+            `Найдены квесты с экрана: ${suggestions.length}`,
+            'ok',
+            7500,
+            'Открыть',
+            () => navTo('quests'),
+          );
+        } else if (hasLvlChange) {
+          toastAction(
+            `Обнаружен уровень ЧВК: ${detLvl}`,
+            'ok',
+            7500,
+            'Открыть',
+            () => navTo('quests'),
+          );
+        } else if (p.message) {
+          toast(p.message, 'info', 3400);
+        }
       }
       break;
     }
@@ -948,6 +1027,9 @@ async function handleHostMessage(msg) {
     case 'screenSyncManualResult': {
       if (isOverlayMode) break;
       clearScreenSyncCountdown();
+      if (Array.isArray(msg.rawLines)) {
+        mergeScreenSyncState({ lastOcrLines: msg.rawLines });
+      }
       toast(
         msg.message || (msg.ok ? 'Экран просканирован' : 'Не удалось просканировать'),
         msg.ok ? 'ok' : (msg.blackFrame ? 'warn' : 'info'),
@@ -955,19 +1037,21 @@ async function handleHostMessage(msg) {
       );
       if (msg.blackFrame) {
         mergeScreenSyncState({ blackFrameWarning: true, status: 'black_frame' });
-        updateScreenSyncPillInPlace();
-        if (state.view === 'settings') updateScreenSyncSettingsInPlace();
       } else if (msg.ok && state.screenSync?.blackFrameWarning) {
         mergeScreenSyncState({ blackFrameWarning: false });
-        updateScreenSyncPillInPlace();
-        if (state.view === 'settings') updateScreenSyncSettingsInPlace();
       }
+      updateScreenSyncPillInPlace();
+      if (state.view === 'settings') updateScreenSyncSettingsInPlace();
       break;
     }
 
     case 'modeChanged': {
       state.settings.gameMode = msg.mode;
       state.progress = normalizeProgress(msg.progress);
+      if (msg.modeCounts || msg.modeProgressCounts || msg.otherModes) {
+        mergeModeProgressCounts(msg.modeCounts || msg.modeProgressCounts || msg.otherModes);
+      }
+      recordModeProgressCount(msg.mode, state.progress);
       if (isOverlayMode) {
         if (msg.hasCache) {
           await loadModeCache(msg.mode);
@@ -1111,7 +1195,7 @@ let bugCatLabel = 'Баг';
 function buildBugDiagnosticsText() {
   const d = lastDiagnostics;
   const lines = [
-    `Версия: v${d?.version || state.appVersion || '0.3.1'}`,
+    `Версия: v${d?.version || state.appVersion || '0.5.0'}`,
     `Режим: ${d?.mode || state.settings.gameMode}`,
     `Вкладка: ${state.view} | Карта: ${state.selectedMap || '-'}`,
     `ОС: ${d?.os || 'Windows'}`,
@@ -1194,6 +1278,7 @@ async function bootstrap() {
   }
 
   loadSquadLocal();
+  loadModeProgressCounts();
   await loadMapsMeta();
   initBossCursorTracker();
 
@@ -1330,6 +1415,24 @@ async function bootstrap() {
   window.addEventListener('raidcmd:openUpdate', openUpdateModal);
   window.addEventListener('raidcmd:installUpdate', startUpdateInstall);
   window.addEventListener('raidcmd:openBugReport', openBugModal);
+  window.addEventListener('raidcmd:nav', (e) => {
+    if (typeof e.detail === 'string' && e.detail) navTo(e.detail);
+  });
+  window.addEventListener('paste', (e) => {
+    if (isOverlayMode) return;
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    let imageFile = null;
+    for (const item of items) {
+      if (item.kind === 'file' && String(item.type || '').startsWith('image/')) {
+        imageFile = item.getAsFile();
+        if (imageFile) break;
+      }
+    }
+    if (!imageFile) return;
+    e.preventDefault();
+    submitScreenSyncImageFile(imageFile);
+  });
 
   startBackgroundTickers();
   postHost('ready');

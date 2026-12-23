@@ -39,7 +39,7 @@
             </Border>
             <TextBlock Text="F*CK RAID" Foreground="#EDF2ED" FontWeight="Bold" FontSize="13"
                        FontFamily="Bahnschrift" VerticalAlignment="Center" />
-            <TextBlock Text="  ·  F7–F10 · Ctrl+K" Foreground="#97A49A" FontSize="10"
+            <TextBlock Text="  ·  F6–F10 · Ctrl+K" Foreground="#97A49A" FontSize="10"
                        FontFamily="Consolas" VerticalAlignment="Center" />
           </StackPanel>
 

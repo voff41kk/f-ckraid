@@ -75,12 +75,22 @@ export function getMapMeta(normName) {
 
 export function getTasksForMap(mapId, filter = 'active') {
   const mapObj = state.mapsById[mapId];
+  const pf = String(state.settings.pmcFaction || '').toUpperCase();
+  const completedSet = new Set(state.progress.completedTasks || []);
+  const failedSet = new Set(state.progress.failedTasks || []);
+  const deferredSet = new Set(state.progress.deferredTasks || []);
   const tasks = Object.values(state.tasksById).filter((t) => {
     const matchMap = t.map === mapId || (Array.isArray(t.maps) && t.maps.includes(mapId)) ||
       (mapObj && mapObj.normalizedName === 'ground-zero' && t.maps?.some((id) => state.mapsById[id]?.normalizedName?.startsWith('ground-zero')));
     if (!matchMap) return false;
+    const tf = String(t.faction || '').toUpperCase();
+    if ((pf === 'USEC' || pf === 'BEAR') && tf && tf !== 'ANY' && tf !== pf) return false;
     if (filter === 'active') return state.progress.activeTasks.includes(t.id);
-    if (filter === 'kappa') return t.kappa && !state.progress.completedTasks.includes(t.id);
+    if (filter === 'kappa') return t.kappa && !completedSet.has(t.id) && !failedSet.has(t.id);
+    if (filter === 'all') {
+      if (completedSet.has(t.id) || failedSet.has(t.id) || deferredSet.has(t.id)) return false;
+      return true;
+    }
     return true;
   });
   return tasks.sort((a, b) => a.minLvl - b.minLvl || a.name.localeCompare(b.name, 'ru'));
@@ -234,7 +244,6 @@ export function renderMapWorkspace(container) {
             <button class="map-chip" id="btn-map-style" title="Переключить спутник / векторная схема">Спутник</button>
             <button class="map-chip" id="btn-ruler" title="Линейка для замера дистанции (в метрах)">Линейка</button>
             <button class="map-chip" id="btn-center-player" title="Центрировать на последней позиции (F10)">Я на карте</button>
-            <button class="map-chip" id="btn-test-pos" title="Показать тестовую метку игрока">Тест</button>
             <button class="map-chip" id="btn-toggle-overlay-map" title="Открыть мини-карту поверх игры (F8)">Оверлей</button>
           </div>
         </div>
@@ -257,7 +266,7 @@ export function renderMapWorkspace(container) {
         <div class="map-quests-filter" id="mq-filter">
           <button data-f="active" class="${state.mapQuestFilter === 'active' ? 'active' : ''}">Активные</button>
           <button data-f="kappa" class="${state.mapQuestFilter === 'kappa' ? 'active' : ''}">Каппа</button>
-          <button data-f="all" class="${state.mapQuestFilter === 'all' ? 'active' : ''}">Все</button>
+          <button data-f="all" class="${state.mapQuestFilter === 'all' ? 'active' : ''}">Доступные</button>
         </div>
         <div class="map-quests-scroll" id="map-quests-list"></div>
       </aside>
@@ -324,14 +333,6 @@ export function renderMapWorkspace(container) {
   });
 
   document.getElementById('btn-center-player').addEventListener('click', centerOnPlayer);
-  document.getElementById('btn-test-pos').addEventListener('click', () => {
-    if (!currentMeta?.bounds) return;
-    const [b1, b2] = currentMeta.bounds;
-    const cx = (b1[0] + b2[0]) / 2;
-    const cz = (b1[1] + b2[1]) / 2;
-    const sample = `2026-12-23[01-45]_${cx.toFixed(1)}, 2.5, ${cz.toFixed(1)}_0.0, 0.3827, 0.0, 0.9239_1.0.0 (0).png`;
-    postHost('testPosition', { sample });
-  });
   document.getElementById('btn-toggle-overlay-map').addEventListener('click', () => postHost('toggleOverlay'));
 
   loadSelectedMap();
@@ -1515,11 +1516,28 @@ export function renderQuestsSidebar() {
   if (badge) badge.textContent = String(tasks.length);
 
   if (tasks.length === 0) {
+    const openCount = getTasksForMap(currentMapObj.id, 'all').length;
+    const isEmptyActive = state.mapQuestFilter === 'active';
     list.innerHTML = `<div class="empty-state" style="padding:20px 10px">
-      <p style="font-size:12px">${state.mapQuestFilter === 'active'
-        ? 'На этой карте нет отмеченных активных квестов. Добавьте их в разделе «Квесты» или переключите фильтр на «Все».'
-        : 'Квестов не найдено.'}</p>
+      <p style="font-size:12px">${isEmptyActive
+        ? (state.progress.activeTasks.length === 0
+          ? 'У вас пока 0 активных квестов — отметьте свои задания или откройте доступные на этой карте.'
+          : 'На этой карте нет ваших активных квестов.')
+        : 'Открытых квестов на этой карте не найдено.'}</p>
+      <div class="mq-empty-actions">
+        ${isEmptyActive && openCount > 0 ? `<button type="button" class="btn sm primary" id="mq-empty-show-all">Показать доступные (${openCount})</button>` : ''}
+        <button type="button" class="btn sm" id="mq-empty-go-quests">Мои квесты</button>
+      </div>
     </div>`;
+    list.querySelector('#mq-empty-show-all')?.addEventListener('click', () => {
+      state.mapQuestFilter = 'all';
+      document.querySelectorAll('#mq-filter button').forEach((b) => b.classList.toggle('active', b.dataset.f === 'all'));
+      renderQuestsSidebar();
+      renderOverlays();
+    });
+    list.querySelector('#mq-empty-go-quests')?.addEventListener('click', () => {
+      window.dispatchEvent(new CustomEvent('raidcmd:nav', { detail: 'quests' }));
+    });
     return;
   }
 
@@ -1666,7 +1684,7 @@ export function updatePlayerMarker(pos, panTo = true) {
 
 export function centerOnPlayer() {
   if (!state.lastPosition) {
-    toast('Сделайте скриншот в игре (PrintScreen) или нажмите «Тест»', 'warn', 2600);
+    toast('Сделайте скриншот в игре (PrintScreen) для определения позиции', 'warn', 2600);
     return;
   }
   updatePlayerMarker(state.lastPosition, true);

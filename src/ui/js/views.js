@@ -12,7 +12,10 @@
   normalizeProgress,
   postHost,
   toast,
+  toastAction,
   copyText,
+  isTaskDeferred,
+  toggleTaskDeferred,
   NEUTRAL_BG_PRESETS,
   applyCustomBgPalette,
 } from './state.js';
@@ -104,21 +107,46 @@ export function renderOverview(container, navTo) {
   const wShotOk = !!state.watchers.screenshotsExists;
   const wLogOk = !!state.watchers.logsExists;
   const baseOk = !!state.dataLoaded;
+  const showOnboard = state.progress.activeTasks.length === 0
+    && state.progress.completedTasks.length === 0
+    && !state.settings.onboardingDismissed;
+  const curLvl = Number(state.settings.playerLevel || 1);
 
   container.innerHTML = `
     <div class="page">
       <div class="page-header">
         <div>
           <h1 class="page-title">ОПЕРАТИВНЫЙ <span>ШТАБ</span></h1>
-          <div class="page-sub">Личный помощник без подписки · v${escapeHtml(state.appVersion || '0.3.0')} · Режим: <b>${modeLabel(state.settings.gameMode)}</b>${state.progress.lastSyncLogInfo ? ` · ${escapeHtml(state.progress.lastSyncLogInfo)}` : ''}</div>
+          <div class="page-sub">Личный помощник без подписки · v${escapeHtml(state.appVersion || '0.5.0')} · Режим: <b>${modeLabel(state.settings.gameMode)}</b> · Ур. <b>${curLvl}</b>${state.progress.lastSyncLogInfo ? ` · ${escapeHtml(state.progress.lastSyncLogInfo)}` : ''}</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
           ${buildScreenSyncPillHtml()}
-          <button class="btn" id="ov-scan-logs">Сканировать логи</button>
           <button class="btn" id="ov-latest-shot">Позиция из скриншота</button>
           <button class="btn primary" id="ov-open-overlay">Мини-карта (F8)</button>
         </div>
       </div>
+
+      <div id="ss-preview-mount">${buildScreenSyncPreviewHtml()}</div>
+
+      ${showOnboard ? `
+        <div class="onboard-banner" id="ov-onboard-banner">
+          <div class="onboard-banner-row">
+            <div style="flex:1;min-width:220px">
+              <div class="onboard-title">Настроить мой прогресс за 15 секунд</div>
+              <div class="onboard-sub">Выберите уровень ЧВК и подхватите активные квесты — сразу уберём всё лишнее с карт и из «Что нужно».</div>
+            </div>
+            <div class="lvl-chips" id="ov-lvl-chips">
+              ${[1, 15, 25, 42].map((lv) => `<button type="button" class="lvl-chip ${curLvl === lv ? 'active' : ''}" data-ov-lvl="${lv}">Ур. ${lv}</button>`).join('')}
+            </div>
+          </div>
+          <div class="onboard-actions">
+            <button type="button" class="btn sm primary" id="ov-ob-autosync">${state.settings.autoScreenSyncEnabled ? `Сканировать с экрана (${escapeHtml(state.settings.hotkeys?.screenSync || 'F6')})` : 'Включить авто-квесты'}</button>
+            <button type="button" class="btn sm" id="ov-ob-checklist">Отметить по торговцам</button>
+            <button type="button" class="btn sm ghost" id="ov-ob-skip" style="margin-left:auto">Пропустить</button>
+          </div>
+          ${buildOtherModeHintHtml()}
+        </div>
+      ` : buildOtherModeHintHtml()}
 
       <div class="kpi-grid">
         <div class="kpi">
@@ -219,8 +247,11 @@ export function renderOverview(container, navTo) {
                 </div>
               ` : ''}
             ` : `<div class="empty-state" style="padding:18px 8px">
-              <p>Пока нет активных квестов. Нажмите <b>«Сканировать логи»</b> или отметьте свои задания в разделе <b>«Квесты»</b> — штаб автоматически отсортирует выгоднейшие карты.</p>
-              <button class="btn sm primary" style="margin-top:12px" id="ov-goto-quests">Выбрать квесты</button>
+              <p>Пока 0 активных квестов. Включите <b>авто-квесты с экрана EFT (${escapeHtml(state.settings.hotkeys?.screenSync || 'F6')})</b> или отметьте свои задания по торговцам — штаб сам отсортирует выгоднейшие карты.</p>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:12px">
+                <button type="button" class="btn sm primary" id="ov-goto-quests">Выбрать мои квесты</button>
+                <button type="button" class="btn sm" id="ov-enable-autosync">${state.settings.autoScreenSyncEnabled ? 'Открыть настройки авто-квестов' : 'Включить авто-квесты'}</button>
+              </div>
             </div>`}
           </div>
 
@@ -234,8 +265,8 @@ export function renderOverview(container, navTo) {
               </div>
               <div class="check-row ${wLogOk ? 'ok' : ''}">
                 <span class="check-dot">${wLogOk ? '✓' : '!'}</span>
-                <span style="flex:1"><b>Папка Logs EFT</b> — автокарта и импорт квестов</span>
-                <button class="btn sm" id="ov-chk-logs">${wLogOk ? 'Скан' : 'Указать'}</button>
+                <span style="flex:1"><b>Папка Logs EFT</b> — логи ловят только новые события и автокарту</span>
+                <button class="btn sm" id="ov-chk-logs">${wLogOk ? 'Настр.' : 'Указать'}</button>
               </div>
               <div class="check-row ${baseOk ? 'ok' : ''}">
                 <span class="check-dot">${baseOk ? '✓' : '!'}</span>
@@ -251,17 +282,49 @@ export function renderOverview(container, navTo) {
   `;
 
   bindScreenSyncPill(container, navTo);
-  document.getElementById('ov-scan-logs')?.addEventListener('click', () => postHost('scanPastLogs'));
+  bindScreenSyncPreview(container, () => renderOverview(container, navTo));
+  bindOtherModeHint(container);
   document.getElementById('ov-latest-shot')?.addEventListener('click', () => postHost('readLatestScreenshot'));
   document.getElementById('ov-open-overlay')?.addEventListener('click', () => postHost('toggleOverlay'));
   document.getElementById('ov-goto-maps')?.addEventListener('click', () => navTo('maps'));
   document.getElementById('ov-goto-quests')?.addEventListener('click', () => navTo('quests'));
-  document.getElementById('ov-chk-shot')?.addEventListener('click', () => navTo('settings'));
-  document.getElementById('ov-chk-logs')?.addEventListener('click', () => {
-    if (wLogOk) postHost('scanPastLogs');
-    else navTo('settings');
+  document.getElementById('ov-enable-autosync')?.addEventListener('click', () => {
+    if (state.settings.autoScreenSyncEnabled) navTo('settings');
+    else enableScreenSyncOneClick(container);
   });
+  document.getElementById('ov-chk-shot')?.addEventListener('click', () => navTo('settings'));
+  document.getElementById('ov-chk-logs')?.addEventListener('click', () => navTo('settings'));
   document.getElementById('ov-chk-base')?.addEventListener('click', () => postHost('syncData', { mode: state.settings.gameMode }));
+
+  container.querySelectorAll('[data-ov-lvl]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const lv = Math.max(1, Math.min(79, Number(btn.dataset.ovLvl) || 1));
+      state.settings.playerLevel = lv;
+      saveSettingsNow();
+      toast(`Уровень ЧВК установлен: ${lv}`, 'ok', 1800);
+      renderOverview(container, navTo);
+    });
+  });
+  document.getElementById('ov-ob-autosync')?.addEventListener('click', () => {
+    if (state.settings.autoScreenSyncEnabled) {
+      postHost('screenSyncTrigger', { delayMs: 3000 });
+      toast('Через 3 сек просканирую открытое окно EFT (Задачи)!', 'info', 3400);
+    } else {
+      enableScreenSyncOneClick(container);
+      const b = document.getElementById('ov-ob-autosync');
+      if (b) b.textContent = `Сканировать с экрана (${state.settings.hotkeys?.screenSync || 'F6'})`;
+    }
+  });
+  document.getElementById('ov-ob-checklist')?.addEventListener('click', () => {
+    qFilterStatus = 'mine';
+    state.openQuestsChecklistOnce = true;
+    navTo('quests');
+  });
+  document.getElementById('ov-ob-skip')?.addEventListener('click', () => {
+    state.settings.onboardingDismissed = true;
+    saveSettingsNow();
+    document.getElementById('ov-onboard-banner')?.remove();
+  });
 
   document.getElementById('ov-goon-card')?.addEventListener('click', (e) => {
     const mapNorm = e.currentTarget.dataset.goonMap;
@@ -300,11 +363,18 @@ export function renderOverview(container, navTo) {
 // ---------------- 2. NEEDED ("ЧТО НУЖНО / НЕ ПРОДАВАЙ!") ----------------
 let needSearch = '';
 let needSource = 'all'; // all | quests | hideout | kappa
+let needScope = 'mine'; // mine | all
+let needScopeUserSet = false;
 let needKappaOnly = false;
 let needHideDone = false;
 
 export function renderNeeded(container) {
   container.classList.remove('map-mode');
+  const activeCount = state.progress.activeTasks.length;
+  if (!needScopeUserSet) {
+    needScope = activeCount > 0 ? 'mine' : 'all';
+  }
+  const activeSet = new Set(state.progress.activeTasks || []);
 
   const agg = {}; // itemId -> { id, total, sources: [{ kind, label, count, fir }] }
   const addNeed = (itemId, count, kind, label, fir = false) => {
@@ -315,10 +385,15 @@ export function renderNeeded(container) {
     agg[itemId].sources.push({ kind, label, count, fir });
   };
 
-  // Remaining quests (not completed, not failed)
+  // Quests: active only when scope === 'mine', otherwise all remaining
   for (const t of Object.values(state.tasksById || {})) {
     const st = getTaskStatus(t.id);
-    if (st === 'complete' || st === 'failed') continue;
+    if (needScope === 'mine') {
+      if (!activeSet.has(t.id)) continue;
+    } else {
+      if (st === 'complete' || st === 'failed') continue;
+      if (!matchesPlayerFaction(t)) continue;
+    }
     if (needKappaOnly && !t.kappa) continue;
     for (const ob of t.objs || []) {
       const isItem = ob.item || ob.items?.length;
@@ -334,7 +409,7 @@ export function renderNeeded(container) {
   }
 
   // Unbuilt hideout modules
-  if (!needKappaOnly) {
+  if (!needKappaOnly && (needScope === 'all' || needSource === 'hideout')) {
     for (const st of state.hideout || []) {
       const curLvl = state.progress.hideoutLevels?.[st.id] || 0;
       for (const lv of st.levels || []) {
@@ -347,9 +422,11 @@ export function renderNeeded(container) {
   }
 
   // Collector (Kappa)
-  for (const cid of state.meta?.collectorItems || []) {
-    if (state.progress.kappaFound?.[cid]) continue;
-    addNeed(cid, 1, 'kappa', 'Коллекционер (Каппа)', true);
+  if (needScope === 'all' || needSource === 'kappa') {
+    for (const cid of state.meta?.collectorItems || []) {
+      if (state.progress.kappaFound?.[cid]) continue;
+      addNeed(cid, 1, 'kappa', 'Коллекционер (Каппа)', true);
+    }
   }
 
   container.innerHTML = `
@@ -357,13 +434,19 @@ export function renderNeeded(container) {
       <div class="page-header">
         <div>
           <h1 class="page-title">ЧТО НУЖНО · <span>НЕ ПРОДАВАЙ!</span></h1>
-          <div class="page-sub">Единый список предметов для оставшихся квестов, непостроенного Убежища и Коллекционера</div>
+          <div class="page-sub">${needScope === 'mine' ? `Предметы только для ваших активных квестов (${activeCount})` : 'Единый список предметов для оставшихся квестов, непостроенного Убежища и Коллекционера'}</div>
         </div>
-        <div class="pill-tabs" id="nd-tabs">
-          <button class="pill-tab ${needSource === 'all' ? 'active' : ''}" data-ns="all">Все</button>
-          <button class="pill-tab ${needSource === 'quests' ? 'active' : ''}" data-ns="quests">Квесты</button>
-          <button class="pill-tab ${needSource === 'hideout' ? 'active' : ''}" data-ns="hideout">Убежище</button>
-          <button class="pill-tab ${needSource === 'kappa' ? 'active' : ''}" data-ns="kappa">Каппа</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <div class="pill-tabs need-scope-tabs" id="nd-scope-tabs">
+            <button class="pill-tab ${needScope === 'mine' ? 'active' : ''}" data-nscope="mine">Только мои активные (${activeCount})</button>
+            <button class="pill-tab ${needScope === 'all' ? 'active' : ''}" data-nscope="all">Все будущие</button>
+          </div>
+          <div class="pill-tabs" id="nd-tabs">
+            <button class="pill-tab ${needSource === 'all' ? 'active' : ''}" data-ns="all">Все</button>
+            <button class="pill-tab ${needSource === 'quests' ? 'active' : ''}" data-ns="quests">Квесты</button>
+            <button class="pill-tab ${needSource === 'hideout' ? 'active' : ''}" data-ns="hideout">Убежище</button>
+            <button class="pill-tab ${needSource === 'kappa' ? 'active' : ''}" data-ns="kappa">Каппа</button>
+          </div>
         </div>
       </div>
 
@@ -448,7 +531,7 @@ export function renderNeeded(container) {
           <td style="max-width:340px"><div style="display:flex;flex-wrap:wrap;gap:4px">${srcHtml}${extra}</div></td>
           <td class="mono">${formatRub(it.p || it.t)}</td>
         </tr>`;
-    }).join('') || `<tr><td colspan="5" class="empty-state">Всё собрано или база не загружена</td></tr>`;
+    }).join('') || `<tr><td colspan="5" class="empty-state">${needScope === 'mine' && activeCount === 0 ? 'Пока 0 активных квестов — отметьте свои задания в разделе «Квесты» или переключитесь на «Все будущие».' : 'Всё собрано или база не загружена'}</td></tr>`;
 
     tbody.querySelectorAll('[data-nd-inc]').forEach((b) => {
       b.addEventListener('click', () => {
@@ -468,11 +551,17 @@ export function renderNeeded(container) {
     });
   };
 
+  container.querySelectorAll('#nd-scope-tabs button').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      needScope = btn.dataset.nscope || 'mine';
+      needScopeUserSet = true;
+      renderNeeded(container);
+    });
+  });
   container.querySelectorAll('#nd-tabs button').forEach((btn) => {
     btn.addEventListener('click', () => {
       needSource = btn.dataset.ns;
-      container.querySelectorAll('#nd-tabs button').forEach((b) => b.classList.toggle('active', b === btn));
-      paint();
+      renderNeeded(container);
     });
   });
   document.getElementById('nd-search')?.addEventListener('input', (e) => { needSearch = e.target.value; paint(); });
@@ -483,22 +572,256 @@ export function renderNeeded(container) {
 
 // ---------------- 3. QUESTS + ACHIEVEMENTS/PRESTIGE + SEASON PERKS ----------------
 let qSubView = 'quests'; // quests | extras | season
-let qFilterStatus = 'all'; // all | available | active | none | complete | kappa
+let qFilterStatus = 'mine'; // mine | available | kappa | complete | all
 let qFilterTrader = '';
 let qFilterMap = '';
 let qSearch = '';
+let qShowDeferred = false;
+let qStarterOpenChecklist = false;
+let qStarterTrader = '';
+let qStarterSearch = '';
+const qStarterPicked = new Set();
 
 function getTaskPrereqs(task) {
-  const raw = task?.req || task?.pre || task?.prev || task?.taskRequirements || [];
+  const raw = task?.reqs || task?.req || task?.pre || task?.prev || task?.taskRequirements || [];
   if (!Array.isArray(raw)) return [];
-  return raw.map((x) => (typeof x === 'string' ? x : (x?.task?.id || x?.id || ''))).filter(Boolean);
+  return raw.map((x) => (typeof x === 'string' ? x : (x?.task?.id || x?.task || x?.id || ''))).filter(Boolean);
+}
+
+function getCompleteOnlyPrereqs(task) {
+  if (task && Array.isArray(task.reqDetails)) {
+    const out = [];
+    for (const d of task.reqDetails) {
+      if (!d || typeof d !== 'object') continue;
+      const tid = typeof d.task === 'string' ? d.task : (d.task?.id || d.id || '');
+      if (!tid) continue;
+      const sts = Array.isArray(d.status)
+        ? d.status.map((s) => String(s || '').toLowerCase())
+        : (typeof d.status === 'string' ? [d.status.toLowerCase()] : []);
+      if (sts.includes('complete') && !sts.includes('failed')) {
+        out.push(tid);
+      }
+    }
+    return [...new Set(out)];
+  }
+  return [...new Set(getTaskPrereqs(task))];
+}
+
+function matchesPlayerFaction(task) {
+  const pf = String(state.settings.pmcFaction || '').toUpperCase();
+  if (pf !== 'USEC' && pf !== 'BEAR') return true;
+  const tf = String(task?.faction || '').toUpperCase();
+  if (!tf || tf === 'ANY') return true;
+  return tf === pf;
+}
+
+function formatOpRu(op) {
+  const s = String(op || '>=').trim();
+  if (s === '>=') return '≥';
+  if (s === '<=') return '≤';
+  if (s === '==' || s === '=') return '=';
+  return s;
+}
+
+function getTaskUnlockHint(task) {
+  const otherBadges = [];
+  const trBadges = [];
+  let hasDialogue = false;
+  let hasGlobalVar = false;
+
+  if (Array.isArray(task?.otherReq)) {
+    for (const r of task.otherReq) {
+      if (!r || typeof r !== 'object') continue;
+      const type = String(r.type || '');
+      if (type === 'globalVariable') {
+        hasGlobalVar = true;
+        const hasVal = r.val !== undefined && r.val !== null && r.val !== '';
+        const opSym = formatOpRu(r.op || '>=');
+        const label = hasVal ? `нужно ${opSym}${r.val} кв.` : 'скрытое условие';
+        const title = r.varId ? `Условие EFT: ${r.varId}` : 'Требуется выполнить предыдущие задания/условие';
+        otherBadges.push({ text: label, kind: 'var', title });
+      } else if (type === 'dialogue') {
+        hasDialogue = true;
+        const trNames = Array.isArray(r.traders)
+          ? r.traders.map((tid) => state.tradersById[tid]?.name || tid).filter(Boolean).join(', ')
+          : '';
+        otherBadges.push({
+          text: 'диалог',
+          kind: 'dialogue',
+          title: trNames ? `Открывается диалогом (${trNames})` : 'Открывается диалогом с торговцем',
+        });
+      }
+    }
+  }
+
+  if (Array.isArray(task?.trReq)) {
+    for (const r of task.trReq) {
+      if (!r || typeof r !== 'object') continue;
+      const trName = state.tradersById[r.trader]?.name || '';
+      const rType = String(r.type || '').toLowerCase();
+      const opSym = formatOpRu(r.op || '>=');
+      if (rType === 'reputation') {
+        const val = r.val ?? r.level ?? 0;
+        const txt = `Реп. ${opSym} ${val}`;
+        trBadges.push({
+          text: trName ? `${trName}: ${txt}` : txt,
+          kind: 'tr',
+          title: `Требуется репутация ${trName || 'торговца'} ${opSym} ${val}`,
+        });
+      } else if (rType === 'level' || r.level !== undefined) {
+        const lv = r.level ?? r.val ?? 1;
+        const txt = (!r.op || r.op === '>=') ? `ЛЛ ${lv}` : `ЛЛ ${opSym} ${lv}`;
+        trBadges.push({
+          text: trName ? `${trName} ${txt}` : txt,
+          kind: 'tr',
+          title: `Требуется уровень доверия ${trName || 'торговца'} ${opSym} ${lv}`,
+        });
+      }
+    }
+  }
+
+  return {
+    otherBadges,
+    trBadges,
+    badges: [...otherBadges, ...trBadges],
+    hasDialogue,
+    hasGlobalVar,
+    hasOther: otherBadges.length > 0,
+  };
+}
+
+function areTaskReqsMet(task, completedSet, activeSet, failedSet) {
+  if (task && Array.isArray(task.reqDetails) && task.reqDetails.length > 0) {
+    for (const d of task.reqDetails) {
+      if (!d || typeof d !== 'object') continue;
+      const pid = typeof d.task === 'string' ? d.task : (d.task?.id || d.id || '');
+      if (!pid || !state.tasksById[pid]) continue;
+      const sts = Array.isArray(d.status)
+        ? d.status.map((s) => String(s || '').toLowerCase())
+        : (typeof d.status === 'string' ? [d.status.toLowerCase()] : []);
+      if (sts.length === 0) {
+        if (!completedSet.has(pid)) return false;
+        continue;
+      }
+      const ok = sts.some((s) => (
+        (s === 'complete' && completedSet.has(pid))
+        || (s === 'active' && activeSet.has(pid))
+        || (s === 'failed' && failedSet.has(pid))
+      ));
+      if (!ok) return false;
+    }
+    return true;
+  }
+  const prereqs = getTaskPrereqs(task);
+  return !prereqs.some((pid) => state.tasksById[pid] && !completedSet.has(pid));
+}
+
+function getAvailableSortTier(task) {
+  const hint = getTaskUnlockHint(task);
+  if (hint.hasGlobalVar) return 3;
+  if (hint.hasDialogue) return 2;
+  if ((task.minLvl || 0) <= 0) return 1;
+  return 0;
+}
+
+function collectUncompletedCompleteOnlyAncestors(taskId) {
+  const visited = new Set([taskId]);
+  const queue = [taskId];
+  const missing = [];
+  const completedSet = new Set(state.progress.completedTasks || []);
+  while (queue.length > 0) {
+    const curId = queue.shift();
+    const cur = state.tasksById[curId];
+    if (!cur) continue;
+    for (const pid of getCompleteOnlyPrereqs(cur)) {
+      if (visited.has(pid)) continue;
+      visited.add(pid);
+      if (!state.tasksById[pid]) continue;
+      if (!completedSet.has(pid)) missing.push(pid);
+      queue.push(pid);
+    }
+  }
+  return missing;
+}
+
+function snapshotProgressTasks() {
+  return {
+    activeTasks: [...(state.progress.activeTasks || [])],
+    completedTasks: [...(state.progress.completedTasks || [])],
+    failedTasks: [...(state.progress.failedTasks || [])],
+    deferredTasks: [...(state.progress.deferredTasks || [])],
+  };
+}
+
+function restoreProgressTasks(snap) {
+  if (!snap) return;
+  state.progress.activeTasks = [...snap.activeTasks];
+  state.progress.completedTasks = [...snap.completedTasks];
+  state.progress.failedTasks = [...snap.failedTasks];
+  state.progress.deferredTasks = [...snap.deferredTasks];
+  scheduleSaveProgress();
+  window.dispatchEvent(new CustomEvent('raidcmd:badges'));
+}
+
+function countAvailableTasks() {
+  const myLvl = Number(state.settings.playerLevel || 1);
+  const completedSet = new Set(state.progress.completedTasks || []);
+  const activeSet = new Set(state.progress.activeTasks || []);
+  const failedSet = new Set(state.progress.failedTasks || []);
+  const deferredSet = new Set(state.progress.deferredTasks || []);
+  let avail = 0;
+  for (const t of Object.values(state.tasksById || {})) {
+    if (getTaskStatus(t.id) !== 'none') continue;
+    if (deferredSet.has(t.id)) continue;
+    if (!matchesPlayerFaction(t)) continue;
+    if ((t.minLvl || 0) > myLvl) continue;
+    if (!areTaskReqsMet(t, completedSet, activeSet, failedSet)) continue;
+    avail++;
+  }
+  return avail;
+}
+
+function buildOtherModeHintHtml() {
+  const curMode = state.settings.gameMode || 'regular';
+  const curTotal = (state.progress.activeTasks?.length || 0) + (state.progress.completedTasks?.length || 0);
+  if (curTotal > 0) return '';
+  const counts = state.modeProgressCounts || {};
+  const other = Object.entries(counts)
+    .filter(([m, c]) => m !== curMode && c && ((Number(c.active) || 0) + (Number(c.completed) || 0) > 0))
+    .sort((a, b) => ((Number(b[1].active) || 0) + (Number(b[1].completed) || 0)) - ((Number(a[1].active) || 0) + (Number(a[1].completed) || 0)))[0];
+  if (!other) return '';
+  const [m, c] = other;
+  const act = Number(c.active) || 0;
+  const done = Number(c.completed) || 0;
+  return `
+    <div class="qs-mode-hint">
+      <span>В режиме <b>${escapeHtml(modeLabel(m))}</b> уже есть сохранённый прогресс (${act} акт. / ${done} вып.).</span>
+      <button type="button" class="btn sm" data-switch-mode="${escapeHtml(m)}">Переключить →</button>
+    </div>
+  `;
+}
+
+function bindOtherModeHint(container) {
+  container.querySelectorAll('[data-switch-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const targetMode = btn.dataset.switchMode;
+      if (targetMode) postHost('setMode', { mode: targetMode });
+    });
+  });
 }
 
 export function renderQuests(container, navTo) {
   container.classList.remove('map-mode');
+  if (state.openQuestsChecklistOnce) {
+    state.openQuestsChecklistOnce = false;
+    qFilterStatus = 'mine';
+    qStarterOpenChecklist = true;
+  }
   const traders = Object.values(state.tradersById).sort((a, b) => a.name.localeCompare(b.name, 'ru'));
   const maps = getPlayableMaps();
   const hasSeason = !!state.season || state.settings.gameMode === 'pvp-season';
+  const totalTasks = Object.keys(state.tasksById || {}).length;
+  const curFaction = String(state.settings.pmcFaction || '').toUpperCase();
 
   // Build reverse chain map (prev -> next[])
   const nextByTask = {};
@@ -514,7 +837,7 @@ export function renderQuests(container, navTo) {
       <div class="page-header">
         <div>
           <h1 class="page-title">КВЕСТЫ <span>И ПРОГРЕСС</span></h1>
-          <div class="page-sub">Активных: <b>${state.progress.activeTasks.length}</b> · Выполнено: <b>${state.progress.completedTasks.length}</b> · <label class="q-lvl-inline" title="Уровень ЧВК — сразу фильтрует вкладку «Доступны сейчас»"><span>Ур. ЧВК:</span><input class="input mono q-lvl-input" id="q-player-level" type="number" min="1" max="79" value="${Number(state.settings.playerLevel || 1)}" /></label> · Всего: ${Object.keys(state.tasksById).length}</div>
+          <div class="page-sub">Активных: <b id="q-sub-active">${state.progress.activeTasks.length}</b> · Выполнено: <b id="q-sub-done">${state.progress.completedTasks.length}</b> · <label class="q-lvl-inline" title="Уровень ЧВК — сразу фильтрует вкладку «Доступные»"><span>Ур. ЧВК:</span><input class="input mono q-lvl-input" id="q-player-level" type="number" min="1" max="79" value="${Number(state.settings.playerLevel || 1)}" /></label> · <select class="select q-faction-select" id="q-faction" title="Фракция ЧВК (скрывает квесты чужой фракции)"><option value="" ${!curFaction ? 'selected' : ''}>Фракция: любая</option><option value="USEC" ${curFaction === 'USEC' ? 'selected' : ''}>USEC</option><option value="BEAR" ${curFaction === 'BEAR' ? 'selected' : ''}>BEAR</option></select> · Всего: ${totalTasks}</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
           ${buildScreenSyncPillHtml()}
@@ -523,57 +846,38 @@ export function renderQuests(container, navTo) {
             <button class="pill-tab ${qSubView === 'extras' ? 'active' : ''}" data-sv="extras">Ачивки и Престиж</button>
             ${hasSeason ? `<button class="pill-tab ${qSubView === 'season' ? 'active' : ''}" data-sv="season">Сезонные перки</button>` : ''}
           </div>
-          <button class="btn sm" id="q-scan-logs">Импорт из логов</button>
+          <button class="btn sm" id="q-scan-logs" title="Ловит только новые события из логов EFT (взятие/сдача во время игры)">Логи (новые)</button>
           <button class="btn danger sm" id="q-clear-all">Сброс</button>
         </div>
       </div>
+      <div id="ss-preview-mount">${buildScreenSyncPreviewHtml()}</div>
       <div id="q-sub-body"></div>
     </div>
   `;
 
   bindScreenSyncPill(container, navTo);
+  bindScreenSyncPreview(container, () => renderQuests(container, navTo));
   container.querySelectorAll('#q-sub-tabs button').forEach((btn) => {
     btn.addEventListener('click', () => {
       qSubView = btn.dataset.sv;
       renderQuests(container, navTo);
     });
   });
-  document.getElementById('q-player-level')?.addEventListener('change', (e) => {
-    const val = Math.max(1, Math.min(79, parseInt(e.target.value, 10) || 1));
-    state.settings.playerLevel = val;
-    e.target.value = String(val);
-    saveSettingsNow();
-    renderQuests(container, navTo);
-  });
-  document.getElementById('q-scan-logs')?.addEventListener('click', () => postHost('scanPastLogs'));
-  document.getElementById('q-clear-all')?.addEventListener('click', async () => {
-    const ok = window.__confirmModal
-      ? await window.__confirmModal('Сброс прогресса', 'Сбросить отмеченные квесты в текущем режиме?')
-      : true;
-    if (!ok) return;
-    state.progress.activeTasks = [];
-    state.progress.completedTasks = [];
-    state.progress.failedTasks = [];
-    scheduleSaveProgress();
-    window.dispatchEvent(new CustomEvent('raidcmd:badges'));
-    renderQuests(container, navTo);
-  });
 
   const subBody = document.getElementById('q-sub-body');
-  if (qSubView === 'extras') { renderExtrasView(subBody); return; }
-  if (qSubView === 'season' && hasSeason) { renderSeasonPerksView(subBody); return; }
+  if (qSubView === 'extras') { renderExtrasView(subBody); bindCommonHeader(); return; }
+  if (qSubView === 'season' && hasSeason) { renderSeasonPerksView(subBody); bindCommonHeader(); return; }
 
   subBody.innerHTML = `
     <div class="toolbar">
       <div class="pill-tabs" id="q-status-tabs">
-        <button class="pill-tab ${qFilterStatus === 'all' ? 'active' : ''}" data-st="all">Все</button>
-        <button class="pill-tab ${qFilterStatus === 'available' ? 'active' : ''}" data-st="available">Доступны сейчас</button>
-        <button class="pill-tab ${qFilterStatus === 'active' ? 'active' : ''}" data-st="active">Активные</button>
-        <button class="pill-tab ${qFilterStatus === 'none' ? 'active' : ''}" data-st="none">Не начаты</button>
-        <button class="pill-tab ${qFilterStatus === 'complete' ? 'active' : ''}" data-st="complete">Выполнены</button>
-        <button class="pill-tab ${qFilterStatus === 'kappa' ? 'active' : ''}" data-st="kappa">Для Каппы</button>
+        <button class="pill-tab ${qFilterStatus === 'mine' ? 'active' : ''}" data-st="mine" id="qt-mine">Мои (${state.progress.activeTasks.length})</button>
+        <button class="pill-tab ${qFilterStatus === 'available' ? 'active' : ''}" data-st="available" id="qt-available">Доступные</button>
+        <button class="pill-tab ${qFilterStatus === 'kappa' ? 'active' : ''}" data-st="kappa">Каппа</button>
+        <button class="pill-tab ${qFilterStatus === 'complete' ? 'active' : ''}" data-st="complete" id="qt-complete">Выполнены (${state.progress.completedTasks.length})</button>
+        <button class="pill-tab ${qFilterStatus === 'all' ? 'active' : ''}" data-st="all">Все (${totalTasks})</button>
       </div>
-      <input class="input" id="q-search" type="text" placeholder="Поиск по названию или цели..." value="${escapeHtml(qSearch)}" style="width:220px" />
+      <input class="input" id="q-search" type="text" placeholder="Поиск по названию или цели..." value="${escapeHtml(qSearch)}" style="width:215px" />
       <select class="select" id="q-trader">
         <option value="">Все торговцы</option>
         ${traders.map((tr) => `<option value="${escapeHtml(tr.id)}" ${qFilterTrader === tr.id ? 'selected' : ''}>${escapeHtml(tr.name)}</option>`).join('')}
@@ -582,31 +886,263 @@ export function renderQuests(container, navTo) {
         <option value="">Все карты</option>
         ${maps.map((m) => `<option value="${escapeHtml(m.id)}" ${qFilterMap === m.id ? 'selected' : ''}>${escapeHtml(m.name)}</option>`).join('')}
       </select>
+      <label class="btn sm hidden" id="q-show-deferred-wrap" style="gap:6px" title="Показать отложенные кнопкой «Не сейчас»"><input type="checkbox" id="q-show-deferred" ${qShowDeferred ? 'checked' : ''} style="accent-color:var(--brass)" /><span id="q-show-deferred-lbl">Показать скрытые</span></label>
       <span class="mono" id="q-count" style="font-size:11px;color:var(--text-dim);margin-left:auto"></span>
     </div>
+    <div id="q-mine-hint"></div>
     <div id="q-grid" class="quest-grid"></div>
   `;
+
+  const updateQuestCounters = () => {
+    const actCnt = state.progress.activeTasks.length;
+    const doneCnt = state.progress.completedTasks.length;
+    const defCnt = (state.progress.deferredTasks || []).length;
+    const availCnt = countAvailableTasks();
+
+    const subA = document.getElementById('q-sub-active');
+    const subD = document.getElementById('q-sub-done');
+    if (subA) subA.textContent = String(actCnt);
+    if (subD) subD.textContent = String(doneCnt);
+
+    const tMine = document.getElementById('qt-mine');
+    const tDone = document.getElementById('qt-complete');
+    const tAvail = document.getElementById('qt-available');
+    if (tMine) tMine.textContent = `Мои (${actCnt})`;
+    if (tDone) tDone.textContent = `Выполнены (${doneCnt})`;
+    if (tAvail) tAvail.textContent = `Доступные (${availCnt})`;
+
+    const defWrap = document.getElementById('q-show-deferred-wrap');
+    const defLbl = document.getElementById('q-show-deferred-lbl');
+    if (defWrap) defWrap.classList.toggle('hidden', qFilterStatus !== 'available' || defCnt === 0);
+    if (defLbl) defLbl.textContent = `Показать скрытые (${defCnt})`;
+    return { actCnt, doneCnt, availCnt, defCnt };
+  };
+
+  function bindCommonHeader() {
+    document.getElementById('q-player-level')?.addEventListener('change', (e) => {
+      const val = Math.max(1, Math.min(79, parseInt(e.target.value, 10) || 1));
+      state.settings.playerLevel = val;
+      e.target.value = String(val);
+      saveSettingsNow();
+      if (qSubView === 'quests') paintList();
+    });
+    document.getElementById('q-faction')?.addEventListener('change', (e) => {
+      state.settings.pmcFaction = e.target.value || '';
+      saveSettingsNow();
+      if (qSubView === 'quests') paintList();
+    });
+    document.getElementById('q-scan-logs')?.addEventListener('click', () => postHost('scanPastLogs'));
+    document.getElementById('q-clear-all')?.addEventListener('click', async () => {
+      const ok = window.__confirmModal
+        ? await window.__confirmModal('Сброс прогресса', 'Сбросить отмеченные квесты в текущем режиме?')
+        : true;
+      if (!ok) return;
+      state.progress.activeTasks = [];
+      state.progress.completedTasks = [];
+      state.progress.failedTasks = [];
+      state.progress.deferredTasks = [];
+      scheduleSaveProgress();
+      window.dispatchEvent(new CustomEvent('raidcmd:badges'));
+      renderQuests(container, navTo);
+    });
+  }
+  bindCommonHeader();
+
+  const renderStarterCard = (grid) => {
+    grid.innerHTML = `
+      <div class="qs-card" style="grid-column:1/-1">
+        <div class="qs-card-head">
+          <div>
+            <h3>Пока 0 активных квестов — настроим за 15 секунд</h3>
+            <p>Выберите самый удобный способ, чтобы видеть только свои задачи на картах и в «Что нужно».</p>
+          </div>
+          <span class="tag brass-soft">Ур. ${Number(state.settings.playerLevel || 1)}</span>
+        </div>
+        ${buildOtherModeHintHtml()}
+        <div class="qs-options-grid">
+          <div class="qs-opt">
+            <div class="qs-opt-title">1. Авто-подхват с экрана EFT</div>
+            <div class="qs-opt-desc">Откройте вкладку «Задачи» в игре — OCR сам считает квесты (работает в ОЗУ, Borderless).</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:auto">
+              <button type="button" class="btn sm primary" id="qs-opt-autosync">${state.settings.autoScreenSyncEnabled ? `Сканировать сейчас (${escapeHtml(state.settings.hotkeys?.screenSync || 'F6')})` : 'Включить авто-подхват'}</button>
+            </div>
+          </div>
+          <div class="qs-opt">
+            <div class="qs-opt-title">2. Выбрать по торговцам</div>
+            <div class="qs-opt-desc">Быстрый компактный список галочек по каждому торговцу — без тяжёлых карточек.</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:auto">
+              <button type="button" class="btn sm ${qStarterOpenChecklist ? 'primary' : ''}" id="qs-opt-checklist">${qStarterOpenChecklist ? 'Скрыть список' : 'Открыть чек-лист'}</button>
+            </div>
+          </div>
+          <div class="qs-opt">
+            <div class="qs-opt-title">3. Свежий вайп (Ур. 1)</div>
+            <div class="qs-opt-desc">Сразу поставим 1-й уровень и покажем настоящие стартовые задания по порядку.</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:auto">
+              <button type="button" class="btn sm" id="qs-opt-wipe">Начать с Ур. 1 →</button>
+            </div>
+          </div>
+        </div>
+        <div id="qs-checklist-panel" class="${qStarterOpenChecklist ? '' : 'hidden'}">
+          <div class="qs-trader-chips" id="qs-trader-chips">
+            <button type="button" class="qs-trader-chip ${!qStarterTrader ? 'active' : ''}" data-qst="">Все</button>
+            ${traders.map((tr) => `<button type="button" class="qs-trader-chip ${qStarterTrader === tr.id ? 'active' : ''}" data-qst="${escapeHtml(tr.id)}">${escapeHtml(tr.name)}</button>`).join('')}
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0">
+            <input class="input" id="qs-cl-search" placeholder="Быстрый поиск квеста..." value="${escapeHtml(qStarterSearch)}" style="flex:1;min-width:200px" />
+            <span class="mono" id="qs-cl-picked" style="font-size:11px;color:var(--brass-strong)">Выбрано: ${qStarterPicked.size}</span>
+            <button type="button" class="btn sm primary" id="qs-cl-apply" ${qStarterPicked.size === 0 ? 'disabled' : ''}>Отметить и перейти</button>
+          </div>
+          <div class="qs-checklist" id="qs-cl-rows"></div>
+        </div>
+      </div>
+    `;
+
+    bindOtherModeHint(grid);
+
+    grid.querySelector('#qs-opt-autosync')?.addEventListener('click', () => {
+      if (state.settings.autoScreenSyncEnabled) {
+        postHost('screenSyncTrigger', { delayMs: 3000 });
+        toast('Откройте «Задачи» в EFT — просканирую через 3 сек!', 'info', 3600);
+      } else {
+        enableScreenSyncOneClick(container);
+        renderStarterCard(grid);
+      }
+    });
+    grid.querySelector('#qs-opt-checklist')?.addEventListener('click', () => {
+      qStarterOpenChecklist = !qStarterOpenChecklist;
+      renderStarterCard(grid);
+    });
+    grid.querySelector('#qs-opt-wipe')?.addEventListener('click', () => {
+      state.settings.playerLevel = 1;
+      const lvlInp = document.getElementById('q-player-level');
+      if (lvlInp) lvlInp.value = '1';
+      saveSettingsNow();
+      qFilterStatus = 'available';
+      subBody.querySelectorAll('#q-status-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.st === 'available'));
+      paintList();
+    });
+
+    const paintChecklist = () => {
+      const rowsEl = grid.querySelector('#qs-cl-rows');
+      const pickedEl = grid.querySelector('#qs-cl-picked');
+      const applyBtn = grid.querySelector('#qs-cl-apply');
+      if (pickedEl) pickedEl.textContent = `Выбрано: ${qStarterPicked.size}`;
+      if (applyBtn) applyBtn.disabled = qStarterPicked.size === 0;
+      if (!rowsEl) return;
+
+      const sTerm = qStarterSearch.trim().toLowerCase();
+      const rows = Object.values(state.tasksById || {})
+        .filter((t) => {
+          if (getTaskStatus(t.id) === 'complete') return false;
+          if (!matchesPlayerFaction(t)) return false;
+          if (qStarterTrader && t.trader !== qStarterTrader) return false;
+          if (sTerm && !t.name.toLowerCase().includes(sTerm)) return false;
+          return true;
+        })
+        .sort((a, b) => getAvailableSortTier(a) - getAvailableSortTier(b) || (a.minLvl || 0) - (b.minLvl || 0) || a.name.localeCompare(b.name, 'ru'));
+
+      rowsEl.innerHTML = rows.slice(0, 120).map((t) => {
+        const checked = qStarterPicked.has(t.id);
+        const trName = state.tradersById[t.trader]?.name || '';
+        return `
+          <label class="qs-checklist-row ${checked ? 'checked' : ''}">
+            <input type="checkbox" data-qs-tid="${escapeHtml(t.id)}" ${checked ? 'checked' : ''} style="accent-color:var(--brass)" />
+            <span class="qs-cl-name">${escapeHtml(t.name)}</span>
+            <span class="qs-cl-meta mono">${escapeHtml(trName)} · Ур. ${t.minLvl || 0}</span>
+          </label>
+        `;
+      }).join('') || `<div class="empty-state" style="padding:12px">Квесты не найдены.</div>`;
+
+      rowsEl.querySelectorAll('input[data-qs-tid]').forEach((cb) => {
+        cb.addEventListener('change', () => {
+          const tid = cb.dataset.qsTid;
+          if (cb.checked) qStarterPicked.add(tid);
+          else qStarterPicked.delete(tid);
+          cb.closest('.qs-checklist-row')?.classList.toggle('checked', cb.checked);
+          const pEl = grid.querySelector('#qs-cl-picked');
+          const aBtn = grid.querySelector('#qs-cl-apply');
+          if (pEl) pEl.textContent = `Выбрано: ${qStarterPicked.size}`;
+          if (aBtn) aBtn.disabled = qStarterPicked.size === 0;
+        });
+      });
+    };
+
+    grid.querySelectorAll('.qs-trader-chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        qStarterTrader = chip.dataset.qst || '';
+        grid.querySelectorAll('.qs-trader-chip').forEach((c) => c.classList.toggle('active', c === chip));
+        paintChecklist();
+      });
+    });
+    grid.querySelector('#qs-cl-search')?.addEventListener('input', (e) => {
+      qStarterSearch = e.target.value;
+      paintChecklist();
+    });
+    grid.querySelector('#qs-cl-apply')?.addEventListener('click', () => {
+      if (qStarterPicked.size === 0) return;
+      const count = qStarterPicked.size;
+      const ids = [...qStarterPicked];
+      for (const tid of ids) setTaskStatus(tid, 'active');
+      qStarterPicked.clear();
+      qStarterOpenChecklist = false;
+      window.dispatchEvent(new CustomEvent('raidcmd:badges'));
+      toast(`Добавлено активных квестов: ${count}`, 'ok', 2800);
+      paintList();
+    });
+
+    if (qStarterOpenChecklist) paintChecklist();
+  };
 
   const paintList = () => {
     const grid = document.getElementById('q-grid');
     const cntEl = document.getElementById('q-count');
+    const mineHintEl = document.getElementById('q-mine-hint');
     if (!grid) return;
+
+    const { actCnt, availCnt } = updateQuestCounters();
+
+    if (qFilterStatus === 'mine' && actCnt === 0) {
+      if (cntEl) cntEl.textContent = '';
+      if (mineHintEl) mineHintEl.innerHTML = '';
+      renderStarterCard(grid);
+      return;
+    }
+
+    if (mineHintEl) {
+      if (qFilterStatus === 'mine' && actCnt > 0 && availCnt > 0) {
+        mineHintEl.innerHTML = `<div class="qs-more-bar"><span>Показаны только ваши активные задания.</span><button type="button" class="qs-more-link" id="q-show-avail-link">Показать доступные (+${availCnt}) →</button></div>`;
+        mineHintEl.querySelector('#q-show-avail-link')?.addEventListener('click', () => {
+          qFilterStatus = 'available';
+          subBody.querySelectorAll('#q-status-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.st === 'available'));
+          paintList();
+        });
+      } else {
+        mineHintEl.innerHTML = '';
+      }
+    }
+
     const term = qSearch.trim().toLowerCase();
     const myLvl = Number(state.settings.playerLevel || 1);
     const completedSet = new Set(state.progress.completedTasks || []);
+    const activeSet = new Set(state.progress.activeTasks || []);
+    const failedSet = new Set(state.progress.failedTasks || []);
+    const deferredSet = new Set(state.progress.deferredTasks || []);
 
     const list = Object.values(state.tasksById)
       .filter((t) => {
         const st = getTaskStatus(t.id);
-        if (qFilterStatus === 'active' && st !== 'active') return false;
-        if (qFilterStatus === 'none' && st !== 'none') return false;
+        if (qFilterStatus === 'mine' && st !== 'active') return false;
         if (qFilterStatus === 'complete' && st !== 'complete') return false;
-        if (qFilterStatus === 'kappa' && !t.kappa) return false;
+        if (qFilterStatus === 'kappa') {
+          if (!t.kappa) return false;
+          if (!matchesPlayerFaction(t)) return false;
+        }
         if (qFilterStatus === 'available') {
           if (st !== 'none') return false;
+          if (!qShowDeferred && deferredSet.has(t.id)) return false;
+          if (!matchesPlayerFaction(t)) return false;
           if ((t.minLvl || 0) > myLvl) return false;
-          const prereqs = getTaskPrereqs(t);
-          if (prereqs.some((pid) => state.tasksById[pid] && !completedSet.has(pid))) return false;
+          if (!areTaskReqsMet(t, completedSet, activeSet, failedSet)) return false;
         }
         if (qFilterTrader && t.trader !== qFilterTrader) return false;
         if (qFilterMap && t.map !== qFilterMap && !t.maps?.includes(qFilterMap)) return false;
@@ -616,7 +1152,14 @@ export function renderQuests(container, navTo) {
         }
         return true;
       })
-      .sort((a, b) => a.minLvl - b.minLvl || a.name.localeCompare(b.name, 'ru'));
+      .sort((a, b) => {
+        if (qFilterStatus === 'available') {
+          return getAvailableSortTier(a) - getAvailableSortTier(b)
+            || (a.minLvl || 0) - (b.minLvl || 0)
+            || a.name.localeCompare(b.name, 'ru');
+        }
+        return (a.minLvl || 0) - (b.minLvl || 0) || a.name.localeCompare(b.name, 'ru');
+      });
 
     if (cntEl) cntEl.textContent = list.length > 90 ? `Показано 90 из ${list.length}` : `Показано ${list.length}`;
 
@@ -627,19 +1170,22 @@ export function renderQuests(container, navTo) {
 
     grid.innerHTML = list.slice(0, 90).map((t) => {
       const st = getTaskStatus(t.id);
+      const isDef = deferredSet.has(t.id);
       const trader = state.tradersById[t.trader]?.name || 'Торговец';
       const firstMapId = t.map || t.maps?.[0];
       const mapObj = state.mapsById[firstMapId];
       const mapNorm = mapObj?.normalizedName === 'night-factory' ? 'factory' :
         mapObj?.normalizedName?.startsWith('ground-zero') ? 'ground-zero' : mapObj?.normalizedName;
       const safeWiki = safeUrl(t.wiki || '');
+      const unlock = getTaskUnlockHint(t);
+      const tf = String(t.faction || '').toUpperCase();
 
       const prereqs = getTaskPrereqs(t).filter((pid) => state.tasksById[pid]);
       const nextIds = (nextByTask[t.id] || []).filter((nid) => state.tasksById[nid]);
       const chainHtml = (prereqs.length || nextIds.length) ? `
         <div class="q-chain">
-          ${prereqs.slice(0, 2).map((pid) => `<button class="q-chain-btn" data-jump-q="${escapeHtml(state.tasksById[pid].name)}" title="Предыдущий квест">← ${escapeHtml(state.tasksById[pid].name)}</button>`).join('')}
-          ${nextIds.slice(0, 2).map((nid) => `<button class="q-chain-btn" data-jump-q="${escapeHtml(state.tasksById[nid].name)}" title="Следующий квест">${escapeHtml(state.tasksById[nid].name)} →</button>`).join('')}
+          ${prereqs.slice(0, 2).map((pid) => `<button type="button" class="q-chain-btn" data-jump-q="${escapeHtml(state.tasksById[pid].name)}" title="Предыдущий квест">← ${escapeHtml(state.tasksById[pid].name)}</button>`).join('')}
+          ${nextIds.slice(0, 2).map((nid) => `<button type="button" class="q-chain-btn" data-jump-q="${escapeHtml(state.tasksById[nid].name)}" title="Следующий квест">${escapeHtml(state.tasksById[nid].name)} →</button>`).join('')}
         </div>` : '';
 
       const rewItems = Array.isArray(t.rew) ? t.rew.slice(0, 3).map((r) => {
@@ -652,18 +1198,24 @@ export function renderQuests(container, navTo) {
       }) : [];
       const hasRew = (t.xp > 0) || rewItems.length || repParts.length;
 
+      const unlockHtml = unlock.badges.map((b) =>
+        `<span class="q-unlock-badge ${escapeHtml(b.kind)}" title="${escapeHtml(b.title)}">${escapeHtml(b.text)}</span>`
+      ).join('');
+
       return `
-        <div class="quest-card ${st === 'active' ? 'is-active' : st === 'complete' ? 'is-done' : ''}">
+        <div class="quest-card ${st === 'active' ? 'is-active' : st === 'complete' ? 'is-done' : ''} ${isDef && qFilterStatus === 'available' ? 'is-deferred' : ''}">
           <div class="quest-card-top">
             <div class="quest-title">${escapeHtml(t.name)}</div>
             ${st === 'active' ? '<span class="tag active">АКТИВЕН</span>' : st === 'complete' ? '<span class="tag done">СДАН</span>' : ''}
           </div>
           <div class="quest-meta">
             <span class="tag">${escapeHtml(trader)}</span>
-            <span class="tag">Ур. ${t.minLvl}</span>
+            <span class="tag">Ур. ${t.minLvl || 0}</span>
             ${mapObj ? `<span class="tag">${escapeHtml(mapObj.name)}</span>` : '<span class="tag">Любая карта</span>'}
+            ${(tf === 'USEC' || tf === 'BEAR') ? `<span class="tag">${escapeHtml(tf)}</span>` : ''}
             ${t.kappa ? '<span class="tag kappa">КАППА</span>' : ''}
             ${t.lk ? '<span class="tag lk">СМОТРИТЕЛЬ</span>' : ''}
+            ${unlockHtml}
           </div>
           <div class="quest-objs">
             ${(t.objs || []).slice(0, 4).map((o) => `<div>• ${escapeHtml(o.desc)}${o.fir ? ' <span style="color:var(--amber)">[FIR]</span>' : ''}</div>`).join('')}
@@ -671,19 +1223,58 @@ export function renderQuests(container, navTo) {
           ${hasRew ? `<div class="q-rewards">${t.xp ? `<b>+${t.xp.toLocaleString('ru-RU')} XP</b>` : ''}${repParts.length ? ` · ${escapeHtml(repParts.join(', '))}` : ''}${rewItems.length ? ` · ${escapeHtml(rewItems.join(', '))}` : ''}</div>` : ''}
           ${chainHtml}
           <div class="quest-card-foot">
-            <button class="btn sm ${st === 'active' ? 'primary' : ''}" data-qa="active" data-id="${escapeHtml(t.id)}">Активен</button>
-            <button class="btn sm ${st === 'complete' ? 'success' : ''}" data-qa="complete" data-id="${escapeHtml(t.id)}">Выполнен</button>
-            ${st !== 'none' ? `<button class="btn sm" data-qa="none" data-id="${escapeHtml(t.id)}">Сброс</button>` : ''}
-            ${mapNorm ? `<button class="btn sm" data-go-map="${escapeHtml(mapNorm)}" data-id="${escapeHtml(t.id)}" style="margin-left:auto">На карту</button>` : ''}
-            ${safeWiki ? `<button class="btn sm" data-wiki="${escapeHtml(safeWiki)}">Wiki</button>` : ''}
+            <button type="button" class="btn sm ${st === 'active' ? 'primary' : ''}" data-qa="active" data-id="${escapeHtml(t.id)}">Активен</button>
+            <button type="button" class="btn sm ${st === 'complete' ? 'success' : ''}" data-qa="complete" data-id="${escapeHtml(t.id)}">Выполнен</button>
+            ${qFilterStatus === 'available' && st === 'none' ? `<button type="button" class="btn sm q-defer-btn" data-defer="${escapeHtml(t.id)}" title="${isDef ? 'Вернуть в список доступных' : 'Скрыть квест из «Доступные»'}">${isDef ? 'Вернуть' : 'Не сейчас'}</button>` : ''}
+            ${st !== 'none' ? `<button type="button" class="btn sm" data-qa="none" data-id="${escapeHtml(t.id)}">Сброс</button>` : ''}
+            ${mapNorm ? `<button type="button" class="btn sm" data-go-map="${escapeHtml(mapNorm)}" data-id="${escapeHtml(t.id)}" style="margin-left:auto">На карту</button>` : ''}
+            ${safeWiki ? `<button type="button" class="btn sm" data-wiki="${escapeHtml(safeWiki)}">Wiki</button>` : ''}
           </div>
         </div>`;
     }).join('');
 
     grid.querySelectorAll('button[data-qa]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        setTaskStatus(btn.dataset.id, btn.dataset.qa);
+        const tid = btn.dataset.id;
+        const nextStatus = btn.dataset.qa;
+        setTaskStatus(tid, nextStatus);
         window.dispatchEvent(new CustomEvent('raidcmd:badges'));
+        paintList();
+
+        if (nextStatus === 'active' || nextStatus === 'complete') {
+          const missing = collectUncompletedCompleteOnlyAncestors(tid);
+          if (missing.length > 0) {
+            toastAction(
+              `У квеста есть ${missing.length} предыдущих в цепочке — отметить выполненными?`,
+              'info',
+              8500,
+              'Отметить все',
+              () => {
+                const snap = snapshotProgressTasks();
+                for (const pid of missing) setTaskStatus(pid, 'complete');
+                window.dispatchEvent(new CustomEvent('raidcmd:badges'));
+                paintList();
+                toastAction(
+                  `Отмечено выполненных по цепочке: ${missing.length}`,
+                  'ok',
+                  7500,
+                  'Отменить',
+                  () => {
+                    restoreProgressTasks(snap);
+                    paintList();
+                    toast('Каскад цепочки отменён', 'info', 2400);
+                  },
+                );
+              },
+            );
+          }
+        }
+      });
+    });
+    grid.querySelectorAll('button[data-defer]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nowDef = toggleTaskDeferred(btn.dataset.defer);
+        toast(nowDef ? 'Скрыто из «Доступные»' : 'Квест возвращён в «Доступные»', 'info', 2000);
         paintList();
       });
     });
@@ -719,6 +1310,7 @@ export function renderQuests(container, navTo) {
   document.getElementById('q-search')?.addEventListener('input', (e) => { qSearch = e.target.value; paintList(); });
   document.getElementById('q-trader')?.addEventListener('change', (e) => { qFilterTrader = e.target.value; paintList(); });
   document.getElementById('q-map')?.addEventListener('change', (e) => { qFilterMap = e.target.value; paintList(); });
+  document.getElementById('q-show-deferred')?.addEventListener('change', (e) => { qShowDeferred = e.target.checked; paintList(); });
   paintList();
 }
 
@@ -1842,7 +2434,7 @@ export function renderSettings(container) {
       <div class="page-header">
         <div>
           <h1 class="page-title">НАСТРОЙКИ <span>И ПУТИ EFT</span></h1>
-          <div class="page-sub">100% локально · Автосохранение всех параметров · Безопасно для BattlEye · v${escapeHtml(state.appVersion || '0.3.0')}</div>
+          <div class="page-sub">100% локально · Автосохранение всех параметров · Безопасно для BattlEye · v${escapeHtml(state.appVersion || '0.5.0')}</div>
         </div>
       </div>
 
@@ -1875,7 +2467,7 @@ export function renderSettings(container) {
 
         <div class="card">
           <div class="card-title"><span>ПРОФИЛЬ И АВТОМАТИЗАЦИЯ</span></div>
-          <div style="display:grid;grid-template-columns:1fr 110px;gap:8px;margin-bottom:8px">
+          <div style="display:grid;grid-template-columns:1fr 92px 116px;gap:8px;margin-bottom:8px">
             <div class="field" style="margin-bottom:0">
               <label>Позывной (для отряда)</label>
               <input class="input" id="st-nick" value="${escapeHtml(s.nickname)}" />
@@ -1883,6 +2475,14 @@ export function renderSettings(container) {
             <div class="field" style="margin-bottom:0">
               <label>Уровень ЧВК</label>
               <input class="input mono" id="st-lvl" type="number" min="1" max="79" value="${Number(s.playerLevel || 1)}" />
+            </div>
+            <div class="field" style="margin-bottom:0">
+              <label>Фракция ЧВК</label>
+              <select class="select" id="st-faction">
+                <option value="" ${!s.pmcFaction ? 'selected' : ''}>Любая</option>
+                <option value="USEC" ${String(s.pmcFaction || '').toUpperCase() === 'USEC' ? 'selected' : ''}>USEC</option>
+                <option value="BEAR" ${String(s.pmcFaction || '').toUpperCase() === 'BEAR' ? 'selected' : ''}>BEAR</option>
+              </select>
             </div>
           </div>
           <div class="switch-row">
@@ -1974,37 +2574,53 @@ export function renderSettings(container) {
         </div>
 
         <div class="card" id="st-screen-sync-card">
-          <div class="card-title"><span>АВТО-СИНХРОНИЗАЦИЯ ПО ЭКРАНУ (OCR · BETA)</span></div>
+          <div class="card-title"><span>АВТО-КВЕСТЫ С ЭКРАНА EFT</span></div>
           <div class="switch-row">
-            <span>Авто-синхронизация меню EFT (Windows OCR)</span>
+            <span>Автоматически подхватывать мои квесты и уровень</span>
             <input type="checkbox" id="st-screen-sync" ${s.autoScreenSyncEnabled === true ? 'checked' : ''} />
-          </div>
-          <div class="switch-row sub">
-            <span>Считывать уровень ЧВК («Персонаж → Общее»)</span>
-            <input type="checkbox" id="st-ss-level" ${s.screenSyncLevel !== false ? 'checked' : ''} />
-          </div>
-          <div class="switch-row sub">
-            <span>Собирать квесты («Задачи»)</span>
-            <input type="checkbox" id="st-ss-quests" ${s.screenSyncQuests !== false ? 'checked' : ''} />
-          </div>
-          <div class="switch-row sub">
-            <span>Показывать уведомления с кнопкой «Отменить»</span>
-            <input type="checkbox" id="st-ss-toasts" ${s.screenSyncShowToasts !== false ? 'checked' : ''} />
-          </div>
-          <div class="screen-sync-note">
-            Работает 100% в ОЗУ — скриншоты не сохраняются и никуда не отправляются. Захватывается только активное окно EFT (<code>UnityWndClass</code>), в рейде ставится пауза. Для захвата нужен режим экрана «Без рамок» (Borderless). Убежище — в следующем этапе.
           </div>
           <div class="screen-sync-status" id="st-ss-live-status">${buildScreenSyncLiveStatusHtml(state.screenSync)}</div>
           <div id="st-ss-warn-box">${buildScreenSyncWarnHtml(state.screenSync)}</div>
           <div class="screen-sync-actions">
-            <button type="button" class="btn primary sm" id="st-ss-trigger">Сканировать через 3 сек</button>
-            <button type="button" class="btn sm" id="st-ss-undo" ${state.screenSync?.canUndo ? '' : 'disabled'} title="${escapeHtml(state.screenSync?.undoSummary ? `Отменить: ${state.screenSync.undoSummary}` : 'Нет изменений для отката')}">Откатить последний синк</button>
+            <button type="button" class="btn primary sm" id="st-ss-trigger">Сканировать (3 сек / ${escapeHtml(hk.screenSync || 'F6')})</button>
+            <button type="button" class="btn sm" id="st-ss-paste" title="Можно также просто нажать Ctrl+V со скриншотом в буфере обмена">Вставить скрин (Ctrl+V)</button>
+            <input type="file" id="st-ss-file" accept="image/*" class="hidden" />
+            <button type="button" class="btn sm${state.screenSync?.canUndo ? '' : ' hidden'}" id="st-ss-undo" title="${escapeHtml(state.screenSync?.undoSummary ? `Отменить: ${state.screenSync.undoSummary}` : 'Нет изменений для отката')}">↺ Отменить последний синк</button>
           </div>
+          <details class="ss-details" id="st-ss-details" ${ssDetailsOpen ? 'open' : ''}>
+            <summary>Подробности, приватность и диагностика</summary>
+            <div class="ss-details-body">
+              <div class="switch-row sub">
+                <span>Считывать уровень ЧВК («Персонаж → Общее»)</span>
+                <input type="checkbox" id="st-ss-level" ${s.screenSyncLevel !== false ? 'checked' : ''} />
+              </div>
+              <div class="switch-row sub">
+                <span>Собирать квесты («Задачи»)</span>
+                <input type="checkbox" id="st-ss-quests" ${s.screenSyncQuests !== false ? 'checked' : ''} />
+              </div>
+              <div class="switch-row sub">
+                <span>Показывать уведомления с кнопкой «Отменить»</span>
+                <input type="checkbox" id="st-ss-toasts" ${s.screenSyncShowToasts !== false ? 'checked' : ''} />
+              </div>
+              <div class="screen-sync-note">
+                Работает 100% в ОЗУ — скриншоты не сохраняются на диск и никуда не отправляются. Захватывается только активное окно EFT (<code>UnityWndClass</code>), в рейде ставится пауза. Для захвата нужен режим экрана «Без рамок» (Borderless).
+              </div>
+              <div class="ss-diag-meta mono" id="st-ss-diag-meta">${buildScreenSyncDiagMetaHtml(state.screenSync)}</div>
+              <div class="ss-raw-wrap">
+                <div class="ss-raw-head">
+                  <span>Последние распознанные строки OCR (до 15)</span>
+                  <button type="button" class="btn sm" id="st-ss-copy-diag">Скопировать диагностику</button>
+                </div>
+                <pre class="ss-raw-lines mono" id="st-ss-raw-lines">${escapeHtml(formatRawOcrLines(state.screenSync?.lastOcrLines))}</pre>
+              </div>
+            </div>
+          </details>
         </div>
 
         <div class="card">
           <div class="card-title"><span>ГОРЯЧИЕ КЛАВИШИ И ОВЕРЛЕЙ</span></div>
           <div style="display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--text-muted);margin-bottom:12px">
+            <div><kbd>${escapeHtml(hk.screenSync || 'F6')}</kbd> — Скан экрана EFT для авто-квестов (OCR)</div>
             <div><kbd>${escapeHtml(hk.ocr || 'F7')}</kbd> — Карточка цены предмета под курсором (Windows OCR)</div>
             <div><kbd>${escapeHtml(hk.overlay || 'F8')}</kbd> — Показать / скрыть мини-карту поверх игры</div>
             <div><kbd>${escapeHtml(hk.clickThrough || 'F9')}</kbd> — Включить / выключить прокликивание оверлея</div>
@@ -2048,7 +2664,7 @@ export function renderSettings(container) {
                      ${safeUrl(upd.releaseUrl || upd.url) ? `<a href="#" id="st-upd-open" data-external-url="${escapeHtml(safeUrl(upd.releaseUrl || upd.url))}" class="btn sm" style="text-decoration:none">GitHub →</a>` : ''}
                    </div>`
                 : `<div>${upd.error ? escapeHtml(upd.error) : `У вас актуальная версия <b>v${escapeHtml(upd.currentVersion)}</b>`}</div>`)
-              : `<div style="color:var(--danger)">Ошибка проверки: ${escapeHtml(upd.error || 'неизвестно')}</div>`) : `<div>Текущая версия: <b>v${escapeHtml(state.appVersion || '0.3.0')}</b> · Настройки и прогресс при обновлении сохраняются.</div>`}
+              : `<div style="color:var(--danger)">Ошибка проверки: ${escapeHtml(upd.error || 'неизвестно')}</div>`) : `<div>Текущая версия: <b>v${escapeHtml(state.appVersion || '0.5.0')}</b> · Настройки и прогресс при обновлении сохраняются.</div>`}
             ${state.updateProgress && !state.updateProgress.done ? `<div class="mono" style="color:var(--green)">${escapeHtml(state.updateProgress.stage || 'Скачивание...')} (${Math.round(state.updateProgress.pct || 0)}%)</div>` : ''}
           </div>
         </div>
@@ -2085,6 +2701,10 @@ export function renderSettings(container) {
     state.settings.playerLevel = Math.max(1, Math.min(79, Number(e.target.value) || 1));
     saveField('Уровень ЧВК сохранён');
   });
+  document.getElementById('st-faction')?.addEventListener('change', (e) => {
+    state.settings.pmcFaction = e.target.value || '';
+    saveField('Фракция ЧВК сохранена');
+  });
   document.getElementById('st-shot-path')?.addEventListener('blur', (e) => {
     const v = e.target.value.trim();
     if (v !== state.settings.screenshotsPath) { state.settings.screenshotsPath = v; saveField('Путь скриншотов сохранён'); }
@@ -2111,7 +2731,20 @@ export function renderSettings(container) {
   bindToggle('st-autofloor', 'autoSwitchFloor');
   bindToggle('st-automode', 'autoSwitchMode');
   bindToggle('st-autosync', 'autoSyncQuestsFromLogs');
-  bindToggle('st-screen-sync', 'autoScreenSyncEnabled');
+  document.getElementById('st-screen-sync')?.addEventListener('change', (e) => {
+    const on = !!e.target.checked;
+    state.settings.autoScreenSyncEnabled = on;
+    saveField(on ? 'Авто-квесты включены' : 'Авто-квесты выключены');
+    if (on && (!state.screenSync?.status || state.screenSync.status === 'disabled')) {
+      state.screenSync.enabled = true;
+      state.screenSync.status = 'waiting_eft';
+    } else if (!on) {
+      state.screenSync.enabled = false;
+      state.screenSync.status = 'disabled';
+    }
+    updateScreenSyncPillInPlace();
+    updateScreenSyncSettingsInPlace();
+  });
   bindToggle('st-ss-level', 'screenSyncLevel');
   bindToggle('st-ss-quests', 'screenSyncQuests');
   bindToggle('st-ss-toasts', 'screenSyncShowToasts');
@@ -2120,11 +2753,25 @@ export function renderSettings(container) {
   bindToggle('st-autosync-start', 'autoSyncDataOnStart');
   bindToggle('st-auto-upd', 'autoCheckUpdates');
 
+  document.getElementById('st-ss-details')?.addEventListener('toggle', (e) => {
+    ssDetailsOpen = !!e.currentTarget.open;
+  });
   const ssTriggerBtn = document.getElementById('st-ss-trigger');
   applyScreenSyncTriggerBtnState(ssTriggerBtn);
   ssTriggerBtn?.addEventListener('click', () => {
     if (ssCountdownSec !== 0) return;
     startScreenSyncCountdown();
+  });
+  document.getElementById('st-ss-paste')?.addEventListener('click', () => {
+    document.getElementById('st-ss-file')?.click();
+  });
+  document.getElementById('st-ss-file')?.addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (file) submitScreenSyncImageFile(file);
+    e.target.value = '';
+  });
+  document.getElementById('st-ss-copy-diag')?.addEventListener('click', () => {
+    copyText(buildScreenSyncDiagnosticsText(), 'Диагностика OCR скопирована!');
   });
   document.getElementById('st-ss-undo')?.addEventListener('click', () => {
     if (!state.screenSync?.canUndo) return;
@@ -2299,13 +2946,60 @@ function modeLabel(m) {
   return 'PvP';
 }
 
-// ---------------- SCREEN SYNC (OCR · BETA) HELPERS ----------------
+// ---------------- SCREEN SYNC (OCR) HELPERS ----------------
 let ssCountdownTimer = null;
 let ssCountdownSafetyTimer = null;
 let ssCountdownSec = 0;
+let ssDetailsOpen = false;
+const ssPreviewSelected = new Set();
+let ssPreviewSig = '';
+let ssPreviewApplyLevel = true;
+
+export function submitScreenSyncImageFile(file) {
+  if (!file) return false;
+  if (!String(file.type || '').startsWith('image/')) {
+    toast('Выберите изображение (PNG/JPG/WEBP)', 'warn', 2800);
+    return false;
+  }
+  if (file.size > 12 * 1024 * 1024) {
+    toast('Скриншот слишком большой (максимум 12 МБ)', 'warn', 3500);
+    return false;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+    if (!dataUrl.startsWith('data:image/')) {
+      toast('Не удалось прочитать изображение', 'err', 3000);
+      return;
+    }
+    postHost('screenSyncPasteImage', { dataUrl });
+    toast('Распознаю вставленный скриншот...', 'info', 3200);
+  };
+  reader.onerror = () => toast('Ошибка чтения изображения', 'err', 3000);
+  reader.readAsDataURL(file);
+  return true;
+}
+
+function enableScreenSyncOneClick(container) {
+  state.settings.autoScreenSyncEnabled = true;
+  if (!state.screenSync || typeof state.screenSync !== 'object') state.screenSync = {};
+  state.screenSync.enabled = true;
+  if (!state.screenSync.status || state.screenSync.status === 'disabled') {
+    state.screenSync.status = 'waiting_eft';
+  }
+  saveSettingsNow();
+  updateScreenSyncPillInPlace();
+  if (state.view === 'settings') updateScreenSyncSettingsInPlace();
+  toast(`Авто-квесты включены! Откройте «Задачи» в EFT или нажмите ${state.settings.hotkeys?.screenSync || 'F6'}.`, 'ok', 4200);
+  if (container) {
+    const obBtn = container.querySelector('#ov-enable-autosync');
+    if (obBtn) obBtn.textContent = 'Открыть настройки авто-квестов';
+  }
+}
 
 function applyScreenSyncTriggerBtnState(btn) {
   if (!btn) return;
+  const hkKey = state.settings.hotkeys?.screenSync || 'F6';
   if (ssCountdownSec > 0) {
     btn.disabled = true;
     btn.textContent = `Сканирование через ${ssCountdownSec}...`;
@@ -2314,7 +3008,7 @@ function applyScreenSyncTriggerBtnState(btn) {
     btn.textContent = 'Сканирую...';
   } else {
     btn.disabled = false;
-    btn.textContent = 'Сканировать через 3 сек';
+    btn.textContent = `Сканировать (3 сек / ${hkKey})`;
   }
 }
 
@@ -2354,26 +3048,27 @@ function startScreenSyncCountdown() {
 
 export function getScreenSyncPillMeta(ss = state.screenSync) {
   const raw = ss && typeof ss === 'object' ? ss : {};
-  const st = String(raw.status || (raw.enabled ? 'waiting_eft' : 'disabled'));
+  const enabled = raw.enabled === true || state.settings.autoScreenSyncEnabled === true;
+  const st = String(raw.status || (enabled ? 'waiting_eft' : 'disabled'));
   switch (st) {
     case 'idle':
     case 'watching':
-      return { dotCls: 'ok', pillText: 'OCR: активен', fullText: 'Активен (мониторинг меню EFT)', st };
+      return { dotCls: 'ok', pillText: 'Авто-квесты: активны', fullText: 'Активны — смотрю меню EFT', st };
     case 'waiting_eft':
-      return { dotCls: 'warn', pillText: 'OCR: ждёт EFT', fullText: 'Ожидание активного окна EFT', st };
+      return { dotCls: 'warn', pillText: 'Авто-квесты: жду EFT', fullText: 'Жду открытое окно EFT («Задачи» / «Персонаж»)', st };
     case 'paused_raid':
-      return { dotCls: 'warn', pillText: 'OCR: пауза (рейд)', fullText: 'Пауза — вы находитесь в рейде', st };
+      return { dotCls: 'warn', pillText: 'Авто-квесты: пауза (рейд)', fullText: 'Пауза — вы в рейде', st };
     case 'scanning':
-      return { dotCls: 'pulse', pillText: 'OCR: скан...', fullText: 'Сканирование экрана...', st };
+      return { dotCls: 'pulse', pillText: 'Авто-квесты: скан...', fullText: 'Сканирую экран...', st };
     case 'black_frame':
-      return { dotCls: 'warn', pillText: 'OCR: нужен Borderless', fullText: 'Чёрный кадр — нужен режим «Без рамок»', st };
+      return { dotCls: 'warn', pillText: 'Авто-квесты: нужен Borderless', fullText: 'Чёрный кадр — нужен режим «Без рамок»', st };
     case 'no_ocr':
-      return { dotCls: 'off', pillText: 'OCR: нет пакета', fullText: 'Языковой пакет Windows OCR не найден', st };
+      return { dotCls: 'off', pillText: 'Авто-квесты: нет OCR', fullText: 'Языковой пакет Windows OCR не найден', st };
     case 'error':
-      return { dotCls: 'off', pillText: 'OCR: ошибка', fullText: raw.reason ? `Ошибка: ${raw.reason}` : 'Ошибка авто-синхронизации', st };
+      return { dotCls: 'off', pillText: 'Авто-квесты: ошибка', fullText: raw.reason ? `Ошибка: ${raw.reason}` : 'Ошибка авто-квестов', st };
     case 'disabled':
     default:
-      return { dotCls: 'off', pillText: 'OCR: выкл', fullText: 'Выключено', st: 'disabled' };
+      return { dotCls: 'off', pillText: 'Авто-квесты: выкл', fullText: 'Выключено — нажмите, чтобы включить в 1 клик', st: 'disabled' };
   }
 }
 
@@ -2381,17 +3076,17 @@ function buildScreenSyncPillHtml() {
   const ss = state.screenSync || {};
   const meta = getScreenSyncPillMeta(ss);
   const titleParts = [meta.fullText];
-  if (ss.reason && meta.st !== 'error') titleParts.push(String(ss.reason));
-  titleParts.push('Открыть настройки OCR');
+  if (ss.reason && meta.st !== 'error' && meta.st !== 'disabled') titleParts.push(String(ss.reason));
+  if (meta.st !== 'disabled') titleParts.push('Открыть настройки');
   const title = titleParts.join(' · ');
-  const undoTitle = ss.undoSummary ? `Отменить: ${ss.undoSummary}` : 'Откатить последний OCR-синк';
+  const undoTitle = ss.undoSummary ? `Отменить: ${ss.undoSummary}` : 'Отменить последний синк';
   return `
     <span class="sync-status-wrap" id="ss-status-wrap">
-      <button type="button" class="sync-status-pill" id="ss-status-pill" data-nav="settings" title="${escapeHtml(title)}">
+      <button type="button" class="sync-status-pill" id="ss-status-pill" data-ss-st="${escapeHtml(meta.st)}" title="${escapeHtml(title)}">
         <span class="dot ${meta.dotCls}"></span>
         <span class="sync-status-text">${escapeHtml(meta.pillText)}</span>
       </button>
-      ${ss.canUndo ? `<button type="button" class="sync-status-undo" id="ss-status-undo" data-batch-id="${escapeHtml(ss.undoBatchId || '')}" title="${escapeHtml(undoTitle)}" aria-label="Отменить последний OCR-синк">↺</button>` : ''}
+      ${ss.canUndo ? `<button type="button" class="sync-status-undo" id="ss-status-undo" data-batch-id="${escapeHtml(ss.undoBatchId || '')}" title="${escapeHtml(undoTitle)}" aria-label="Отменить последний синк">↺</button>` : ''}
     </span>
   `;
 }
@@ -2406,8 +3101,13 @@ function bindScreenSyncPill(container, navTo) {
       postHost('screenSyncUndo', { batchId });
       return;
     }
-    const pill = e.target.closest('[data-nav="settings"]');
-    if (pill) navTo('settings');
+    const pill = e.target.closest('#ss-status-pill');
+    if (!pill) return;
+    if (pill.dataset.ssSt === 'disabled') {
+      enableScreenSyncOneClick(container);
+    } else {
+      navTo('settings');
+    }
   });
 }
 
@@ -2417,11 +3117,12 @@ export function updateScreenSyncPillInPlace() {
   const ss = state.screenSync || {};
   const meta = getScreenSyncPillMeta(ss);
   const titleParts = [meta.fullText];
-  if (ss.reason && meta.st !== 'error') titleParts.push(String(ss.reason));
-  titleParts.push('Открыть настройки OCR');
+  if (ss.reason && meta.st !== 'error' && meta.st !== 'disabled') titleParts.push(String(ss.reason));
+  if (meta.st !== 'disabled') titleParts.push('Открыть настройки');
 
   const pill = wrap.querySelector('#ss-status-pill');
   if (pill) {
+    pill.dataset.ssSt = meta.st;
     pill.title = titleParts.join(' · ');
     const dot = pill.querySelector('.dot');
     if (dot) dot.className = `dot ${meta.dotCls}`;
@@ -2431,13 +3132,13 @@ export function updateScreenSyncPillInPlace() {
 
   let undoBtn = wrap.querySelector('#ss-status-undo');
   if (ss.canUndo) {
-    const undoTitle = ss.undoSummary ? `Отменить: ${ss.undoSummary}` : 'Откатить последний OCR-синк';
+    const undoTitle = ss.undoSummary ? `Отменить: ${ss.undoSummary}` : 'Отменить последний синк';
     if (!undoBtn) {
       undoBtn = document.createElement('button');
       undoBtn.type = 'button';
       undoBtn.className = 'sync-status-undo';
       undoBtn.id = 'ss-status-undo';
-      undoBtn.setAttribute('aria-label', 'Отменить последний OCR-синк');
+      undoBtn.setAttribute('aria-label', 'Отменить последний синк');
       undoBtn.textContent = '↺';
       wrap.appendChild(undoBtn);
     }
@@ -2448,6 +3149,168 @@ export function updateScreenSyncPillInPlace() {
   }
 }
 
+function syncPreviewSelection() {
+  const pv = state.screenSyncPreview;
+  if (!pv || typeof pv !== 'object') {
+    ssPreviewSelected.clear();
+    ssPreviewSig = '';
+    return;
+  }
+  const sugg = Array.isArray(pv.suggestions) ? pv.suggestions : [];
+  const sig = `${pv.screen || ''}|${pv.detectedLevel || ''}|${sugg.map((s) => s.taskId || s.name).join(',')}`;
+  if (sig !== ssPreviewSig) {
+    ssPreviewSig = sig;
+    ssPreviewSelected.clear();
+    for (const s of sugg) {
+      if (s?.taskId) ssPreviewSelected.add(s.taskId);
+    }
+    ssPreviewApplyLevel = true;
+  }
+}
+
+function buildScreenSyncPreviewHtml() {
+  const pv = state.screenSyncPreview;
+  if (!pv || typeof pv !== 'object') return '';
+  const sugg = Array.isArray(pv.suggestions) ? pv.suggestions.filter((s) => s && s.taskId) : [];
+  const curLvl = Number(state.settings.playerLevel || 1);
+  const detLvl = Number(pv.detectedLevel || 0);
+  const hasLvlChange = detLvl >= 1 && detLvl <= 79 && detLvl !== curLvl;
+  if (sugg.length === 0 && !hasLvlChange) return '';
+
+  syncPreviewSelection();
+
+  const statusLabel = (st) => {
+    if (st === 'active') return 'активен';
+    if (st === 'complete') return 'выполнен';
+    if (st === 'failed') return 'провален';
+    return 'новый';
+  };
+
+  return `
+    <div class="ss-preview-bar" id="ss-preview-bar">
+      <div class="ss-preview-head">
+        <div>
+          <span class="ss-preview-title">Найдены квесты с экрана${pv.screen ? ` (${escapeHtml(pv.screen)})` : ''}</span>
+          ${pv.message ? `<span class="ss-preview-msg"> · ${escapeHtml(pv.message)}</span>` : ''}
+        </div>
+        <button type="button" class="btn sm ghost" id="ss-pv-hide">Скрыть</button>
+      </div>
+      ${hasLvlChange ? `
+        <label class="ss-preview-lvl">
+          <input type="checkbox" id="ss-pv-lvl-cb" ${ssPreviewApplyLevel ? 'checked' : ''} style="accent-color:var(--brass)" />
+          <span>Обновить уровень ЧВК: <b>${curLvl}</b> → <b>${detLvl}</b></span>
+        </label>
+      ` : ''}
+      ${sugg.length > 0 ? `
+        <div class="ss-preview-list">
+          ${sugg.map((item) => {
+            const trName = state.tradersById[item.traderId]?.name || item.traderId || '';
+            const checked = ssPreviewSelected.has(item.taskId);
+            const st = item.currentStatus || getTaskStatus(item.taskId);
+            return `
+              <label class="ss-preview-item ${checked ? 'checked' : ''}">
+                <input type="checkbox" data-ss-pv-tid="${escapeHtml(item.taskId)}" ${checked ? 'checked' : ''} style="accent-color:var(--brass)" />
+                <span class="ss-pv-name">${escapeHtml(item.name || item.taskId)}</span>
+                <span class="ss-pv-meta mono">${escapeHtml(trName)}${item.minLvl ? ` · Ур.${item.minLvl}` : ''} · ${escapeHtml(statusLabel(st))}</span>
+              </label>
+            `;
+          }).join('')}
+        </div>
+      ` : ''}
+      <div class="ss-preview-actions">
+        ${sugg.length > 0 ? `
+          <button type="button" class="btn sm primary" id="ss-pv-add-active">Добавить выбранные как Активные</button>
+          <button type="button" class="btn sm success" id="ss-pv-add-complete">Выполненные</button>
+        ` : (hasLvlChange ? `<button type="button" class="btn sm primary" id="ss-pv-apply-lvl">Применить уровень ${detLvl}</button>` : '')}
+      </div>
+    </div>
+  `;
+}
+
+function bindScreenSyncPreview(container, onAfterApply) {
+  const bar = container.querySelector('#ss-preview-bar');
+  if (!bar) return;
+
+  const applyFromPreview = (targetStatus) => {
+    const pv = state.screenSyncPreview;
+    if (!pv) return;
+    const snap = snapshotProgressTasks();
+    const prevLvl = Number(state.settings.playerLevel || 1);
+    const detLvl = Number(pv.detectedLevel || 0);
+    let lvlUpdated = false;
+    if (ssPreviewApplyLevel && detLvl >= 1 && detLvl <= 79 && detLvl !== prevLvl) {
+      state.settings.playerLevel = detLvl;
+      saveSettingsNow();
+      lvlUpdated = true;
+    }
+
+    const ids = targetStatus ? [...ssPreviewSelected].filter(Boolean) : [];
+    for (const id of ids) {
+      if (id) setTaskStatus(id, targetStatus);
+    }
+
+    state.screenSyncPreview = null;
+    ssPreviewSelected.clear();
+    ssPreviewSig = '';
+    window.dispatchEvent(new CustomEvent('raidcmd:badges'));
+    if (typeof onAfterApply === 'function') onAfterApply();
+
+    const parts = [];
+    if (ids.length > 0) parts.push(`${targetStatus === 'complete' ? 'Выполнено' : 'Добавлено активных'}: ${ids.length}`);
+    if (lvlUpdated) parts.push(`Уровень: ${detLvl}`);
+    if (parts.length > 0) {
+      toastAction(
+        parts.join(' · '),
+        'ok',
+        7500,
+        'Отменить',
+        () => {
+          restoreProgressTasks(snap);
+          if (lvlUpdated) {
+            state.settings.playerLevel = prevLvl;
+            saveSettingsNow();
+          }
+          if (typeof onAfterApply === 'function') onAfterApply();
+          toast('Изменения отменены', 'info', 2200);
+        },
+      );
+    }
+  };
+
+  bar.querySelector('#ss-pv-hide')?.addEventListener('click', () => {
+    state.screenSyncPreview = null;
+    ssPreviewSelected.clear();
+    ssPreviewSig = '';
+    bar.remove();
+  });
+  bar.querySelector('#ss-pv-lvl-cb')?.addEventListener('change', (e) => {
+    ssPreviewApplyLevel = !!e.target.checked;
+  });
+  bar.querySelectorAll('input[data-ss-pv-tid]').forEach((cb) => {
+    cb.addEventListener('change', () => {
+      const tid = cb.dataset.ssPvTid;
+      if (cb.checked) ssPreviewSelected.add(tid);
+      else ssPreviewSelected.delete(tid);
+      cb.closest('.ss-preview-item')?.classList.toggle('checked', cb.checked);
+    });
+  });
+  bar.querySelector('#ss-pv-add-active')?.addEventListener('click', () => applyFromPreview('active'));
+  bar.querySelector('#ss-pv-add-complete')?.addEventListener('click', () => applyFromPreview('complete'));
+  bar.querySelector('#ss-pv-apply-lvl')?.addEventListener('click', () => applyFromPreview(''));
+}
+
+export function updateScreenSyncPreviewInPlace(navTo) {
+  const mount = document.getElementById('ss-preview-mount');
+  if (!mount) return;
+  mount.innerHTML = buildScreenSyncPreviewHtml();
+  const container = document.getElementById('view-container');
+  if (!container) return;
+  bindScreenSyncPreview(container, () => {
+    if (state.view === 'overview') renderOverview(container, navTo);
+    else if (state.view === 'quests') renderQuests(container, navTo);
+  });
+}
+
 function formatScreenSyncTime(iso) {
   if (!iso) return '';
   const d = new Date(iso);
@@ -2455,8 +3318,25 @@ function formatScreenSyncTime(iso) {
   return d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
+function formatRawOcrLines(lines) {
+  if (!Array.isArray(lines) || lines.length === 0) {
+    return 'Пока нет строк — откройте «Задачи» в EFT или вставьте скриншот (Ctrl+V).';
+  }
+  return lines.slice(0, 15).map((l, i) => `${String(i + 1).padStart(2, '0')} | ${String(l ?? '')}`).join('\n');
+}
+
 function buildScreenSyncLiveStatusHtml(ss = state.screenSync || {}) {
   const meta = getScreenSyncPillMeta(ss);
+  return `
+    <div class="screen-sync-status-main">
+      <span class="dot ${meta.dotCls}"></span>
+      <span class="screen-sync-status-label">${escapeHtml(meta.fullText)}</span>
+      ${ss.reason && meta.st !== 'error' && meta.st !== 'disabled' ? `<span class="screen-sync-status-reason">· ${escapeHtml(ss.reason)}</span>` : ''}
+    </div>
+  `;
+}
+
+function buildScreenSyncDiagMetaHtml(ss = state.screenSync || {}) {
   const langs = Array.isArray(ss.ocrLanguages)
     ? ss.ocrLanguages.filter(Boolean).join(', ')
     : (typeof ss.ocrLanguages === 'string' ? ss.ocrLanguages : '');
@@ -2475,15 +3355,25 @@ function buildScreenSyncLiveStatusHtml(ss = state.screenSync || {}) {
   if (scanTs) metaBits.push(`Скан: <b>${escapeHtml(scanTs)}</b>`);
   if (appliedTs) metaBits.push(`Применено: <b>${escapeHtml(appliedTs)}</b>`);
   if (statsParts.length) metaBits.push(`Посл.: <b>${escapeHtml(statsParts.join(', '))}</b>`);
+  return metaBits.join(' · ');
+}
 
-  return `
-    <div class="screen-sync-status-main">
-      <span class="dot ${meta.dotCls}"></span>
-      <span class="screen-sync-status-label">${escapeHtml(meta.fullText)}</span>
-      ${ss.reason && meta.st !== 'error' ? `<span class="screen-sync-status-reason">· ${escapeHtml(ss.reason)}</span>` : ''}
-    </div>
-    <div class="screen-sync-status-meta mono">${metaBits.join(' · ')}</div>
-  `;
+function buildScreenSyncDiagnosticsText() {
+  const ss = state.screenSync || {};
+  const meta = getScreenSyncPillMeta(ss);
+  const langs = Array.isArray(ss.ocrLanguages) ? ss.ocrLanguages.filter(Boolean).join(', ') : '';
+  const lines = [
+    `F*CK RAID v${state.appVersion || '0.5.0'} · OCR диагностика`,
+    `Статус: ${meta.fullText} (${meta.st})`,
+    `Включено: ${state.settings.autoScreenSyncEnabled ? 'да' : 'нет'} | OCR доступен: ${ss.ocrAvailable === false ? 'нет' : 'да'} | Black frame: ${ss.blackFrameWarning ? 'да' : 'нет'}`,
+    `Языки OCR: ${langs || 'не указаны'}`,
+    `Последний экран: ${ss.lastScreen || '-'} | Скан: ${ss.lastScanUtc || '-'} | Применено: ${ss.lastAppliedUtc || '-'}`,
+    `Причина: ${ss.reason || '-'}`,
+    '',
+    '--- Последние строки OCR (до 15) ---',
+    formatRawOcrLines(ss.lastOcrLines),
+  ];
+  return lines.join('\n');
 }
 
 function buildScreenSyncWarnHtml(ss = state.screenSync || {}) {
@@ -2504,9 +3394,18 @@ export function updateScreenSyncSettingsInPlace() {
   if (liveEl) liveEl.innerHTML = buildScreenSyncLiveStatusHtml(ss);
   const warnEl = document.getElementById('st-ss-warn-box');
   if (warnEl) warnEl.innerHTML = buildScreenSyncWarnHtml(ss);
+  const diagEl = document.getElementById('st-ss-diag-meta');
+  if (diagEl) diagEl.innerHTML = buildScreenSyncDiagMetaHtml(ss);
+  const rawEl = document.getElementById('st-ss-raw-lines');
+  if (rawEl) rawEl.textContent = formatRawOcrLines(ss.lastOcrLines);
   const undoBtn = document.getElementById('st-ss-undo');
   if (undoBtn) {
+    undoBtn.classList.toggle('hidden', !ss.canUndo);
     undoBtn.disabled = !ss.canUndo;
     undoBtn.title = ss.undoSummary ? `Отменить: ${ss.undoSummary}` : 'Нет изменений для отката';
+  }
+  const mainChk = document.getElementById('st-screen-sync');
+  if (mainChk && document.activeElement !== mainChk) {
+    mainChk.checked = state.settings.autoScreenSyncEnabled === true;
   }
 }

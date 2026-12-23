@@ -38,6 +38,7 @@ public partial class MainWindow : Window
     private bool _webReady;
     private int _isSyncingFlag;
     private bool _startupLogScanDone;
+    private UpdateCheckResult? _lastUpdateInfo;
 
     public MainWindow()
     {
@@ -173,6 +174,7 @@ public partial class MainWindow : Window
         _hotkeys.ToggleOverlayPressed += () => PostToMainDispatcher(ToggleOverlay);
         _hotkeys.ToggleClickThroughPressed += () => PostToMainDispatcher(() => _overlay?.ToggleClickThrough());
         _hotkeys.CenterPlayerPressed += () => SendToAll(new { type = "centerPlayer" });
+        _hotkeys.ScreenSyncPressed += () => _ = _screenSync.TriggerManualScanAsync(0);
 
         _screenSync.StateChanged += st =>
         {
@@ -190,7 +192,8 @@ public partial class MainWindow : Window
                     peerId = _squad.PeerId,
                     nickname = _settings.Current.Nickname,
                     mode = b.Mode,
-                    activeTasks = snap.ActiveTasks.ToList()
+                    activeTasks = snap.ActiveTasks.ToList(),
+                    ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
                 });
             }
             if (b.LevelChanged)
@@ -224,6 +227,10 @@ public partial class MainWindow : Window
                 message = r.Message,
                 blackFrame = r.BlackFrame
             });
+        };
+        _screenSync.PreviewReady += prev =>
+        {
+            SendToMain(new { type = "screenSyncPreview", data = prev });
         };
     }
 
@@ -263,6 +270,25 @@ public partial class MainWindow : Window
 #endif
 
             MainWebView.CoreWebView2.WebMessageReceived += OnWebMessage;
+            MainWebView.CoreWebView2.NavigationStarting += (_, e) =>
+            {
+                if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out var u))
+                {
+                    e.Cancel = true;
+                    return;
+                }
+                if (u.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase) &&
+                    u.Host.Equals("raidcmd.local", StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+                e.Cancel = true;
+                if (e.IsUserInitiated && (u.Scheme == "https" || u.Scheme == "http"))
+                {
+                    try { Process.Start(new ProcessStartInfo(u.AbsoluteUri) { UseShellExecute = true }); }
+                    catch (Exception ex) { Debug.WriteLine($"External nav open failed: {ex.Message}"); }
+                }
+            };
             MainWebView.CoreWebView2.NewWindowRequested += (_, e) =>
             {
                 e.Handled = true;
@@ -302,6 +328,11 @@ public partial class MainWindow : Window
             var mode = _settings.Current.GameMode;
             var progressSnapshot = _progress.GetMode(mode);
             var (card, raw) = await _ocr.CaptureAndRecognizeAsync(_settings.CacheDir, mode, progressSnapshot, cursor);
+            if (card == null && string.Equals(raw, ItemOcrService.NotEftForegroundMessage, StringComparison.Ordinal))
+            {
+                SendToMain(new { type = "statusToast", text = raw, kind = "info" });
+                return;
+            }
 
             PostToMainDispatcher(() =>
             {
@@ -328,6 +359,7 @@ public partial class MainWindow : Window
             mode = newMode,
             hasCache = _api.HasCache(newMode),
             progress = _progress.GetMode(newMode),
+            modeCounts = GetModeCounts(),
             fromLog
         });
         if (!_api.HasCache(newMode))
@@ -383,6 +415,8 @@ public partial class MainWindow : Window
                             bool hasScreenSyncLevel = d.TryGetProperty("screenSyncLevel", out _);
                             bool hasScreenSyncQuests = d.TryGetProperty("screenSyncQuests", out _);
                             bool hasScreenSyncToasts = d.TryGetProperty("screenSyncShowToasts", out _);
+                            bool hasOnboardingDismissed = d.TryGetProperty("onboardingDismissed", out _);
+                            bool hasPmcFaction = d.TryGetProperty("pmcFaction", out _);
 
                             _settings.Update(s =>
                             {
@@ -423,6 +457,12 @@ public partial class MainWindow : Window
                                 if (hasScreenSyncLevel) s.ScreenSyncLevel = patch.ScreenSyncLevel;
                                 if (hasScreenSyncQuests) s.ScreenSyncQuests = patch.ScreenSyncQuests;
                                 if (hasScreenSyncToasts) s.ScreenSyncShowToasts = patch.ScreenSyncShowToasts;
+                                if (hasOnboardingDismissed) s.OnboardingDismissed = patch.OnboardingDismissed;
+                                if (hasPmcFaction)
+                                {
+                                    var pf = (patch.PmcFaction ?? "").Trim().ToUpperInvariant();
+                                    s.PmcFaction = pf is "USEC" or "BEAR" ? pf : "";
+                                }
                             });
 
                             _screenSync.OnSettingsChanged();
@@ -474,7 +514,8 @@ public partial class MainWindow : Window
                                 peerId = _squad.PeerId,
                                 nickname = _settings.Current.Nickname,
                                 mode,
-                                activeTasks = snap.ActiveTasks.ToList()
+                                activeTasks = snap.ActiveTasks.ToList(),
+                                ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
                             });
                         }
                     }
@@ -519,6 +560,11 @@ public partial class MainWindow : Window
                     if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK)
                     {
                         var ext = Path.GetExtension(dlg.FileName).ToLowerInvariant();
+                        if (ext is not (".gif" or ".png" or ".webp"))
+                        {
+                            SendToMain(new { type = "statusToast", text = "Поддерживаются только GIF, PNG и WebP", kind = "warn" });
+                            break;
+                        }
                         var dst = Path.Combine(_settings.CacheDir, "custom_mascot" + ext);
                         foreach (var oldFile in Directory.EnumerateFiles(_settings.CacheDir, "custom_mascot.*"))
                         {
@@ -661,7 +707,8 @@ public partial class MainWindow : Window
                             peerId = _squad.PeerId,
                             nickname = _settings.Current.Nickname,
                             mode = _settings.Current.GameMode,
-                            activeTasks = _progress.GetMode(_settings.Current.GameMode).ActiveTasks.ToList()
+                            activeTasks = _progress.GetMode(_settings.Current.GameMode).ActiveTasks.ToList(),
+                            ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
                         });
                     }
                     SendToMain(new { type = "squadState", state = _squad.GetState(), ok });
@@ -768,8 +815,14 @@ public partial class MainWindow : Window
 
                 case "installUpdate":
                 {
-                    var dlUrl = root.TryGetProperty("downloadUrl", out var dlEl) ? (dlEl.GetString() ?? "") : "";
-                    var sha = root.TryGetProperty("sha256", out var shEl) ? (shEl.GetString() ?? "") : "";
+                    var cached = _lastUpdateInfo;
+                    if (cached == null || !cached.Ok || !cached.HasUpdate || string.IsNullOrWhiteSpace(cached.DownloadUrl))
+                    {
+                        SendToMain(new { type = "updateProgress", pct = 0, stage = "", done = true, ok = false, error = "Сначала выполните проверку обновлений" });
+                        break;
+                    }
+                    var dlUrl = cached.DownloadUrl;
+                    var sha = cached.Sha256;
                     _ = Task.Run(async () =>
                     {
                         var (ok, error) = await UpdateService.DownloadAndLaunchInstallerAsync(
@@ -885,6 +938,115 @@ public partial class MainWindow : Window
                     break;
                 }
 
+                case "screenSyncPasteImage":
+                {
+                    var dataUrl = root.TryGetProperty("dataUrl", out var duEl) ? (duEl.GetString() ?? "") : "";
+                    if (string.IsNullOrWhiteSpace(dataUrl))
+                    {
+                        SendToMain(new
+                        {
+                            type = "screenSyncManualResult",
+                            ok = false,
+                            screen = "",
+                            message = "Буфер обмена не содержит изображение",
+                            blackFrame = false
+                        });
+                        break;
+                    }
+
+                    const int maxDecodedBytes = 12 * 1024 * 1024;
+                    const int maxBase64Chars = (16 * 1024 * 1024) + (512 * 1024); // 16.5 MB
+
+                    var b64 = dataUrl.Trim();
+                    var commaIdx = b64.IndexOf(',');
+                    if (b64.StartsWith("data:", StringComparison.OrdinalIgnoreCase) && commaIdx >= 0)
+                    {
+                        var meta = b64[..commaIdx];
+                        if (!meta.Contains("image/", StringComparison.OrdinalIgnoreCase) ||
+                            !meta.Contains(";base64", StringComparison.OrdinalIgnoreCase))
+                        {
+                            SendToMain(new
+                            {
+                                type = "screenSyncManualResult",
+                                ok = false,
+                                screen = "",
+                                message = "Неподдерживаемый формат изображения (нужен PNG, JPEG, WebP или BMP)",
+                                blackFrame = false
+                            });
+                            break;
+                        }
+                        b64 = b64[(commaIdx + 1)..].Trim();
+                    }
+
+                    if (b64.Length == 0 || b64.Length > maxBase64Chars)
+                    {
+                        SendToMain(new
+                        {
+                            type = "screenSyncManualResult",
+                            ok = false,
+                            screen = "",
+                            message = "Изображение превышает лимит 12 МБ",
+                            blackFrame = false
+                        });
+                        break;
+                    }
+
+                    byte[] bytes;
+                    try
+                    {
+                        bytes = Convert.FromBase64String(b64);
+                    }
+                    catch
+                    {
+                        SendToMain(new
+                        {
+                            type = "screenSyncManualResult",
+                            ok = false,
+                            screen = "",
+                            message = "Повреждённые данные изображения (base64)",
+                            blackFrame = false
+                        });
+                        break;
+                    }
+
+                    if (bytes.Length == 0 || bytes.Length > maxDecodedBytes)
+                    {
+                        SendToMain(new
+                        {
+                            type = "screenSyncManualResult",
+                            ok = false,
+                            screen = "",
+                            message = "Изображение превышает лимит 12 МБ",
+                            blackFrame = false
+                        });
+                        break;
+                    }
+
+                    if (!ScreenSyncService.HasSupportedImageHeader(bytes))
+                    {
+                        SendToMain(new
+                        {
+                            type = "screenSyncManualResult",
+                            ok = false,
+                            screen = "",
+                            message = "Неподдерживаемый формат изображения (PNG, JPEG, WebP, BMP)",
+                            blackFrame = false
+                        });
+                        break;
+                    }
+
+                    var scanRes = await _screenSync.ScanImageBytesAsync(bytes);
+                    SendToMain(new
+                    {
+                        type = "screenSyncManualResult",
+                        ok = scanRes.Ok,
+                        screen = scanRes.Screen,
+                        message = scanRes.Message,
+                        blackFrame = scanRes.BlackFrame
+                    });
+                    break;
+                }
+
                 case "screenSyncUndo":
                 {
                     var batchId = root.TryGetProperty("batchId", out var biEl) ? (biEl.GetString() ?? "") : "";
@@ -899,7 +1061,8 @@ public partial class MainWindow : Window
                             peerId = _squad.PeerId,
                             nickname = _settings.Current.Nickname,
                             mode = undoRes.Mode,
-                            activeTasks = snap.ActiveTasks.ToList()
+                            activeTasks = snap.ActiveTasks.ToList(),
+                            ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
                         });
                     }
                     if (undoRes.RevertedLevel)
@@ -933,6 +1096,23 @@ public partial class MainWindow : Window
         }
     }
 
+    private Dictionary<string, object> GetModeCounts()
+    {
+        var map = new Dictionary<string, object>();
+        foreach (var m in new[] { "regular", "pve", "pvp-season" })
+        {
+            var mp = _progress.GetMode(m);
+            map[m] = new
+            {
+                active = mp.ActiveTasks.Count,
+                completed = mp.CompletedTasks.Count,
+                failed = mp.FailedTasks.Count,
+                total = mp.ActiveTasks.Count + mp.CompletedTasks.Count + mp.FailedTasks.Count
+            };
+        }
+        return map;
+    }
+
     private async Task SendInitStateAsync()
     {
         var mode = _settings.Current.GameMode;
@@ -945,6 +1125,7 @@ public partial class MainWindow : Window
             version = SettingsService.AppVersion,
             settings = _settings.Current,
             progress = _progress.GetMode(mode),
+            modeCounts = GetModeCounts(),
             hasCache,
             watchers = GetWatchersState(),
             squad = _squad.GetState(),
@@ -1004,6 +1185,7 @@ public partial class MainWindow : Window
     private async Task CheckAndSendUpdateAsync(string? repo, bool silent)
     {
         var info = await UpdateService.CheckAsync(repo);
+        if (info.Ok) _lastUpdateInfo = info;
         SendToMain(new
         {
             type = "updateInfo",
@@ -1162,7 +1344,8 @@ public partial class MainWindow : Window
             peerId = _squad.PeerId,
             nickname = _settings.Current.Nickname,
             mode = _settings.Current.GameMode,
-            activeTasks = _progress.GetMode(_settings.Current.GameMode).ActiveTasks.ToList()
+            activeTasks = _progress.GetMode(_settings.Current.GameMode).ActiveTasks.ToList(),
+            ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
         });
         if (_shotWatcher.LastPosition is { } pos)
         {

@@ -30,7 +30,22 @@ public sealed record ScreenSyncStateDto(
     bool CanUndo,
     string UndoBatchId,
     string UndoSummary,
-    ScreenSyncLastStats LastStats);
+    ScreenSyncLastStats LastStats,
+    IReadOnlyList<string> LastOcrLines);
+
+public sealed record ScreenSyncSuggestion(
+    string TaskId,
+    string Name,
+    string TraderId,
+    int MinLvl,
+    string CurrentStatus);
+
+public sealed record ScreenSyncPreviewDto(
+    string Screen,
+    int? DetectedLevel,
+    List<ScreenSyncSuggestion> Suggestions,
+    IReadOnlyList<string> RawLines,
+    string Message);
 
 public sealed record ScreenSyncAppliedItem(
     string TaskId,
@@ -99,8 +114,25 @@ internal sealed record TaskParseResult(
     List<ParsedTaskMatch> Matches,
     int SkippedAmbiguous);
 
+internal sealed record ParsedTaskSuggestion(
+    string TaskId,
+    string Name,
+    string TraderId,
+    int MinLvl,
+    bool ExactMatch,
+    double Score,
+    string MatchedText);
+
+internal sealed record TaskParseResultV2(
+    List<ParsedTaskMatch> Matches,
+    List<ParsedTaskSuggestion> Suggestions,
+    int SkippedAmbiguous);
+
 public sealed class ScreenSyncService : IDisposable
 {
+    public const int MaxPasteImageBytes = 12 * 1024 * 1024;
+    private const int MaxOcrDiagLines = 15;
+    private const int MaxOcrDiagLineLength = 80;
     private const int SigWidth = 64;
     private const int SigHeight = 36;
     private const int SigLength = SigWidth * SigHeight;
@@ -144,6 +176,14 @@ public sealed class ScreenSyncService : IDisposable
         "опыт", "exp", "репутац", "rep", "убежищ", "hideout", "престиж", "prestige",
         "scav", "дикий"
     };
+
+    private static readonly Regex IgnoredLevelContextFuzzyRegex = new(
+        @"(?:sk[il1]{2,3}|ski[l1]|loyalt|навык|h[aа]в[bbl1]+k|haвblк)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexTimeout);
+
+    private static readonly Regex LeadingIconGlyphRegex = new(
+        @"^[оo0]\s+(.{5,})$",
+        RegexOptions.Compiled, RegexTimeout);
 
     // Built-in RU <-> EN trader aliases (normalized lowercase, ё->е) mapped by canonical trader ID
     private static readonly (string TraderId, string[] Aliases)[] BuiltInTraderAliases =
@@ -263,6 +303,8 @@ public sealed class ScreenSyncService : IDisposable
     private string _lastAppliedUtc = "";
     private bool _lastEftForeground;
     private ScreenSyncLastStats _lastStats = new(0, 0, 0, false);
+    private IReadOnlyList<string> _lastOcrLines = Array.Empty<string>();
+    private string _lastSuggestionsKey = "";
     private ScreenSyncStateDto? _lastEmittedState;
     private UndoBatch? _undoBatch;
 
@@ -279,6 +321,7 @@ public sealed class ScreenSyncService : IDisposable
     public event Action<ScreenSyncStateDto>? StateChanged;
     public event Action<ScreenSyncAppliedDto>? BatchApplied;
     public event Action<ScreenSyncManualResultDto>? ManualScanFinished;
+    public event Action<ScreenSyncPreviewDto>? PreviewReady;
 
     public ScreenSyncService(SettingsService settings, ProgressStore progress, LogWatcher logWatcher)
     {
@@ -295,17 +338,17 @@ public sealed class ScreenSyncService : IDisposable
             if (!ItemOcrService.IsOcrAvailable)
             {
                 _status = "no_ocr";
-                _reason = "Windows OCR недоступен (установите языковые пакеты ru/en)";
+                _reason = "Нет Windows OCR (ru/en)";
             }
             else if (!_settings.Current.AutoScreenSyncEnabled)
             {
                 _status = "disabled";
-                _reason = "Автосинхронизация с экрана выключена";
+                _reason = "Выключено в настройках";
             }
             else
             {
                 _status = "waiting_eft";
-                _reason = "Ожидание активного окна Escape from Tarkov";
+                _reason = "Жду окно Escape from Tarkov";
             }
         }
     }
@@ -377,7 +420,7 @@ public sealed class ScreenSyncService : IDisposable
             ClearPendingConfirmations();
             UpdateStatus(
                 ItemOcrService.IsOcrAvailable ? "disabled" : "no_ocr",
-                ItemOcrService.IsOcrAvailable ? "Автосинхронизация с экрана выключена" : "Windows OCR недоступен",
+                ItemOcrService.IsOcrAvailable ? "Выключено в настройках" : "Нет Windows OCR (ru/en)",
                 eftForeground: _lastEftForeground);
         }
         SignalWake();
@@ -442,7 +485,8 @@ public sealed class ScreenSyncService : IDisposable
             CanUndo: canUndo,
             UndoBatchId: _undoBatch?.BatchId ?? "",
             UndoSummary: _undoBatch?.Summary ?? "",
-            LastStats: _lastStats);
+            LastStats: _lastStats,
+            LastOcrLines: _lastOcrLines);
     }
 
     private void UpdateStatus(string status, string reason, bool? eftForeground = null)
@@ -491,7 +535,52 @@ public sealed class ScreenSyncService : IDisposable
         a.UndoBatchId == b.UndoBatchId &&
         a.UndoSummary == b.UndoSummary &&
         a.LastStats == b.LastStats &&
-        a.OcrLanguages.SequenceEqual(b.OcrLanguages, StringComparer.Ordinal);
+        a.OcrLanguages.SequenceEqual(b.OcrLanguages, StringComparer.Ordinal) &&
+        a.LastOcrLines.SequenceEqual(b.LastOcrLines, StringComparer.Ordinal);
+
+    private void SetLastOcrLines(IEnumerable<string>? rawLines)
+    {
+        var sanitized = SanitizeOcrLines(rawLines);
+        lock (_stateLock)
+        {
+            _lastOcrLines = sanitized;
+        }
+        EmitStateIfChanged(force: false);
+    }
+
+    private static IReadOnlyList<string> SanitizeOcrLines(IEnumerable<string>? rawLines)
+    {
+        if (rawLines == null) return Array.Empty<string>();
+        var result = new List<string>(MaxOcrDiagLines);
+        foreach (var raw in rawLines)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            var sb = new StringBuilder(Math.Min(raw.Length, MaxOcrDiagLineLength));
+            bool prevSpace = false;
+            foreach (var ch in raw)
+            {
+                if (char.IsControl(ch) || char.IsWhiteSpace(ch))
+                {
+                    if (!prevSpace && sb.Length > 0)
+                    {
+                        sb.Append(' ');
+                        prevSpace = true;
+                    }
+                }
+                else
+                {
+                    sb.Append(ch);
+                    prevSpace = false;
+                }
+                if (sb.Length >= MaxOcrDiagLineLength) break;
+            }
+            var clean = sb.ToString().Trim();
+            if (clean.Length == 0) continue;
+            result.Add(clean);
+            if (result.Count >= MaxOcrDiagLines) break;
+        }
+        return result;
+    }
 
     private void ClearPendingConfirmations()
     {
@@ -532,23 +621,23 @@ public sealed class ScreenSyncService : IDisposable
             {
                 if (!ItemOcrService.IsOcrAvailable)
                 {
-                    UpdateStatus("no_ocr", "Windows OCR недоступен (установите языковой пакет ru/en)", eftForeground: false);
+                    UpdateStatus("no_ocr", "Нет Windows OCR (ru/en)", eftForeground: false);
                     nextDelayMs = 3000;
                 }
                 else if (!_settings.Current.AutoScreenSyncEnabled)
                 {
-                    UpdateStatus("disabled", "Автосинхронизация с экрана выключена", eftForeground: IsEftForegroundWindow(out _));
+                    UpdateStatus("disabled", "Выключено в настройках", eftForeground: IsEftForegroundWindow(out _));
                     nextDelayMs = 3000;
                 }
                 else if (_logWatcher.IsInRaid)
                 {
                     ClearPendingConfirmations();
-                    UpdateStatus("paused_raid", "Пауза во время рейда", eftForeground: IsEftForegroundWindow(out _));
+                    UpdateStatus("paused_raid", "Пауза: вы в рейде", eftForeground: IsEftForegroundWindow(out _));
                     nextDelayMs = 3000;
                 }
-                else if (!IsEftForegroundWindow(out var rect))
+                else if (!IsEftForegroundWindow(out var rect, out var fullRect))
                 {
-                    UpdateStatus("waiting_eft", "Ожидание активного окна Escape from Tarkov", eftForeground: false);
+                    UpdateStatus("waiting_eft", "Жду окно Escape from Tarkov", eftForeground: false);
                     nextDelayMs = 3000;
                 }
                 else
@@ -566,6 +655,7 @@ public sealed class ScreenSyncService : IDisposable
                         {
                             var outcome = await ExecuteScanPassAsync(
                                 rect,
+                                fullRect,
                                 isManual: false,
                                 bypassIdenticalSkip: hasPendingConfirm,
                                 token).ConfigureAwait(false);
@@ -627,9 +717,9 @@ public sealed class ScreenSyncService : IDisposable
                 return;
             }
 
-            if (!IsEftForegroundWindow(out var rect))
+            if (!IsEftForegroundWindow(out var rect, out var fullRect))
             {
-                UpdateStatus("waiting_eft", "Окно Escape from Tarkov не активно на экране", eftForeground: false);
+                UpdateStatus("waiting_eft", "Жду окно Escape from Tarkov", eftForeground: false);
                 ManualScanFinished?.Invoke(new ScreenSyncManualResultDto(
                     Ok: false, Screen: "", Message: "Окно Escape from Tarkov не активно или свёрнуто", BlackFrame: false));
                 return;
@@ -647,6 +737,7 @@ public sealed class ScreenSyncService : IDisposable
             {
                 var outcome = await ExecuteScanPassAsync(
                     rect,
+                    fullRect,
                     isManual: true,
                     bypassIdenticalSkip: true,
                     token).ConfigureAwait(false);
@@ -671,6 +762,152 @@ public sealed class ScreenSyncService : IDisposable
         finally
         {
             Interlocked.Exchange(ref _manualScanBusy, 0);
+        }
+    }
+
+    public async Task<ScreenSyncManualResultDto> ScanImageBytesAsync(byte[] bytes)
+    {
+        if (bytes == null || bytes.Length == 0)
+            return new ScreenSyncManualResultDto(false, "", "Пустое изображение", false);
+
+        if (bytes.Length > MaxPasteImageBytes)
+            return new ScreenSyncManualResultDto(false, "", "Изображение превышает лимит 12 МБ", false);
+
+        if (!ItemOcrService.IsOcrAvailable)
+            return new ScreenSyncManualResultDto(false, "", "Windows OCR недоступен (установите языки ru/en)", false);
+
+        if (!HasSupportedImageHeader(bytes))
+            return new ScreenSyncManualResultDto(false, "", "Неподдерживаемый формат (PNG, JPEG, WebP, BMP)", false);
+
+        if (!_settings.Current.ScreenSyncLevel && !_settings.Current.ScreenSyncQuests)
+            return new ScreenSyncManualResultDto(false, "", "Включите распознавание уровня или заданий в настройках", false);
+
+        var acquired = await _scanGate.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+        if (!acquired)
+            return new ScreenSyncManualResultDto(false, "", "Сканирование уже выполняется", false);
+
+        try
+        {
+            return await Task.Run(async () =>
+            {
+                using var bmp = await DecodeBitmapFromBytesAsync(bytes).ConfigureAwait(false);
+                if (bmp == null)
+                    return new ScreenSyncManualResultDto(false, "", "Не удалось декодировать изображение", false);
+
+                if (bmp.Width < 320 || bmp.Height < 200)
+                    return new ScreenSyncManualResultDto(false, "", "Изображение слишком маленькое для OCR", false);
+
+                var outcome = await ExecuteBitmapScanAsync(
+                    bmp,
+                    isManual: true,
+                    fromImageBytes: true,
+                    CancellationToken.None).ConfigureAwait(false);
+                return outcome.ManualResult;
+            }).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            return new ScreenSyncManualResultDto(false, "", $"Ошибка OCR-скана изображения: {ex.Message}", false);
+        }
+        finally
+        {
+            _scanGate.Release();
+        }
+    }
+
+    internal static bool HasSupportedImageHeader(byte[] bytes)
+    {
+        if (bytes == null || bytes.Length < 12) return false;
+        // PNG: 89 50 4E 47 0D 0A 1A 0A
+        if (bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47 &&
+            bytes[4] == 0x0D && bytes[5] == 0x0A && bytes[6] == 0x1A && bytes[7] == 0x0A)
+            return true;
+        // JPEG: FF D8 FF
+        if (bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF)
+            return true;
+        // BMP: 42 4D
+        if (bytes[0] == 0x42 && bytes[1] == 0x4D)
+            return true;
+        // WebP: RIFF....WEBP
+        if (bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46 &&
+            bytes[8] == 0x57 && bytes[9] == 0x45 && bytes[10] == 0x42 && bytes[11] == 0x50)
+            return true;
+        return false;
+    }
+
+    private static async Task<Bitmap?> DecodeBitmapFromBytesAsync(byte[] bytes)
+    {
+        const int maxDim = 7680;
+        const long maxPixels = 33_177_600;
+
+        // 1) Fast RAM-only GDI+ path (PNG, JPEG, BMP)
+        try
+        {
+            using var ms = new MemoryStream(bytes, writable: false);
+            using var tmp = Image.FromStream(ms, useEmbeddedColorManagement: false, validateImageData: true);
+            if (tmp.Width > 0 && tmp.Height > 0 && tmp.Width <= maxDim && tmp.Height <= maxDim &&
+                (long)tmp.Width * tmp.Height <= maxPixels)
+            {
+                var copy = new Bitmap(tmp.Width, tmp.Height, PixelFormat.Format32bppArgb);
+                using (var g = Graphics.FromImage(copy))
+                {
+                    g.DrawImage(tmp, 0, 0, tmp.Width, tmp.Height);
+                }
+                return copy;
+            }
+        }
+        catch { }
+
+        // 2) Windows.Graphics.Imaging fallback (handles WebP natively in RAM)
+        try
+        {
+            using var ras = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+            using (var writer = new Windows.Storage.Streams.DataWriter(ras.GetOutputStreamAt(0)))
+            {
+                writer.WriteBytes(bytes);
+                await writer.StoreAsync().AsTask().ConfigureAwait(false);
+                await writer.FlushAsync().AsTask().ConfigureAwait(false);
+                writer.DetachStream();
+            }
+            ras.Seek(0);
+
+            var decoder = await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(ras).AsTask().ConfigureAwait(false);
+            if (decoder.PixelWidth == 0 || decoder.PixelHeight == 0 ||
+                decoder.PixelWidth > maxDim || decoder.PixelHeight > maxDim ||
+                (long)decoder.PixelWidth * decoder.PixelHeight > maxPixels)
+                return null;
+
+            using var softBmp = await decoder.GetSoftwareBitmapAsync(
+                Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8,
+                Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied).AsTask().ConfigureAwait(false);
+
+            int w = softBmp.PixelWidth;
+            int h = softBmp.PixelHeight;
+            var pixelBytes = new byte[w * h * 4];
+            var buffer = new Windows.Storage.Streams.Buffer((uint)pixelBytes.Length);
+            softBmp.CopyToBuffer(buffer);
+            using (var reader = Windows.Storage.Streams.DataReader.FromBuffer(buffer))
+            {
+                reader.ReadBytes(pixelBytes);
+            }
+
+            var outBmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+            var lockData = outBmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+            try
+            {
+                int rowBytes = w * 4;
+                for (int y = 0; y < h; y++)
+                    Marshal.Copy(pixelBytes, y * rowBytes, lockData.Scan0 + y * lockData.Stride, rowBytes);
+            }
+            finally
+            {
+                outBmp.UnlockBits(lockData);
+            }
+            return outBmp;
+        }
+        catch
+        {
+            return null;
         }
     }
 
@@ -736,6 +973,7 @@ public sealed class ScreenSyncService : IDisposable
 
     private async Task<ScanPassOutcome> ExecuteScanPassAsync(
         Rectangle rect,
+        Rectangle fullClientRect,
         bool isManual,
         bool bypassIdenticalSkip,
         CancellationToken token)
@@ -754,7 +992,7 @@ public sealed class ScreenSyncService : IDisposable
                 {
                     _blackFrameWarning = true;
                     _status = "black_frame";
-                    _reason = "Чёрный кадр — включите режим «Без рамки» (Borderless) в EFT";
+                    _reason = "Чёрный кадр — включите «Без рамки»";
                     _lastEftForeground = true;
                 }
             }
@@ -776,10 +1014,10 @@ public sealed class ScreenSyncService : IDisposable
             }
         }
 
-        // Idle skip when frame did not meaningfully change
-        if (!bypassIdenticalSkip && _prevSig != null && sig.DiffMad < 2.0 && sig.ChangedRatio < 0.04)
+        // Idle skip when frame did not meaningfully change (tuned for dark EFT menu transitions)
+        if (!bypassIdenticalSkip && _prevSig != null && sig.DiffMad < 0.8 && sig.ChangedRatio < 0.015)
         {
-            UpdateStatus("watching", "Ожидание изменений на экране EFT", eftForeground: true);
+            UpdateStatus("watching", "Жду смены экрана EFT", eftForeground: true);
             return new ScanPassOutcome(
                 CooldownMs: 1200,
                 ManualResult: new ScreenSyncManualResultDto(true, _lastScreen, "Экран не изменился", false));
@@ -801,31 +1039,110 @@ public sealed class ScreenSyncService : IDisposable
 
         _prevSig = sig.Luma;
 
+        var primaryOutcome = await ExecuteBitmapScanAsync(bmp, isManual, fromImageBytes: false, token).ConfigureAwait(false);
+        // Ultrawide 21:9 fallback: if centered 16:9 crop sliced off full-width menus, scan full clientRect once
+        if (!primaryOutcome.ManualResult.Ok &&
+            !primaryOutcome.ManualResult.BlackFrame &&
+            fullClientRect.Width > rect.Width + 20 &&
+            (primaryOutcome.ManualResult.Screen is "other" or "" or "overall" or "tasks_character" or "tasks_trader") &&
+            !_logWatcher.IsInRaid &&
+            IsEftForegroundWindow(out _, out var freshFullRect))
+        {
+            using var fullBmp = new Bitmap(freshFullRect.Width, freshFullRect.Height, PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(fullBmp))
+            {
+                g.CopyFromScreen(freshFullRect.Location, Point.Empty, freshFullRect.Size);
+            }
+            var fullOutcome = await ExecuteBitmapScanAsync(fullBmp, isManual, fromImageBytes: false, token).ConfigureAwait(false);
+            if (fullOutcome.ManualResult.Ok || (primaryOutcome.ManualResult.Screen == "other" && fullOutcome.ManualResult.Screen != "other"))
+                return fullOutcome;
+        }
+        return primaryOutcome;
+    }
+
+    private async Task<ScanPassOutcome> ExecuteBitmapScanAsync(
+        Bitmap bmp,
+        bool isManual,
+        bool fromImageBytes,
+        CancellationToken token)
+    {
         // Abort if disabled mid-way (for auto scans) or entered raid
-        if (_logWatcher.IsInRaid || (!isManual && !_settings.Current.AutoScreenSyncEnabled))
+        if (!fromImageBytes && (_logWatcher.IsInRaid || (!isManual && !_settings.Current.AutoScreenSyncEnabled)))
         {
             return new ScanPassOutcome(
                 CooldownMs: 3000,
                 ManualResult: new ScreenSyncManualResultDto(false, "", "Сканирование приостановлено", false));
         }
 
-        UpdateStatus("scanning", "Распознавание экрана меню EFT...", eftForeground: true);
+        if (fromImageBytes)
+        {
+            var imgSig = ComputeSignature(bmp, null);
+            if (imgSig.MaxLuma <= 4 || imgSig.AvgLuma < 2.0)
+            {
+                return new ScanPassOutcome(
+                    CooldownMs: 1200,
+                    ManualResult: new ScreenSyncManualResultDto(
+                        Ok: false,
+                        Screen: "",
+                        Message: "Изображение полностью чёрное — если снимали из игры, включите режим «Без рамки» (Borderless) в настройках графики EFT",
+                        BlackFrame: true));
+            }
+        }
 
-        // 1) Fast header-strip OCR (ny: 0.00..0.15)
+        UpdateStatus("scanning", fromImageBytes ? "Сканирую изображение..." : "Сканирую экран EFT...", eftForeground: fromImageBytes ? _lastEftForeground : true);
+
+        var mode = _settings.Current.GameMode is "regular" or "pve" or "pvp-season"
+            ? _settings.Current.GameMode
+            : "regular";
+
+        // 1) Widened header-strip OCR (ny: 0.00..0.22)
         double headerScale = bmp.Height < 900 ? 1.5 : 1.0;
-        if (bmp.Height * 0.15 * headerScale < 110) headerScale = Math.Min(2.0, 130.0 / Math.Max(1.0, bmp.Height * 0.15));
+        if (bmp.Height * 0.22 * headerScale < 140)
+            headerScale = Math.Min(2.0, 160.0 / Math.Max(1.0, bmp.Height * 0.22));
 
         List<OcrLineBox> headerLines;
-        using (var headerRoi = CropRoi(bmp, 0.00, 0.00, 1.00, 0.15, headerScale, contrast: 1.35))
+        using (var headerRoi = CropRoi(bmp, 0.00, 0.00, 1.00, 0.22, headerScale, contrast: 1.35))
         {
             headerLines = await ItemOcrService.RecognizeLinesAsync(headerRoi, runRu: true, runEn: true).ConfigureAwait(false);
         }
 
+        var headerTextNorm = FoldToCyrillic(NormalizeTitle(string.Join(" ", headerLines.Select(l => l.Text))));
+        bool headerAlsoMentionsTasks = HeaderContainsTaskWord(headerTextNorm);
+
         var screen = ClassifyHeader(headerLines);
         if (screen is "overall" or "tasks_character" or "tasks_trader")
         {
-            // Disambiguate active tab using true un-boosted UI tab fill brightness when tabs share the header bar
+            // Soft brightness disambiguation only (never vetoes a recognized tab back to "other")
             screen = RefineActiveTabByBrightness(bmp, headerLines, headerScale, screen);
+        }
+
+        List<OcrLineBox>? fallbackRu = null;
+        List<OcrLineBox>? fallbackEn = null;
+        List<OcrLineBox>? fallbackLines = null;
+        double fallbackHeight = bmp.Height;
+
+        // 1b) Single full-frame downscaled OCR fallback (<= 1600px wide) when header returned "other"
+        if (screen == "other")
+        {
+            double fbScale = bmp.Width > 1600 ? 1600.0 / bmp.Width : 1.0;
+            using (var fullRoi = CropRoi(bmp, 0.00, 0.00, 1.00, 1.00, fbScale, contrast: 1.25))
+            {
+                fallbackHeight = fullRoi.Height;
+                (fallbackRu, fallbackEn) = await ItemOcrService.RecognizeLinesSplitAsync(fullRoi, runRu: true, runEn: true).ConfigureAwait(false);
+                fallbackLines = fallbackRu.Count > 0 ? fallbackRu.Concat(fallbackEn).ToList() : fallbackEn;
+            }
+
+            if (ParseOverallLevelSplit(fallbackRu, fallbackEn).HasValue)
+            {
+                screen = "overall";
+            }
+            else
+            {
+                var index = EnsureIndexLoaded(mode);
+                if (HasFallbackQuestMatch(fallbackRu, index, _settings.Current.PlayerLevel) ||
+                    HasFallbackQuestMatch(fallbackEn, index, _settings.Current.PlayerLevel))
+                    screen = "tasks_fallback";
+            }
         }
 
         var scanUtc = DateTime.UtcNow.ToString("o");
@@ -835,22 +1152,23 @@ public sealed class ScreenSyncService : IDisposable
             _lastScanUtc = scanUtc;
         }
 
+        var initialDiagLines = fallbackLines != null && fallbackLines.Count > 0
+            ? fallbackLines.Select(l => l.Text)
+            : headerLines.Select(l => l.Text);
+        SetLastOcrLines(initialDiagLines);
+
         if (screen == "other")
         {
             ClearPendingConfirmations();
-            UpdateStatus("watching", "Экран меню не содержит уровень или задания", eftForeground: true);
+            UpdateStatus("watching", "Откройте «Общее» или «Задания»", eftForeground: fromImageBytes ? _lastEftForeground : true);
             return new ScanPassOutcome(
                 CooldownMs: isManual ? 1200 : 2200,
                 ManualResult: new ScreenSyncManualResultDto(
                     Ok: false,
                     Screen: "other",
-                    Message: "Откройте экран «Персонаж → Общее», «Персонаж → Задания» или вкладку «Задания» у торговца",
+                    Message: "Не найден экран уровня или заданий. Откройте «Персонаж → Общее», «Персонаж → Задания» или вкладку «Задания» у торговца",
                     BlackFrame: false));
         }
-
-        var mode = _settings.Current.GameMode is "regular" or "pve" or "pvp-season"
-            ? _settings.Current.GameMode
-            : "regular";
 
         // 2) Dispatch screen-specific body ROI OCR
         if (screen == "overall")
@@ -858,27 +1176,47 @@ public sealed class ScreenSyncService : IDisposable
             ClearPendingTaskConfirms();
             if (!_settings.Current.ScreenSyncLevel)
             {
-                UpdateStatus("watching", "Распознавание уровня выключено", eftForeground: true);
+                UpdateStatus("watching", "Скан уровня выключен", eftForeground: fromImageBytes ? _lastEftForeground : true);
                 return new ScanPassOutcome(
                     CooldownMs: 2200,
                     ManualResult: new ScreenSyncManualResultDto(true, "overall", "Распознавание уровня выключено в настройках", false));
             }
 
-            return await HandleOverallScreenAsync(bmp, mode, isManual).ConfigureAwait(false);
+            var overallOutcome = await HandleOverallScreenAsync(bmp, mode, isManual, fromImageBytes, fallbackRu, fallbackEn).ConfigureAwait(false);
+            // If header mentioned both "Общее" and "Задания" and no level was read (not a conflict), retry as tasks_character
+            if (!overallOutcome.ManualResult.Ok &&
+                headerAlsoMentionsTasks &&
+                _settings.Current.ScreenSyncQuests &&
+                !(overallOutcome.ManualResult.Message?.Contains("Расхождение", StringComparison.OrdinalIgnoreCase) ?? false))
+            {
+                lock (_stateLock) { _lastScreen = "tasks_character"; }
+                return await HandleTasksScreenAsync(
+                    bmp, "tasks_character", mode, headerLines, isManual, fromImageBytes, prefetchedRu: null, prefetchedEn: null, prefetchedHeight: 0).ConfigureAwait(false);
+            }
+            return overallOutcome;
         }
 
-        if (screen is "tasks_character" or "tasks_trader")
+        if (screen is "tasks_character" or "tasks_trader" or "tasks_fallback")
         {
             ClearPendingLevelConfirm();
             if (!_settings.Current.ScreenSyncQuests)
             {
-                UpdateStatus("watching", "Распознавание заданий выключено", eftForeground: true);
+                UpdateStatus("watching", "Скан заданий выключен", eftForeground: fromImageBytes ? _lastEftForeground : true);
                 return new ScanPassOutcome(
                     CooldownMs: 1200,
                     ManualResult: new ScreenSyncManualResultDto(true, screen, "Распознавание заданий выключено в настройках", false));
             }
 
-            return await HandleTasksScreenAsync(bmp, screen, mode, headerLines, isManual).ConfigureAwait(false);
+            return await HandleTasksScreenAsync(
+                bmp,
+                screen,
+                mode,
+                headerLines,
+                isManual,
+                fromImageBytes,
+                prefetchedRu: screen == "tasks_fallback" ? fallbackRu : null,
+                prefetchedEn: screen == "tasks_fallback" ? fallbackEn : null,
+                prefetchedHeight: screen == "tasks_fallback" ? fallbackHeight : 0).ConfigureAwait(false);
         }
 
         return new ScanPassOutcome(2200, new ScreenSyncManualResultDto(false, screen, "Не удалось определить экран", false));
@@ -920,41 +1258,88 @@ public sealed class ScreenSyncService : IDisposable
         }
     }
 
-    private async Task<ScanPassOutcome> HandleOverallScreenAsync(Bitmap bmp, string mode, bool isManual)
+    private async Task<ScanPassOutcome> HandleOverallScreenAsync(
+        Bitmap bmp,
+        string mode,
+        bool isManual,
+        bool fromImageBytes,
+        IReadOnlyList<OcrLineBox>? fallbackRu,
+        IReadOnlyList<OcrLineBox>? fallbackEn)
     {
         double roiScale = bmp.Height < 1000 ? 2.0 : 1.5;
 
         int? lvlA;
+        List<OcrLineBox> linesA;
         using (var roiA = CropRoi(bmp, 0.02, 0.14, 0.46, 0.41, roiScale, contrast: 1.35))
         {
-            var linesA = await ItemOcrService.RecognizeLinesAsync(roiA, runRu: true, runEn: true).ConfigureAwait(false);
-            lvlA = ParseOverallLevelLines(linesA);
+            var (ruA, enA) = await ItemOcrService.RecognizeLinesSplitAsync(roiA, runRu: true, runEn: true).ConfigureAwait(false);
+            linesA = ruA.Count > 0 ? ruA : enA;
+            lvlA = ParseOverallLevelSplit(ruA, enA);
+        }
+
+        int? lvlOrig;
+        List<OcrLineBox> linesOrig;
+        using (var roiOrig = CropRoi(bmp, 0.02, 0.14, 0.46, 0.41, roiScale, contrast: 1.0))
+        {
+            var (ruO, enO) = await ItemOcrService.RecognizeLinesSplitAsync(roiOrig, runRu: true, runEn: true).ConfigureAwait(false);
+            linesOrig = ruO.Count > 0 ? ruO : enO;
+            lvlOrig = ParseOverallLevelSplit(ruO, enO);
         }
 
         int? lvlB;
+        List<OcrLineBox> linesB;
         using (var roiB = CropRoi(bmp, 0.02, 0.14, 0.46, 0.41, roiScale, contrast: 1.75))
         {
-            var linesB = await ItemOcrService.RecognizeLinesAsync(roiB, runRu: true, runEn: true).ConfigureAwait(false);
-            lvlB = ParseOverallLevelLines(linesB);
+            var (ruB, enB) = await ItemOcrService.RecognizeLinesSplitAsync(roiB, runRu: true, runEn: true).ConfigureAwait(false);
+            linesB = ruB.Count > 0 ? ruB : enB;
+            lvlB = ParseOverallLevelSplit(ruB, enB);
         }
 
-        if (!lvlA.HasValue || !lvlB.HasValue || lvlA.Value != lvlB.Value)
+        var diagSource = linesA.Count > 0 ? linesA : (linesOrig.Count > 0 ? linesOrig : (linesB.Count > 0 ? linesB : (fallbackRu ?? fallbackEn ?? Array.Empty<OcrLineBox>())));
+        var diagSanitized = SanitizeOcrLines(diagSource.Select(l => l.Text));
+        if (diagSanitized.Count > 0)
+            SetLastOcrLines(diagSanitized);
+
+        var readings = new List<int>(4);
+        if (lvlA.HasValue) readings.Add(lvlA.Value);
+        if (lvlOrig.HasValue) readings.Add(lvlOrig.Value);
+        if (lvlB.HasValue) readings.Add(lvlB.Value);
+        if (readings.Count == 0 && (fallbackRu != null || fallbackEn != null))
+        {
+            var lvlFb = ParseOverallLevelSplit(fallbackRu, fallbackEn);
+            if (lvlFb.HasValue) readings.Add(lvlFb.Value);
+        }
+
+        var distinctLevels = readings.Distinct().ToList();
+        if (distinctLevels.Count != 1)
         {
             ClearPendingLevelConfirm();
-            UpdateStatus("watching", "Уровень ЧВК не распознан уверенно", eftForeground: true);
+            string failMsg = distinctLevels.Count > 1
+                ? "Расхождение при чтении уровня ЧВК — попробуйте снова"
+                : "Не удалось уверенно считать уровень ЧВК на экране «Общее»";
+            UpdateStatus("watching", distinctLevels.Count > 1 ? "Расхождение уровня ЧВК" : "Уровень ЧВК не найден", eftForeground: fromImageBytes ? _lastEftForeground : true);
             return new ScanPassOutcome(
                 CooldownMs: 2200,
                 ManualResult: new ScreenSyncManualResultDto(
-                    Ok: false, Screen: "overall",
-                    Message: "Не удалось уверенно считать уровень ЧВК на экране «Общее»", BlackFrame: false));
+                    Ok: false, Screen: "overall", Message: failMsg, BlackFrame: false));
         }
 
-        int detectedLevel = lvlA.Value;
+        int detectedLevel = distinctLevels[0];
+        bool singlePassOnly = readings.Count == 1;
         int oldLevel = _settings.Current.PlayerLevel;
         if (detectedLevel == oldLevel)
         {
             ClearPendingLevelConfirm();
-            UpdateStatus("watching", $"Уровень ЧВК актуален ({detectedLevel})", eftForeground: true);
+            UpdateStatus("watching", $"Уровень ЧВК актуален ({detectedLevel})", eftForeground: fromImageBytes ? _lastEftForeground : true);
+            if (fromImageBytes)
+            {
+                PreviewReady?.Invoke(new ScreenSyncPreviewDto(
+                    Screen: "overall",
+                    DetectedLevel: detectedLevel,
+                    Suggestions: new List<ScreenSyncSuggestion>(),
+                    RawLines: diagSanitized,
+                    Message: $"Уровень ЧВК уже актуален: {detectedLevel}"));
+            }
             return new ScanPassOutcome(
                 CooldownMs: 2200,
                 ManualResult: new ScreenSyncManualResultDto(
@@ -964,6 +1349,22 @@ public sealed class ScreenSyncService : IDisposable
         bool suspicious = Math.Abs(detectedLevel - oldLevel) > 15 || detectedLevel < oldLevel;
         if (suspicious)
         {
+            if (fromImageBytes)
+            {
+                var confirmMsg = $"Распознан уровень {detectedLevel} (сейчас {oldLevel}). Подтвердите применение";
+                UpdateStatus("watching", $"Найден уровень {detectedLevel} — жду подтверждения", eftForeground: _lastEftForeground);
+                PreviewReady?.Invoke(new ScreenSyncPreviewDto(
+                    Screen: "overall",
+                    DetectedLevel: detectedLevel,
+                    Suggestions: new List<ScreenSyncSuggestion>(),
+                    RawLines: diagSanitized,
+                    Message: confirmMsg));
+                return new ScanPassOutcome(
+                    CooldownMs: 1500,
+                    ManualResult: new ScreenSyncManualResultDto(
+                        Ok: true, Screen: "overall", Message: confirmMsg, BlackFrame: false));
+            }
+
             bool confirmed;
             lock (_stateLock)
             {
@@ -983,12 +1384,21 @@ public sealed class ScreenSyncService : IDisposable
 
             if (!confirmed)
             {
-                UpdateStatus("watching", $"Проверка уровня {detectedLevel} (повторное чтение...)", eftForeground: true);
+                var waitReason = singlePassOnly
+                    ? $"Уровень {detectedLevel} (1 проход) — повторная проверка"
+                    : $"Проверка уровня {detectedLevel}...";
+                UpdateStatus("watching", waitReason, eftForeground: true);
+                PreviewReady?.Invoke(new ScreenSyncPreviewDto(
+                    Screen: "overall",
+                    DetectedLevel: detectedLevel,
+                    Suggestions: new List<ScreenSyncSuggestion>(),
+                    RawLines: diagSanitized,
+                    Message: $"Резкое изменение уровня ({oldLevel} → {detectedLevel}) — подтвердите или повторите скан"));
                 return new ScanPassOutcome(
                     CooldownMs: 1500,
                     ManualResult: new ScreenSyncManualResultDto(
                         Ok: true, Screen: "overall",
-                        Message: $"Резкое изменение уровня ({oldLevel} → {detectedLevel}). Нажмите «Сканировать сейчас» ещё раз для подтверждения",
+                        Message: $"Резкое изменение уровня ({oldLevel} → {detectedLevel}). Нажмите «Сканировать сейчас» ещё раз или подтвердите",
                         BlackFrame: false));
             }
         }
@@ -997,7 +1407,7 @@ public sealed class ScreenSyncService : IDisposable
             ClearPendingLevelConfirm();
         }
 
-        if (_logWatcher.IsInRaid || (!isManual && !_settings.Current.AutoScreenSyncEnabled))
+        if (!fromImageBytes && (_logWatcher.IsInRaid || (!isManual && !_settings.Current.AutoScreenSyncEnabled)))
         {
             return new ScanPassOutcome(3000, new ScreenSyncManualResultDto(false, "overall", "Синхронизация остановлена", false));
         }
@@ -1022,7 +1432,7 @@ public sealed class ScreenSyncService : IDisposable
                 NewLevel: detectedLevel);
         }
 
-        UpdateStatus("watching", summary, eftForeground: true);
+        UpdateStatus("watching", summary, eftForeground: fromImageBytes ? _lastEftForeground : true);
         BatchApplied?.Invoke(new ScreenSyncAppliedDto(
             BatchId: batchId,
             Mode: mode,
@@ -1038,6 +1448,16 @@ public sealed class ScreenSyncService : IDisposable
             CanUndo: true,
             Items: new List<ScreenSyncAppliedItem>()));
 
+        if (fromImageBytes)
+        {
+            PreviewReady?.Invoke(new ScreenSyncPreviewDto(
+                Screen: "overall",
+                DetectedLevel: detectedLevel,
+                Suggestions: new List<ScreenSyncSuggestion>(),
+                RawLines: diagSanitized,
+                Message: summary));
+        }
+
         return new ScanPassOutcome(
             CooldownMs: 2200,
             ManualResult: new ScreenSyncManualResultDto(true, "overall", summary, false));
@@ -1048,12 +1468,16 @@ public sealed class ScreenSyncService : IDisposable
         string screen,
         string mode,
         IReadOnlyList<OcrLineBox> headerLines,
-        bool isManual)
+        bool isManual,
+        bool fromImageBytes,
+        IReadOnlyList<OcrLineBox>? prefetchedRu,
+        IReadOnlyList<OcrLineBox>? prefetchedEn,
+        double prefetchedHeight)
     {
         var index = EnsureIndexLoaded(mode);
         if (index.AllTasks.Count == 0)
         {
-            UpdateStatus("watching", "Кэш заданий ещё не загружен — нажмите «Обновить данные»", eftForeground: true);
+            UpdateStatus("watching", "Кэш заданий пуст — обновите данные", eftForeground: fromImageBytes ? _lastEftForeground : true);
             return new ScanPassOutcome(
                 CooldownMs: 2200,
                 ManualResult: new ScreenSyncManualResultDto(
@@ -1068,28 +1492,86 @@ public sealed class ScreenSyncService : IDisposable
             if (string.IsNullOrEmpty(traderIdFilter))
             {
                 double tScale = bmp.Height < 1000 ? 1.5 : 1.0;
-                using var traderRoi = CropRoi(bmp, 0.02, 0.02, 0.48, 0.12, tScale, contrast: 1.35);
+                using var traderRoi = CropRoi(bmp, 0.02, 0.02, 0.48, 0.14, tScale, contrast: 1.35);
                 var traderLines = await ItemOcrService.RecognizeLinesAsync(traderRoi, runRu: true, runEn: true).ConfigureAwait(false);
                 traderIdFilter = DetectTraderIdFromLines(traderLines, index);
             }
         }
 
-        double bodyScale = bmp.Height < 1000 ? 1.5 : 1.2;
-        double nx = screen == "tasks_trader" ? 0.02 : 0.03;
-        double ny = screen == "tasks_trader" ? 0.14 : 0.13;
-        double nw = screen == "tasks_trader" ? 0.36 : 0.75;
-        double nh = screen == "tasks_trader" ? 0.78 : 0.79;
-
-        List<OcrLineBox> bodyLines;
+        int minSuggestionLen = screen == "tasks_fallback" ? 7 : 4;
+        List<OcrLineBox> bodyRu;
+        List<OcrLineBox> bodyEn;
         double roiHeight;
-        using (var bodyRoi = CropRoi(bmp, nx, ny, nw, nh, bodyScale, contrast: 1.40))
+        TaskParseResultV2 parseRes;
+
+        if ((prefetchedRu != null && prefetchedRu.Count > 0) || (prefetchedEn != null && prefetchedEn.Count > 0))
         {
-            roiHeight = bodyRoi.Height;
-            bodyLines = await ItemOcrService.RecognizeLinesAsync(bodyRoi, runRu: true, runEn: true).ConfigureAwait(false);
+            bodyRu = prefetchedRu?.ToList() ?? new List<OcrLineBox>();
+            bodyEn = prefetchedEn?.ToList() ?? new List<OcrLineBox>();
+            roiHeight = prefetchedHeight > 0 ? prefetchedHeight : bmp.Height;
+            parseRes = ParseTaskLinesSplit(bodyRu, bodyEn, roiHeight, traderIdFilter, _settings.Current.PlayerLevel, index, minSuggestionLen);
+        }
+        else
+        {
+            double bodyScale = bmp.Height < 1000 ? 1.5 : 1.2;
+            // Widened ROI for EFT 1.3.5.1 layouts
+            double nx = 0.02;
+            double ny = 0.12;
+            double nw = screen == "tasks_trader" ? 0.53 : 0.93;
+            double nh = 0.82;
+
+            using (var bodyRoi = CropRoi(bmp, nx, ny, nw, nh, bodyScale, contrast: 1.40))
+            {
+                roiHeight = bodyRoi.Height;
+                (bodyRu, bodyEn) = await ItemOcrService.RecognizeLinesSplitAsync(bodyRoi, runRu: true, runEn: true).ConfigureAwait(false);
+            }
+
+            parseRes = ParseTaskLinesSplit(bodyRu, bodyEn, roiHeight, traderIdFilter, _settings.Current.PlayerLevel, index, minSuggestionLen);
+
+            // Second contrast-free pass at higher scale preserves colored status badges ("В процессе", "Готово к сдаче", "Выполнено")
+            if (screen == "tasks_character" && (parseRes.Matches.Count == 0 || parseRes.Matches.Count < parseRes.Suggestions.Count))
+            {
+                double bodyScale2 = Math.Max(bodyScale, 1.8);
+                List<OcrLineBox> bodyRu2;
+                List<OcrLineBox> bodyEn2;
+                double roiHeight2;
+                using (var bodyRoi2 = CropRoi(bmp, nx, ny, nw, nh, bodyScale2, contrast: 1.0))
+                {
+                    roiHeight2 = bodyRoi2.Height;
+                    (bodyRu2, bodyEn2) = await ItemOcrService.RecognizeLinesSplitAsync(bodyRoi2, runRu: true, runEn: true).ConfigureAwait(false);
+                }
+                var parseRes2 = ParseTaskLinesSplit(bodyRu2, bodyEn2, roiHeight2, traderIdFilter, _settings.Current.PlayerLevel, index, minSuggestionLen);
+                if (parseRes2.Matches.Count > parseRes.Matches.Count ||
+                    (parseRes2.Matches.Count == parseRes.Matches.Count && parseRes2.Suggestions.Count > parseRes.Suggestions.Count))
+                {
+                    parseRes = parseRes2;
+                    bodyRu = bodyRu2;
+                    bodyEn = bodyEn2;
+                }
+            }
         }
 
-        var parseRes = ParseTaskLines(bodyLines, roiHeight, traderIdFilter, _settings.Current.PlayerLevel, index);
+        var diagLines = bodyRu.Count > 0 ? bodyRu : bodyEn;
+        var diagSanitized = SanitizeOcrLines(diagLines.Select(l => l.Text));
+        if (diagSanitized.Count > 0)
+            SetLastOcrLines(diagSanitized);
+
         var currentSnap = _progress.GetMode(mode);
+
+        // Build suggestions list for matched titles without explicit status words (never auto-written!)
+        var suggestions = new List<ScreenSyncSuggestion>();
+        foreach (var sug in parseRes.Suggestions)
+        {
+            var curStatus = GetCurrentTaskStatus(currentSnap, sug.TaskId);
+            if (curStatus is "active" or "complete")
+                continue;
+            suggestions.Add(new ScreenSyncSuggestion(
+                sug.TaskId,
+                sug.Name,
+                sug.TraderId,
+                sug.MinLvl,
+                curStatus));
+        }
 
         var candidatesToApply = new List<(ParsedTaskMatch Match, string PrevStatus)>();
         var seenConfirmKeys = new HashSet<(string taskId, string status)>();
@@ -1104,6 +1586,7 @@ public sealed class ScreenSyncService : IDisposable
                     continue;
 
                 bool needsConfirm =
+                    !fromImageBytes &&
                     (match.Status is "complete" or "failed") &&
                     ((!match.ExactMatch && match.Score <= 0.96) || !match.ExactStatus);
 
@@ -1129,26 +1612,53 @@ public sealed class ScreenSyncService : IDisposable
                 _pendingTaskConfirms.Remove(k);
         }
 
-        if (_logWatcher.IsInRaid || (!isManual && !_settings.Current.AutoScreenSyncEnabled))
+        if (!fromImageBytes && (_logWatcher.IsInRaid || (!isManual && !_settings.Current.AutoScreenSyncEnabled)))
         {
             return new ScanPassOutcome(3000, new ScreenSyncManualResultDto(false, screen, "Синхронизация остановлена", false));
         }
 
+        void EmitSuggestionsIfRelevant(string previewMessage)
+        {
+            if (suggestions.Count == 0 && !fromImageBytes)
+                return;
+            var key = screen + "|" + string.Join(",", suggestions.Select(s => s.TaskId).OrderBy(x => x, StringComparer.Ordinal));
+            bool shouldSend;
+            lock (_stateLock)
+            {
+                shouldSend = isManual || fromImageBytes || key != _lastSuggestionsKey;
+                if (shouldSend) _lastSuggestionsKey = key;
+            }
+            if (shouldSend && (suggestions.Count > 0 || fromImageBytes))
+            {
+                PreviewReady?.Invoke(new ScreenSyncPreviewDto(
+                    Screen: screen,
+                    DetectedLevel: null,
+                    Suggestions: suggestions,
+                    RawLines: diagSanitized,
+                    Message: previewMessage));
+            }
+        }
+
         if (candidatesToApply.Count == 0)
         {
-            string msg = waitingConfirm
-                ? "Найдены задания — повторная проверка на следующем кадре"
-                : (parseRes.Matches.Count > 0
-                    ? $"Актуально: распознано заданий {parseRes.Matches.Count}, новых изменений нет"
-                    : "На экране не найдены однозначные задания со статусом");
+            string msg;
+            if (waitingConfirm)
+                msg = "Найдены задания — повторная проверка на следующем кадре";
+            else if (suggestions.Count > 0)
+                msg = $"Найдены кандидаты без статуса ({suggestions.Count}) — подтвердите в списке";
+            else if (parseRes.Matches.Count > 0)
+                msg = $"Актуально: распознано заданий {parseRes.Matches.Count}, новых изменений нет";
+            else
+                msg = "На экране не найдены однозначные задания";
             if (parseRes.SkippedAmbiguous > 0)
                 msg += $" (пропущено неоднозначных: {parseRes.SkippedAmbiguous})";
 
-            UpdateStatus("watching", msg, eftForeground: true);
+            UpdateStatus("watching", msg, eftForeground: fromImageBytes ? _lastEftForeground : true);
+            EmitSuggestionsIfRelevant(msg);
             return new ScanPassOutcome(
                 CooldownMs: waitingConfirm ? 1200 : 1000,
                 ManualResult: new ScreenSyncManualResultDto(
-                    Ok: parseRes.Matches.Count > 0,
+                    Ok: parseRes.Matches.Count > 0 || suggestions.Count > 0,
                     Screen: screen,
                     Message: msg,
                     BlackFrame: false));
@@ -1162,10 +1672,14 @@ public sealed class ScreenSyncService : IDisposable
 
         if (deltas.Count == 0)
         {
-            UpdateStatus("watching", "Изменений статусов квестов нет", eftForeground: true);
+            string msg = suggestions.Count > 0
+                ? $"Найдены кандидаты без статуса ({suggestions.Count}) — подтвердите в списке"
+                : "Новых изменений нет";
+            UpdateStatus("watching", msg, eftForeground: fromImageBytes ? _lastEftForeground : true);
+            EmitSuggestionsIfRelevant(msg);
             return new ScanPassOutcome(
                 CooldownMs: 1000,
-                ManualResult: new ScreenSyncManualResultDto(true, screen, "Новых изменений нет", false));
+                ManualResult: new ScreenSyncManualResultDto(true, screen, msg, false));
         }
 
         var nameById = index.AllTasks.ToDictionary(t => t.TaskId, t => t.Name, StringComparer.Ordinal);
@@ -1184,6 +1698,8 @@ public sealed class ScreenSyncService : IDisposable
         if (completed > 0) summaryParts.Add($"✓{completed} выполн.");
         if (failed > 0) summaryParts.Add($"×{failed} провал.");
         var summary = $"С экрана: {string.Join(" · ", summaryParts)}";
+        if (suggestions.Count > 0)
+            summary += $" · кандидатов: {suggestions.Count}";
         if (parseRes.SkippedAmbiguous > 0)
             summary += $" (пропущено: {parseRes.SkippedAmbiguous})";
 
@@ -1204,7 +1720,7 @@ public sealed class ScreenSyncService : IDisposable
                 NewLevel: curLevel);
         }
 
-        UpdateStatus("watching", summary, eftForeground: true);
+        UpdateStatus("watching", summary, eftForeground: fromImageBytes ? _lastEftForeground : true);
         BatchApplied?.Invoke(new ScreenSyncAppliedDto(
             BatchId: batchId,
             Mode: mode,
@@ -1219,6 +1735,9 @@ public sealed class ScreenSyncService : IDisposable
             LevelChanged: false,
             CanUndo: true,
             Items: items));
+
+        if (suggestions.Count > 0)
+            EmitSuggestionsIfRelevant($"Применено: {items.Count}. Ещё найдены кандидаты без статуса: {suggestions.Count}");
 
         return new ScanPassOutcome(
             CooldownMs: 1000,
@@ -1460,23 +1979,106 @@ public sealed class ScreenSyncService : IDisposable
         return ClassifyHeader(joined);
     }
 
+    private static bool IsTasksTabToken(string token)
+    {
+        if (string.IsNullOrEmpty(token)) return false;
+        if (token is "задания" or "задачи" or "квесты" or "задании" or "tasks" or "quests")
+            return true;
+        // Handle common WinRT OCR confusions on Bahnschrift/Arial (e.g. "здддния", "3аддния")
+        if (token.Length is >= 6 and <= 8)
+        {
+            var cyr = FoldToCyrillic(token).Replace('3', 'з');
+            if (cyr.StartsWith('з') && (cyr.EndsWith("ия", StringComparison.Ordinal) || cyr.EndsWith("ий", StringComparison.Ordinal)) &&
+                LevenshteinDistance(cyr, "задания") <= 2)
+                return true;
+        }
+        return false;
+    }
+
+    private static int LevenshteinDistance(string a, string b)
+    {
+        var dp = new int[b.Length + 1];
+        for (int j = 0; j <= b.Length; j++) dp[j] = j;
+        for (int i = 1; i <= a.Length; i++)
+        {
+            int prev = dp[0];
+            dp[0] = i;
+            for (int j = 1; j <= b.Length; j++)
+            {
+                int tmp = dp[j];
+                int cost = a[i - 1] == b[j - 1] ? 0 : 1;
+                dp[j] = Math.Min(Math.Min(dp[j] + 1, dp[j - 1] + 1), prev + cost);
+                prev = tmp;
+            }
+        }
+        return dp[b.Length];
+    }
+
+    private static bool HeaderContainsTaskWord(string cyrFoldedNorm)
+    {
+        if (string.IsNullOrEmpty(cyrFoldedNorm)) return false;
+        var tokens = cyrFoldedNorm.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return tokens.Any(IsTasksTabToken) ||
+               FoldToLatin(cyrFoldedNorm).Split(' ', StringSplitOptions.RemoveEmptyEntries).Any(t => t is "tasks" or "quests");
+    }
+
+    private static bool HasFallbackQuestMatch(
+        IReadOnlyList<OcrLineBox> lines,
+        ScreenSyncTaskIndex index,
+        int playerLevel)
+    {
+        if (lines == null || lines.Count == 0 || index.AllTasks.Count == 0)
+            return false;
+
+        foreach (var line in lines)
+        {
+            var norm = NormalizeTitle(line.Text);
+            if (norm.Length < 7) continue;
+            var (_, _, rem) = ExtractStatusFromText(norm);
+            var cand = string.IsNullOrEmpty(rem) ? norm : rem;
+            if (cand.Length < 7) continue;
+            if (index.TraderAliasToId.ContainsKey(cand) || IgnoredMapColumnLabels.Contains(cand, StringComparer.Ordinal))
+                continue;
+            var outcome = MatchTaskTitle(cand, "", playerLevel, index);
+            if (!outcome.Ambiguous && outcome.Entry != null)
+                return true;
+        }
+        return false;
+    }
+
     internal static string ClassifyHeader(string? text)
     {
         var norm = NormalizeTitle(text);
         if (string.IsNullOrEmpty(norm)) return "other";
 
-        var tokens = new HashSet<string>(norm.Split(' ', StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal);
-        bool hasAny(params string[] words) => words.Any(w => w.Contains(' ') ? norm.Contains(w, StringComparison.Ordinal) : tokens.Contains(w));
+        var cyrNorm = FoldToCyrillic(norm);
+        var latNorm = FoldToLatin(norm);
+
+        var tokens = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var src in new[] { norm, cyrNorm, latNorm })
+        {
+            foreach (var tok in src.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                tokens.Add(tok);
+        }
+
+        bool hasAny(params string[] words) => words.Any(w =>
+            w.Contains(' ')
+                ? norm.Contains(w, StringComparison.Ordinal) || cyrNorm.Contains(w, StringComparison.Ordinal) || latNorm.Contains(w, StringComparison.Ordinal)
+                : tokens.Contains(w));
 
         bool hasTraderBuySell = hasAny("купить", "продать", "buy", "sell");
-        bool hasTasks = hasAny("задания", "задачи", "квесты", "tasks", "quests");
+        bool hasTasks = tokens.Any(IsTasksTabToken);
         bool hasOverall = hasAny("общее", "overall");
         bool hasCharTabs = hasAny("снаряжение", "здоровье", "умения", "gear", "health", "skills");
         bool hasTaskColumns = hasAny("текущие", "выполненные", "статус", "торговец", "active", "completed", "status", "trader", "в процессе", "in progress");
         bool hasTraderName = BuiltInTraderAliases.Any(t => t.Aliases.Any(a =>
         {
             var na = NormalizeTitle(a);
-            return na.Contains(' ') ? norm.Contains(na, StringComparison.Ordinal) : tokens.Contains(na);
+            var ca = FoldToCyrillic(na);
+            var la = FoldToLatin(na);
+            return na.Contains(' ')
+                ? norm.Contains(na, StringComparison.Ordinal) || cyrNorm.Contains(ca, StringComparison.Ordinal) || latNorm.Contains(la, StringComparison.Ordinal)
+                : tokens.Contains(na) || tokens.Contains(ca) || tokens.Contains(la);
         }));
 
         if (hasTraderBuySell && hasTasks && !hasCharTabs)
@@ -1488,13 +2090,27 @@ public sealed class ScreenSyncService : IDisposable
         if (hasTasks && hasTaskColumns)
             return "tasks_character";
 
+        if (hasCharTabs && hasTaskColumns)
+            return "tasks_character";
+
         if (hasOverall && !hasTraderBuySell)
             return "overall";
+
+        if (hasTasks && hasCharTabs)
+            return "tasks_character";
 
         if (hasAny("убежище", "hideout", "барахолка", "flea market"))
             return "other";
 
         return "other";
+    }
+
+    internal static int? ParseOverallLevelSplit(IReadOnlyList<OcrLineBox>? ruLines, IReadOnlyList<OcrLineBox>? enLines)
+    {
+        var lr = ruLines != null && ruLines.Count > 0 ? ParseOverallLevelLines(ruLines) : null;
+        var le = enLines != null && enLines.Count > 0 ? ParseOverallLevelLines(enLines) : null;
+        if (lr.HasValue && le.HasValue && lr.Value != le.Value) return null;
+        return lr ?? le;
     }
 
     internal static int? ParseOverallLevelLines(IReadOnlyList<OcrLineBox> lines)
@@ -1519,38 +2135,46 @@ public sealed class ScreenSyncService : IDisposable
         {
             int start = Math.Max(0, matchIndex - 24);
             var pre = line.Substring(start, matchIndex - start).ToLowerInvariant().Replace('ё', 'е');
-            return IgnoredLevelContextTokens.Any(tok => pre.Contains(tok, StringComparison.Ordinal));
+            return IgnoredLevelContextTokens.Any(tok => pre.Contains(tok, StringComparison.Ordinal)) ||
+                   IgnoredLevelContextFuzzyRegex.IsMatch(pre);
         }
 
         static bool HasIgnoredContextWhole(string line)
         {
             var low = line.ToLowerInvariant().Replace('ё', 'е');
-            return IgnoredLevelContextTokens.Any(tok => low.Contains(tok, StringComparison.Ordinal));
+            return IgnoredLevelContextTokens.Any(tok => low.Contains(tok, StringComparison.Ordinal)) ||
+                   IgnoredLevelContextFuzzyRegex.IsMatch(low);
         }
 
         for (int i = 0; i < rawLines.Count; i++)
         {
             var line = rawLines[i];
+            var foldedLine = FoldToCyrillic(line.ToLowerInvariant().Replace('ё', 'е'));
 
             try
             {
-                foreach (Match m in OverallLevelAnchorRegex.Matches(line))
+                foreach (var candidateLine in foldedLine != line.ToLowerInvariant().Replace('ё', 'е')
+                    ? new[] { line, foldedLine }
+                    : new[] { line })
                 {
-                    if (HasIgnoredContextBefore(line, m.Index)) continue;
-                    if (int.TryParse(m.Groups[1].Value, System.Globalization.NumberStyles.Integer,
-                            System.Globalization.CultureInfo.InvariantCulture, out var v) && v is >= 1 and <= 79)
+                    foreach (Match m in OverallLevelAnchorRegex.Matches(candidateLine))
                     {
-                        found.Add(v);
+                        if (HasIgnoredContextBefore(candidateLine, m.Index)) continue;
+                        if (int.TryParse(m.Groups[1].Value, System.Globalization.NumberStyles.Integer,
+                                System.Globalization.CultureInfo.InvariantCulture, out var v) && v is >= 1 and <= 79)
+                        {
+                            found.Add(v);
+                        }
                     }
-                }
 
-                foreach (Match m in OverallLevelTrailingAnchorRegex.Matches(line))
-                {
-                    if (HasIgnoredContextBefore(line, m.Index)) continue;
-                    if (int.TryParse(m.Groups[1].Value, System.Globalization.NumberStyles.Integer,
-                            System.Globalization.CultureInfo.InvariantCulture, out var v) && v is >= 1 and <= 79)
+                    foreach (Match m in OverallLevelTrailingAnchorRegex.Matches(candidateLine))
                     {
-                        found.Add(v);
+                        if (HasIgnoredContextBefore(candidateLine, m.Index)) continue;
+                        if (int.TryParse(m.Groups[1].Value, System.Globalization.NumberStyles.Integer,
+                                System.Globalization.CultureInfo.InvariantCulture, out var v) && v is >= 1 and <= 79)
+                        {
+                            found.Add(v);
+                        }
                     }
                 }
             }
@@ -1564,7 +2188,9 @@ public sealed class ScreenSyncService : IDisposable
             {
                 try
                 {
-                    if (!OnlyLevelLabelRegex.IsMatch(rawLines[i]) || HasIgnoredContextWhole(rawLines[i])) continue;
+                    var fLabel = FoldToCyrillic(rawLines[i].ToLowerInvariant().Replace('ё', 'е'));
+                    if ((!OnlyLevelLabelRegex.IsMatch(rawLines[i]) && !OnlyLevelLabelRegex.IsMatch(fLabel)) ||
+                        HasIgnoredContextWhole(rawLines[i]) || HasIgnoredContextWhole(fLabel)) continue;
                     foreach (var adj in new[] { i - 1, i + 1 })
                     {
                         if (adj < 0 || adj >= rawLines.Count) continue;
@@ -1590,8 +2216,41 @@ public sealed class ScreenSyncService : IDisposable
         int playerLevel,
         ScreenSyncTaskIndex index)
     {
+        var v2 = ParseTaskLinesWithSuggestions(lines, roiHeight, traderIdFilter, playerLevel, index, minSuggestionLen: 4);
+        return new TaskParseResult(v2.Matches, v2.SkippedAmbiguous);
+    }
+
+    internal static TaskParseResultV2 ParseTaskLinesSplit(
+        IReadOnlyList<OcrLineBox>? ruLines,
+        IReadOnlyList<OcrLineBox>? enLines,
+        double roiHeight,
+        string traderIdFilter,
+        int playerLevel,
+        ScreenSyncTaskIndex index,
+        int minSuggestionLen = 4)
+    {
+        var rRu = ruLines != null && ruLines.Count > 0
+            ? ParseTaskLinesWithSuggestions(ruLines, roiHeight, traderIdFilter, playerLevel, index, minSuggestionLen)
+            : new TaskParseResultV2(new List<ParsedTaskMatch>(), new List<ParsedTaskSuggestion>(), 0);
+        var rEn = enLines != null && enLines.Count > 0
+            ? ParseTaskLinesWithSuggestions(enLines, roiHeight, traderIdFilter, playerLevel, index, minSuggestionLen)
+            : new TaskParseResultV2(new List<ParsedTaskMatch>(), new List<ParsedTaskSuggestion>(), 0);
+
+        if (rEn.Matches.Count > rRu.Matches.Count) return rEn;
+        if (rRu.Matches.Count > rEn.Matches.Count) return rRu;
+        return rEn.Suggestions.Count > rRu.Suggestions.Count ? rEn : rRu;
+    }
+
+    internal static TaskParseResultV2 ParseTaskLinesWithSuggestions(
+        IReadOnlyList<OcrLineBox> lines,
+        double roiHeight,
+        string traderIdFilter,
+        int playerLevel,
+        ScreenSyncTaskIndex index,
+        int minSuggestionLen = 4)
+    {
         if (lines == null || lines.Count == 0 || index.AllTasks.Count == 0)
-            return new TaskParseResult(new List<ParsedTaskMatch>(), 0);
+            return new TaskParseResultV2(new List<ParsedTaskMatch>(), new List<ParsedTaskSuggestion>(), 0);
 
         double yTol = Math.Max(4.0, 0.012 * Math.Max(100.0, roiHeight));
         var rows = new List<(double CenterY, double MinY, double MaxY, List<OcrLineBox> Segments)>();
@@ -1632,7 +2291,7 @@ public sealed class ScreenSyncService : IDisposable
             rows[i].Segments.Sort((a, b) => a.Bounds.X.CompareTo(b.Bounds.X));
 
         // Pre-extract status info per row
-        var rowInfos = new List<(double CenterY, double MinY, double MaxY, string Status, bool ExactStatus, bool IsStatusOnly, string TitleCandidate, string RowTraderId)>();
+        var rowInfos = new List<(double CenterY, double MinY, double MaxY, string Status, bool ExactStatus, bool IsStatusOnly, string TitleCandidate, string FirstSegCandidate, string RowTraderId)>();
         foreach (var row in rows)
         {
             var segNorms = row.Segments.Select(s => NormalizeTitle(s.Text)).Where(n => n.Length > 0).ToList();
@@ -1699,12 +2358,42 @@ public sealed class ScreenSyncService : IDisposable
             }
 
             var candidate = NormalizeTitle(string.Join(" ", titleSegs));
-            rowInfos.Add((row.CenterY, row.MinY, row.MaxY, status, exactStatus, isStatusOnly, candidate, rowTraderId));
+            var firstSeg = titleSegs.Count >= 2 ? NormalizeTitle(titleSegs[0]) : "";
+            rowInfos.Add((row.CenterY, row.MinY, row.MaxY, status, exactStatus, isStatusOnly, candidate, firstSeg, rowTraderId));
         }
 
         double adjGapMax = Math.Max(16.0, 0.065 * Math.Max(100.0, roiHeight));
         var bestByTask = new Dictionary<string, ParsedTaskMatch>(StringComparer.Ordinal);
+        var suggestionsByTask = new Dictionary<string, ParsedTaskSuggestion>(StringComparer.Ordinal);
         int skippedAmbiguous = 0;
+
+        void TryAddSuggestion(string titleCand, string rowTraderId)
+        {
+            if (string.IsNullOrEmpty(titleCand) || titleCand.Length < minSuggestionLen)
+                return;
+            if (index.TraderAliasToId.ContainsKey(titleCand) || IgnoredMapColumnLabels.Contains(titleCand, StringComparer.Ordinal))
+                return;
+            var outcome = MatchTaskTitle(titleCand, rowTraderId, playerLevel, index);
+            if (outcome.Ambiguous || outcome.Entry == null)
+                return;
+            var entry = outcome.Entry;
+            if (bestByTask.ContainsKey(entry.TaskId))
+                return;
+            var sug = new ParsedTaskSuggestion(
+                entry.TaskId,
+                entry.Name,
+                entry.TraderId,
+                entry.MinLvl,
+                outcome.ExactMatch,
+                outcome.Score,
+                titleCand);
+            if (!suggestionsByTask.TryGetValue(entry.TaskId, out var prevSug) ||
+                (sug.ExactMatch && !prevSug.ExactMatch) ||
+                (sug.ExactMatch == prevSug.ExactMatch && sug.Score > prevSug.Score))
+            {
+                suggestionsByTask[entry.TaskId] = sug;
+            }
+        }
 
         for (int i = 0; i < rowInfos.Count; i++)
         {
@@ -1727,9 +2416,19 @@ public sealed class ScreenSyncService : IDisposable
                 }
             }
 
-            // STRICT: ignore rows without status OR with "available"/"locked"/"accept"/etc.
-            if (string.IsNullOrEmpty(effectiveStatus) || effectiveStatus == "ignore")
+            // Explicit ignore statuses ("available"/"locked"/"accept"/etc.) are never applied and never suggested
+            if (effectiveStatus == "ignore")
                 continue;
+
+            // Rows without explicit status word go strictly to Suggestions (never auto-written to progress.json!)
+            if (string.IsNullOrEmpty(effectiveStatus))
+            {
+                var before = suggestionsByTask.Count;
+                TryAddSuggestion(r.TitleCandidate, r.RowTraderId);
+                if (suggestionsByTask.Count == before && !string.IsNullOrEmpty(r.FirstSegCandidate) && r.FirstSegCandidate.Length >= 7)
+                    TryAddSuggestion(r.FirstSegCandidate, r.RowTraderId);
+                continue;
+            }
 
             // Guard: never match a row if trader name/map alone leaked through
             if (index.TraderAliasToId.ContainsKey(r.TitleCandidate))
@@ -1742,7 +2441,12 @@ public sealed class ScreenSyncService : IDisposable
                 continue;
             }
             if (matchOutcome.Entry == null)
+            {
+                // Fallback: left column title alone may still be offered as a suggestion when wide ROI included trailing text
+                if (!string.IsNullOrEmpty(r.FirstSegCandidate) && r.FirstSegCandidate.Length >= 7)
+                    TryAddSuggestion(r.FirstSegCandidate, r.RowTraderId);
                 continue;
+            }
 
             var entry = matchOutcome.Entry;
             var parsed = new ParsedTaskMatch(
@@ -1754,17 +2458,20 @@ public sealed class ScreenSyncService : IDisposable
                 Score: matchOutcome.Score,
                 MatchedText: r.TitleCandidate);
 
-            // Conflict resolution within the same frame: prefer complete > failed > active only?
-            // Actually prefer higher match quality (exact > score); never duplicate taskId in output.
             if (!bestByTask.TryGetValue(entry.TaskId, out var existing) ||
                 (parsed.ExactMatch && !existing.ExactMatch) ||
                 (parsed.ExactMatch == existing.ExactMatch && parsed.Score > existing.Score))
             {
                 bestByTask[entry.TaskId] = parsed;
+                suggestionsByTask.Remove(entry.TaskId);
             }
         }
 
-        return new TaskParseResult(bestByTask.Values.ToList(), skippedAmbiguous);
+        // Remove any suggestion that also received an explicit status match in the same frame
+        foreach (var matchedId in bestByTask.Keys)
+            suggestionsByTask.Remove(matchedId);
+
+        return new TaskParseResultV2(bestByTask.Values.ToList(), suggestionsByTask.Values.ToList(), skippedAmbiguous);
     }
 
     private static (string Status, bool Exact, string Remainder) ExtractStatusFromText(string normText)
@@ -1830,6 +2537,16 @@ public sealed class ScreenSyncService : IDisposable
 
         if (exactCandidates.Count > 0)
             return DisambiguateCandidates(exactCandidates, traderIdFilter, playerLevel, exactMatch: true, score: 1.0);
+
+        // Retry without OCR-misread leading circular icon glyph (e.g. "О Проба пера" -> "Проба пера")
+        var glyphMatch = LeadingIconGlyphRegex.Match(candidateNorm);
+        if (glyphMatch.Success)
+        {
+            var stripped = glyphMatch.Groups[1].Value.Trim();
+            var retry = MatchTaskTitle(stripped, traderIdFilter, playerLevel, index);
+            if (retry.Entry != null || retry.Ambiguous)
+                return retry;
+        }
 
         // Short titles: STRICT EXACT match only!
         if (IsShortTitle(candidateNorm))
@@ -1907,7 +2624,12 @@ public sealed class ScreenSyncService : IDisposable
                 return new TitleMatchOutcome(null, false, 0, false);
         }
 
-        if (list.Count > 1 && playerLevel > 0)
+        // Never collapse Prestige / duplicate-title tasks from the same trader by minPlayerLevel
+        bool allSameTitleAndTrader = list.Count > 1 && list.All(c =>
+            string.Equals(c.TraderId, list[0].TraderId, StringComparison.Ordinal) &&
+            string.Equals(c.RuNorm, list[0].RuNorm, StringComparison.Ordinal));
+
+        if (!allSameTitleAndTrader && list.Count > 1 && playerLevel > 0)
         {
             var byLvl = list.Where(c => c.MinLvl <= playerLevel).ToList();
             if (byLvl.Count > 0)
@@ -2087,25 +2809,15 @@ public sealed class ScreenSyncService : IDisposable
         {
             double overallLuma = SampleTabLuma(new[] { "общее", "overall" });
             double tasksLuma = SampleTabLuma(new[] { "задания", "tasks" });
-            double otherCharLuma = SampleTabLuma(new[] { "снаряжение", "здоровье", "умения", "карта", "gear", "health", "skills", "map" });
 
+            // Soft disambiguation only — never veto a correctly OCR'd header back to "other"
             if (overallLuma >= 0 && tasksLuma >= 0)
             {
-                double maxTab = Math.Max(overallLuma, Math.Max(tasksLuma, otherCharLuma));
-                if (otherCharLuma >= maxTab && otherCharLuma - Math.Max(overallLuma, tasksLuma) > 18)
-                    return "other";
-                if (tasksLuma - overallLuma > 18 && tasksLuma >= otherCharLuma)
+                if (tasksLuma - overallLuma > 22)
                     return "tasks_character";
-                if (overallLuma - tasksLuma > 18 && overallLuma >= otherCharLuma)
+                if (overallLuma - tasksLuma > 22)
                     return "overall";
             }
-        }
-        else if (initialScreen == "tasks_trader")
-        {
-            double tasksLuma = SampleTabLuma(new[] { "задания", "tasks" });
-            double buySellLuma = SampleTabLuma(new[] { "купить", "продать", "buy", "sell" });
-            if (tasksLuma >= 0 && buySellLuma >= 0 && buySellLuma - tasksLuma > 18)
-                return "other";
         }
 
         return initialScreen;
@@ -2230,7 +2942,8 @@ public sealed class ScreenSyncService : IDisposable
             g.DrawImage(src, new Rectangle(0, 0, dw, dh), new Rectangle(sx, sy, sw, sh), GraphicsUnit.Pixel);
         }
 
-        ApplyGrayscaleContrast(dst, contrast);
+        if (Math.Abs(contrast - 1.0) > 0.001)
+            ApplyGrayscaleContrast(dst, contrast);
         return dst;
     }
 
@@ -2273,9 +2986,13 @@ public sealed class ScreenSyncService : IDisposable
 
     // ─────────────────────────── BattlEye-Safe user32.dll Window Detection ───────────────────────────
 
-    private static bool IsEftForegroundWindow(out Rectangle contentRect)
+    internal static bool IsEftForegroundWindow(out Rectangle contentRect) =>
+        IsEftForegroundWindow(out contentRect, out _);
+
+    internal static bool IsEftForegroundWindow(out Rectangle contentRect, out Rectangle fullClientRect)
     {
         contentRect = Rectangle.Empty;
+        fullClientRect = Rectangle.Empty;
         try
         {
             var hwnd = GetForegroundWindow();
@@ -2288,10 +3005,30 @@ public sealed class ScreenSyncService : IDisposable
                 return false;
 
             var titleSb = new StringBuilder(256);
-            if (GetWindowText(hwnd, titleSb, titleSb.Capacity) <= 0) return false;
+            GetWindowText(hwnd, titleSb, titleSb.Capacity);
             var title = titleSb.ToString().Trim();
-            if (!string.Equals(title, "EscapeFromTarkov", StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(title, "Escape from Tarkov", StringComparison.OrdinalIgnoreCase))
+            bool matched =
+                string.Equals(title, "EscapeFromTarkov", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(title, "Escape from Tarkov", StringComparison.OrdinalIgnoreCase) ||
+                title.StartsWith("Escape from Tarkov", StringComparison.OrdinalIgnoreCase) ||
+                title.StartsWith("EscapeFromTarkov", StringComparison.OrdinalIgnoreCase);
+
+            if (!matched)
+            {
+                // BattlEye-safe fallback: ProcessName check only (never opens Process.Handle or memory)
+                GetWindowThreadProcessId(hwnd, out uint pid);
+                if (pid != 0 && pid <= int.MaxValue)
+                {
+                    try
+                    {
+                        using var proc = System.Diagnostics.Process.GetProcessById((int)pid);
+                        matched = string.Equals(proc.ProcessName, "EscapeFromTarkov", StringComparison.OrdinalIgnoreCase);
+                    }
+                    catch { }
+                }
+            }
+
+            if (!matched)
                 return false;
 
             if (!GetClientRect(hwnd, out var clientRect)) return false;
@@ -2310,6 +3047,8 @@ public sealed class ScreenSyncService : IDisposable
             var clamped = Rectangle.Intersect(rawRect, System.Windows.Forms.SystemInformation.VirtualScreen);
             if (clamped.Width < MinClientWidth || clamped.Height < MinClientHeight) return false;
 
+            var rawFull = new Rectangle(topLeft.X, topLeft.Y, winW, winH);
+            fullClientRect = Rectangle.Intersect(rawFull, System.Windows.Forms.SystemInformation.VirtualScreen);
             contentRect = clamped;
             return true;
         }
@@ -2359,4 +3098,7 @@ public sealed class ScreenSyncService : IDisposable
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool ClientToScreen(IntPtr hWnd, ref POINT lpPoint);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 }

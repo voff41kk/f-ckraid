@@ -176,7 +176,7 @@ public sealed class TarkovApiService
         var seasonRuTask = safeMode == "pvp-season" ? TryGetStringAsync($"{BaseUrl}/pvp-season/season_ru") : Task.FromResult<string?>(null);
         await Task.WhenAll((Task)bartersTask, craftsTask, seasonTask, seasonRuTask);
 
-        progress?.Invoke("Собираю локальный кэш v0.3.0...", 90);
+        progress?.Invoke($"Собираю локальный кэш v{SettingsService.AppVersion}...", 90);
 
         var tradersRu = ParseDict(tradersRuTask.Result);
         var mapsRu = ParseDict(mapsRuTask.Result);
@@ -659,6 +659,7 @@ public sealed class TarkovApiService
             {
                 foreach (var rq in rqArr.EnumerateArray())
                 {
+                    if (rq.ValueKind != JsonValueKind.Object) continue;
                     var tid = GetStr(rq, "task");
                     if (!string.IsNullOrEmpty(tid)) reqs.Add(tid);
                 }
@@ -800,6 +801,71 @@ public sealed class TarkovApiService
             if (reqGraph.TryGetValue(id, out var rqList))
                 foreach (var r in rqList) reqJson.Add(r);
 
+            var reqDetailsJson = new JsonArray();
+            if (t.TryGetProperty("taskRequirements", out var rqDetArr) && rqDetArr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var rq in rqDetArr.EnumerateArray())
+                {
+                    if (rq.ValueKind != JsonValueKind.Object) continue;
+                    var tid = GetStr(rq, "task");
+                    if (string.IsNullOrEmpty(tid)) continue;
+                    var statusArr = new JsonArray();
+                    if (rq.TryGetProperty("status", out var stEl))
+                    {
+                        if (stEl.ValueKind == JsonValueKind.Array)
+                        {
+                            foreach (var s in stEl.EnumerateArray())
+                                if (s.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(s.GetString()))
+                                    statusArr.Add(s.GetString());
+                        }
+                        else if (stEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(stEl.GetString()))
+                        {
+                            statusArr.Add(stEl.GetString());
+                        }
+                    }
+                    reqDetailsJson.Add(new JsonObject
+                    {
+                        ["task"] = tid,
+                        ["status"] = statusArr
+                    });
+                }
+            }
+
+            var otherReqJson = new JsonArray();
+            if (t.TryGetProperty("otherRequirements", out var orArr) && orArr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var orEl in orArr.EnumerateArray())
+                {
+                    if (orEl.ValueKind != JsonValueKind.Object) continue;
+                    var oType = GetStr(orEl, "type");
+                    if (string.Equals(oType, "globalVariable", StringComparison.OrdinalIgnoreCase))
+                    {
+                        otherReqJson.Add(new JsonObject
+                        {
+                            ["type"] = "globalVariable",
+                            ["varId"] = GetStr(orEl, "variableId"),
+                            ["op"] = GetStr(orEl, "compareMethod"),
+                            ["val"] = GetInt(orEl, "value")
+                        });
+                    }
+                    else if (string.Equals(oType, "dialogue", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var trIds = new JsonArray();
+                        if (orEl.TryGetProperty("traders", out var dTrArr) && dTrArr.ValueKind == JsonValueKind.Array)
+                        {
+                            foreach (var dt in dTrArr.EnumerateArray())
+                                if (dt.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(dt.GetString()))
+                                    trIds.Add(dt.GetString());
+                        }
+                        otherReqJson.Add(new JsonObject
+                        {
+                            ["type"] = "dialogue",
+                            ["traders"] = trIds
+                        });
+                    }
+                }
+            }
+
             var mapsJson = new JsonArray();
             foreach (var mid in mapIds) mapsJson.Add(mid);
 
@@ -809,11 +875,21 @@ public sealed class TarkovApiService
                 foreach (var tr in trArr.EnumerateArray())
                 {
                     if (tr.ValueKind != JsonValueKind.Object) continue;
-                    trReq.Add(new JsonObject
+                    var rType = GetStr(tr, "requirementType", "level");
+                    var op = GetStr(tr, "compareMethod", ">=");
+                    var rawVal = tr.TryGetProperty("value", out var vEl) && vEl.ValueKind == JsonValueKind.Number
+                        ? Math.Round(vEl.GetDouble(), 4)
+                        : GetDbl(tr, "level");
+                    var trObj = new JsonObject
                     {
                         ["trader"] = GetStr(tr, "trader"),
-                        ["level"] = GetInt(tr, "value", GetInt(tr, "level"))
-                    });
+                        ["type"] = rType,
+                        ["op"] = op,
+                        ["val"] = rawVal
+                    };
+                    if (string.Equals(rType, "level", StringComparison.OrdinalIgnoreCase))
+                        trObj["level"] = (int)Math.Round(rawVal);
+                    trReq.Add(trObj);
                 }
             }
 
@@ -881,8 +957,11 @@ public sealed class TarkovApiService
                 ["xp"] = GetInt(t, "experience"),
                 ["kappa"] = kappaSet.Contains(id),
                 ["lk"] = t.TryGetProperty("lightkeeperRequired", out var lkr) && lkr.ValueKind == JsonValueKind.True,
+                ["faction"] = GetStr(t, "factionName", "Any"),
                 ["wiki"] = GetStr(t, "wikiLink"),
                 ["reqs"] = reqJson,
+                ["reqDetails"] = reqDetailsJson,
+                ["otherReq"] = otherReqJson,
                 ["trReq"] = trReq,
                 ["nk"] = nkArrOut,
                 ["rew"] = rewArr,

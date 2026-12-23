@@ -31,6 +31,7 @@ public sealed class SquadRelayService : IDisposable
     private readonly string _peerId = Guid.NewGuid().ToString("N")[..8];
     private static readonly TimeSpan ReplayWindow = TimeSpan.FromMinutes(15);
     private const int Pbkdf2Iterations = 10_000;
+    private const int MaxWsMessageBytes = 256 * 1024;
 
     public bool IsHosting => _listener is { IsListening: true };
     public bool IsConnected => _client is { State: WebSocketState.Open };
@@ -426,6 +427,7 @@ public sealed class SquadRelayService : IDisposable
                 {
                     res = await ws.ReceiveAsync(buf, ct);
                     if (res.MessageType == WebSocketMessageType.Close) return;
+                    if (ms.Length + res.Count > MaxWsMessageBytes) return;
                     ms.Write(buf, 0, res.Count);
                 } while (!res.EndOfMessage);
 
@@ -458,6 +460,7 @@ public sealed class SquadRelayService : IDisposable
                 {
                     res = await ws.ReceiveAsync(buf, ct);
                     if (res.MessageType == WebSocketMessageType.Close) return;
+                    if (ms.Length + res.Count > MaxWsMessageBytes) return;
                     ms.Write(buf, 0, res.Count);
                 } while (!res.EndOfMessage);
 
@@ -510,9 +513,8 @@ public sealed class SquadRelayService : IDisposable
     private static string GenerateRoomCode(int groups)
     {
         const string chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-        var rng = Random.Shared;
         return string.Join("-", Enumerable.Range(0, groups).Select(_ =>
-            new string(Enumerable.Range(0, 4).Select(_ => chars[rng.Next(chars.Length)]).ToArray())));
+            new string(Enumerable.Range(0, 4).Select(_ => chars[RandomNumberGenerator.GetInt32(chars.Length)]).ToArray())));
     }
 
     private static List<string> GetLocalIps()
