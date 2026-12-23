@@ -3,6 +3,8 @@ import {
   isOverlayMode,
   postHost,
   toast,
+  toastAction,
+  mergeScreenSyncState,
   normalizeProgress,
   loadSquadLocal,
   saveSettingsNow,
@@ -40,6 +42,9 @@ import {
   renderHideout,
   renderSquad,
   renderSettings,
+  updateScreenSyncPillInPlace,
+  updateScreenSyncSettingsInPlace,
+  clearScreenSyncCountdown,
 } from './views.js';
 import { renderAmmo, updatePriceHistoryModal } from './ammo.js';
 import { renderGunsmith, resetGunsmithCache } from './gunsmith.js';
@@ -554,6 +559,8 @@ async function handleHostMessage(msg) {
       state.watchers = { ...state.watchers, ...(msg.watchers || {}) };
       state.squadLive = { ...state.squadLive, ...(msg.squad || {}) };
       state.ocrStatus = msg.ocrStatus || state.ocrStatus;
+      if (msg.screenSync) mergeScreenSyncState(msg.screenSync);
+      else if (!isOverlayMode) postHost('getScreenSyncState', {});
       state.progress = normalizeProgress(msg.progress);
       state.selectedMap = state.settings.lastMap || 'customs';
       document.documentElement.setAttribute('data-theme', state.settings.theme || 'olive');
@@ -866,6 +873,94 @@ async function handleHostMessage(msg) {
         const ae = document.activeElement;
         const typing = ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA');
         if (!typing) renderSettings(document.getElementById('view-container'));
+      }
+      break;
+    }
+
+    case 'screenSyncState': {
+      if (isOverlayMode) break;
+      mergeScreenSyncState(msg.data);
+      updateScreenSyncPillInPlace();
+      if (state.view === 'settings') {
+        updateScreenSyncSettingsInPlace();
+      }
+      break;
+    }
+
+    case 'screenSyncApplied': {
+      if (isOverlayMode) break;
+      mergeScreenSyncState({
+        canUndo: !!msg.canUndo,
+        undoBatchId: msg.canUndo ? (msg.batchId || '') : '',
+        undoSummary: msg.canUndo ? (msg.summary || '') : '',
+        lastScreen: msg.screen || state.screenSync?.lastScreen || '',
+        lastAppliedUtc: new Date().toISOString(),
+        lastStats: {
+          tasksAddedActive: Number(msg.tasksAddedActive || 0),
+          tasksCompleted: Number(msg.tasksCompleted || 0),
+          tasksFailed: Number(msg.tasksFailed || 0),
+          levelChanged: !!msg.levelChanged,
+        },
+      });
+      if (state.settings.screenSyncShowToasts !== false) {
+        toastAction(
+          msg.summary || 'OCR-синк применён',
+          'ok',
+          8000,
+          msg.canUndo ? 'Отменить' : '',
+          msg.canUndo ? () => postHost('screenSyncUndo', { batchId: msg.batchId }) : null,
+        );
+      }
+      updateBadges();
+      updateScreenSyncPillInPlace();
+      if (state.view === 'maps') {
+        renderQuestsSidebar();
+        renderOverlays();
+      } else {
+        const ae = document.activeElement;
+        const typing = ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA');
+        if (!typing) renderCurrentView();
+        else if (state.view === 'settings') updateScreenSyncSettingsInPlace();
+      }
+      break;
+    }
+
+    case 'screenSyncUndone': {
+      if (isOverlayMode) break;
+      if (msg.ok && (!msg.batchId || msg.batchId === state.screenSync?.undoBatchId)) {
+        mergeScreenSyncState({ canUndo: false, undoBatchId: '', undoSummary: '' });
+      }
+      toast(msg.summary || 'Изменения OCR отменены', msg.ok ? 'info' : 'warn', 3500);
+      updateBadges();
+      updateScreenSyncPillInPlace();
+      if (state.view === 'maps') {
+        renderQuestsSidebar();
+        renderOverlays();
+      } else {
+        const ae = document.activeElement;
+        const typing = ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA');
+        if (!typing) renderCurrentView();
+        else if (state.view === 'settings') updateScreenSyncSettingsInPlace();
+      }
+      break;
+    }
+
+    case 'screenSyncManualResult': {
+      if (isOverlayMode) break;
+      clearScreenSyncCountdown();
+      toast(
+        msg.message || (msg.ok ? 'Экран просканирован' : 'Не удалось просканировать'),
+        msg.ok ? 'ok' : (msg.blackFrame ? 'warn' : 'info'),
+        msg.blackFrame ? 5500 : 3500,
+      );
+      if (msg.blackFrame) {
+        mergeScreenSyncState({ blackFrameWarning: true, status: 'black_frame' });
+        updateScreenSyncPillInPlace();
+        if (state.view === 'settings') updateScreenSyncSettingsInPlace();
+      } else if (msg.ok && state.screenSync?.blackFrameWarning) {
+        mergeScreenSyncState({ blackFrameWarning: false });
+        updateScreenSyncPillInPlace();
+        if (state.view === 'settings') updateScreenSyncSettingsInPlace();
       }
       break;
     }

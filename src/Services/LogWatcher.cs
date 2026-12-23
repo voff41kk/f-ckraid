@@ -55,6 +55,10 @@ public sealed class LogWatcher : IDisposable
         @"(?:QuestId|questId|taskId)""?\s*[:=]\s*""?([0-9a-f]{24})""?.*?(?:Status|status)""?\s*[:=]\s*""?(Started|Complete|Completed|Success|Failed|Fail)""?",
         RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexTimeout);
 
+    private static readonly Regex RaidStartRegex = new(
+        @"GameStarted|LocalGameWorld\.Init|NetworkGameSession\.Init|Loading map|LoadScene",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexTimeout);
+
     private static readonly Regex RaidEndRegex = new(
         @"GameEnded|exitStatus|LocalGameWorld\.Dispose|NetworkGameSession\.Dispose|LeaveGame",
         RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexTimeout);
@@ -94,9 +98,12 @@ public sealed class LogWatcher : IDisposable
     private readonly Dictionary<string, string> _fileCarryOver = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<(string file, string id, string status)> _seenLiveEvents = new();
     private readonly Dictionary<string, int> _detectedLevels = new(StringComparer.OrdinalIgnoreCase);
+    private string _activeLogDir = "";
+    private volatile bool _isInRaid;
 
     public string CurrentMap { get; private set; } = "";
     public string CurrentMode { get; private set; } = "";
+    public bool IsInRaid { get => _isInRaid; private set => _isInRaid = value; }
     public bool IsWatching => _cts is { IsCancellationRequested: false };
     public string WatchingPath => _logsRoot;
 
@@ -119,8 +126,10 @@ public sealed class LogWatcher : IDisposable
     {
         Stop();
         _logsRoot = logsRoot ?? "";
+        _activeLogDir = "";
         CurrentMap = "";
         CurrentMode = "";
+        IsInRaid = false;
         lock (_offsetLock)
         {
             _fileOffsets.Clear();
@@ -152,6 +161,7 @@ public sealed class LogWatcher : IDisposable
             var initialDir = GetLatestLogDir();
             if (initialDir != null)
             {
+                _activeLogDir = initialDir;
                 try
                 {
                     foreach (var f in Directory.EnumerateFiles(initialDir, "*.log"))
@@ -165,6 +175,8 @@ public sealed class LogWatcher : IDisposable
                     }
                 }
                 catch { }
+
+                RestoreInitialStateFromTail(initialDir);
             }
 
             try
@@ -251,10 +263,129 @@ public sealed class LogWatcher : IDisposable
         fname.Contains("backend", StringComparison.OrdinalIgnoreCase) ||
         fname.Contains("output", StringComparison.OrdinalIgnoreCase);
 
+    private static bool IsNonRaidSceneLine(string line) =>
+        line.Contains("hideout", StringComparison.OrdinalIgnoreCase) ||
+        line.Contains("bunker", StringComparison.OrdinalIgnoreCase) ||
+        line.Contains("menu", StringComparison.OrdinalIgnoreCase);
+
+    private static string ReadFileTail(string filePath, int maxBytes = 65536)
+    {
+        using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        if (fs.Length == 0) return "";
+        long start = Math.Max(0, fs.Length - maxBytes);
+        fs.Seek(start, SeekOrigin.Begin);
+        var buf = new byte[fs.Length - start];
+        int totalRead = 0;
+        while (totalRead < buf.Length)
+        {
+            int read = fs.Read(buf, totalRead, buf.Length - totalRead);
+            if (read == 0) break;
+            totalRead += read;
+        }
+        if (totalRead == 0) return "";
+        int offset = 0;
+        if (start > 0)
+        {
+            int firstNl = Array.IndexOf(buf, (byte)'\n', 0, totalRead);
+            if (firstNl >= 0 && firstNl + 1 < totalRead)
+                offset = firstNl + 1;
+        }
+        return Encoding.UTF8.GetString(buf, offset, totalRead - offset);
+    }
+
+    private void RestoreInitialStateFromTail(string initialDir)
+    {
+        try
+        {
+            var appLog = Directory.EnumerateFiles(initialDir, "*application*.log")
+                .OrderByDescending(f =>
+                {
+                    try { return File.GetLastWriteTimeUtc(f); }
+                    catch { return DateTime.MinValue; }
+                })
+                .FirstOrDefault();
+
+            if (appLog != null)
+            {
+                var tail = ReadFileTail(appLog, 65536);
+                if (!string.IsNullOrEmpty(tail))
+                {
+                    bool inRaid = false;
+                    var lastMap = "";
+                    foreach (var rawLine in tail.Split('\n'))
+                    {
+                        var line = rawLine.TrimEnd('\r');
+                        if (line.Length == 0) continue;
+                        try
+                        {
+                            if (RaidEndRegex.IsMatch(line))
+                            {
+                                inRaid = false;
+                                lastMap = "";
+                                continue;
+                            }
+                            if (RaidStartRegex.IsMatch(line) && !IsNonRaidSceneLine(line))
+                            {
+                                inRaid = true;
+                            }
+                            var m = SceneLoadingRegex.Match(line);
+                            if (m.Success && !IsNonRaidSceneLine(line) && MapAliases.TryGetValue(m.Groups[1].Value, out var norm))
+                            {
+                                lastMap = norm;
+                            }
+                        }
+                        catch (RegexMatchTimeoutException) { }
+                    }
+                    IsInRaid = inRaid;
+                    if (inRaid && !string.IsNullOrEmpty(lastMap))
+                        CurrentMap = lastMap;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"LogWatcher initial app tail failed: {ex.Message}");
+        }
+
+        try
+        {
+            var backendLog = Directory.EnumerateFiles(initialDir, "*backend*.log")
+                .OrderByDescending(f =>
+                {
+                    try { return File.GetLastWriteTimeUtc(f); }
+                    catch { return DateTime.MinValue; }
+                })
+                .FirstOrDefault();
+
+            if (backendLog != null)
+            {
+                var tail = ReadFileTail(backendLog, 65536);
+                var mode = ExtractLastMode(tail);
+                if (!string.IsNullOrEmpty(mode))
+                    CurrentMode = mode;
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"LogWatcher initial backend tail failed: {ex.Message}");
+        }
+    }
+
     private void PollLatestLogs()
     {
         var dir = GetLatestLogDir();
         if (dir == null) return;
+
+        if (string.IsNullOrEmpty(_activeLogDir))
+        {
+            _activeLogDir = dir;
+        }
+        else if (!SettingsService.PathsEqual(_activeLogDir, dir))
+        {
+            _activeLogDir = dir;
+            IsInRaid = false;
+            CurrentMap = "";
+        }
 
         IEnumerable<string> files;
         try { files = Directory.EnumerateFiles(dir, "*.log").ToList(); }
@@ -568,9 +699,17 @@ public sealed class LogWatcher : IDisposable
             {
                 if (RaidEndRegex.IsMatch(line))
                 {
-                    if (live && !string.IsNullOrEmpty(CurrentMap))
-                        RaidEventDetected?.Invoke(new RaidEvent(CurrentMap, CurrentMap, true, lineTs));
+                    var endedMap = CurrentMap;
+                    IsInRaid = false;
+                    CurrentMap = "";
+                    if (live && !string.IsNullOrEmpty(endedMap))
+                        RaidEventDetected?.Invoke(new RaidEvent(endedMap, endedMap, true, lineTs));
                     continue;
+                }
+
+                if (RaidStartRegex.IsMatch(line) && !IsNonRaidSceneLine(line))
+                {
+                    IsInRaid = true;
                 }
 
                 var m = SceneLoadingRegex.Match(line);

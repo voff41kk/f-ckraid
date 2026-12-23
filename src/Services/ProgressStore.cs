@@ -107,6 +107,8 @@ public sealed class ProgressRoot
     };
 }
 
+public sealed record TaskStatusDelta(string TaskId, string PrevStatus, string NewStatus);
+
 public sealed class ProgressStore
 {
     private static readonly HashSet<string> ValidModes = new(StringComparer.Ordinal)
@@ -252,6 +254,117 @@ public sealed class ProgressStore
                 SaveLocked();
         }
         return changed;
+    }
+
+    private static string GetTaskStatusUnsafe(ModeProgress mp, string taskId)
+    {
+        if (mp.CompletedTasks.Contains(taskId)) return "complete";
+        if (mp.ActiveTasks.Contains(taskId)) return "active";
+        if (mp.FailedTasks.Contains(taskId)) return "failed";
+        return "none";
+    }
+
+    private static void SetTaskStatusUnsafe(ModeProgress mp, string taskId, string status)
+    {
+        mp.ActiveTasks.Remove(taskId);
+        mp.CompletedTasks.Remove(taskId);
+        mp.FailedTasks.Remove(taskId);
+        switch (status)
+        {
+            case "active": mp.ActiveTasks.Add(taskId); break;
+            case "complete": mp.CompletedTasks.Add(taskId); break;
+            case "failed": mp.FailedTasks.Add(taskId); break;
+        }
+    }
+
+    public List<TaskStatusDelta> ApplyScreenSyncTasks(string mode, IEnumerable<(string taskId, string status)> updates, string info)
+    {
+        if (!ValidModes.Contains(mode)) mode = "regular";
+        var deltas = new List<TaskStatusDelta>();
+        lock (_lock)
+        {
+            var mp = GetModeUnsafe(mode);
+            var batchInitial = new Dictionary<string, string>(StringComparer.Ordinal);
+            var batchCurrent = new Dictionary<string, string>(StringComparer.Ordinal);
+
+            foreach (var (taskId, rawStatus) in updates)
+            {
+                if (string.IsNullOrWhiteSpace(taskId)) continue;
+                var next = rawStatus switch
+                {
+                    "active" or "started" => "active",
+                    "complete" => "complete",
+                    "failed" => "failed",
+                    _ => ""
+                };
+                if (string.IsNullOrEmpty(next)) continue;
+
+                var cur = GetTaskStatusUnsafe(mp, taskId);
+                if (cur == next) continue;
+
+                // Strictly no downgrade from complete; allowed:
+                // none -> active|complete|failed, active -> complete|failed, failed -> active|complete
+                bool allowed = cur switch
+                {
+                    "none" => next is "active" or "complete" or "failed",
+                    "active" => next is "complete" or "failed",
+                    "failed" => next is "active" or "complete",
+                    "complete" => false,
+                    _ => false
+                };
+                if (!allowed) continue;
+
+                if (!batchInitial.ContainsKey(taskId))
+                    batchInitial[taskId] = cur;
+                SetTaskStatusUnsafe(mp, taskId, next);
+                batchCurrent[taskId] = next;
+            }
+
+            foreach (var (taskId, prev) in batchInitial)
+            {
+                var finalStatus = batchCurrent[taskId];
+                if (!string.Equals(prev, finalStatus, StringComparison.Ordinal))
+                    deltas.Add(new TaskStatusDelta(taskId, prev, finalStatus));
+            }
+
+            if (deltas.Count > 0)
+            {
+                if (!string.IsNullOrEmpty(info))
+                    mp.LastSyncLogInfo = info;
+                SaveLocked();
+            }
+        }
+        return deltas;
+    }
+
+    public List<TaskStatusDelta> RevertTaskDeltas(string mode, IEnumerable<TaskStatusDelta> deltas, string info)
+    {
+        if (!ValidModes.Contains(mode)) mode = "regular";
+        var reverted = new List<TaskStatusDelta>();
+        lock (_lock)
+        {
+            var mp = GetModeUnsafe(mode);
+            foreach (var d in deltas)
+            {
+                if (d == null || string.IsNullOrWhiteSpace(d.TaskId)) continue;
+                var cur = GetTaskStatusUnsafe(mp, d.TaskId);
+                if (!string.Equals(cur, d.NewStatus, StringComparison.Ordinal))
+                    continue;
+                if (d.PrevStatus is not ("none" or "active" or "complete" or "failed"))
+                    continue;
+
+                SetTaskStatusUnsafe(mp, d.TaskId, d.PrevStatus);
+                reverted.Add(d);
+            }
+
+            if (reverted.Count > 0)
+            {
+                if (!string.IsNullOrEmpty(info))
+                    mp.LastSyncLogInfo = info;
+                SaveLocked();
+            }
+        }
+        return reverted;
     }
 
     public void Save()

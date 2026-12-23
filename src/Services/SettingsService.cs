@@ -76,13 +76,19 @@ public sealed class AppSettings
     public bool AutoSyncDataOnStart { get; set; } = true;
     public List<HideoutTimer> HideoutTimers { get; set; } = new();
     public HotkeyConfig Hotkeys { get; set; } = new();
+
+    // v0.4.0 additions (opt-in EFT menu screen OCR auto-sync)
+    public bool AutoScreenSyncEnabled { get; set; } = false;
+    public bool ScreenSyncLevel { get; set; } = true;
+    public bool ScreenSyncQuests { get; set; } = true;
+    public bool ScreenSyncShowToasts { get; set; } = true;
 }
 
 public sealed record EftLogsInstall(string Path, string Version, DateTime LastWriteUtc, string SessionName);
 
 public sealed class SettingsService
 {
-    public const string AppVersion = "0.3.3";
+    public const string AppVersion = "0.4.0";
     // Default GitHub repository so friends get auto-updates out of the box
     public const string DefaultUpdateRepo = "voff41kk/f-ckraid";
 

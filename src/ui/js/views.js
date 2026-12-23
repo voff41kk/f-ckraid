@@ -112,7 +112,8 @@ export function renderOverview(container, navTo) {
           <h1 class="page-title">ОПЕРАТИВНЫЙ <span>ШТАБ</span></h1>
           <div class="page-sub">Личный помощник без подписки · v${escapeHtml(state.appVersion || '0.3.0')} · Режим: <b>${modeLabel(state.settings.gameMode)}</b>${state.progress.lastSyncLogInfo ? ` · ${escapeHtml(state.progress.lastSyncLogInfo)}` : ''}</div>
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          ${buildScreenSyncPillHtml()}
           <button class="btn" id="ov-scan-logs">Сканировать логи</button>
           <button class="btn" id="ov-latest-shot">Позиция из скриншота</button>
           <button class="btn primary" id="ov-open-overlay">Мини-карта (F8)</button>
@@ -249,6 +250,7 @@ export function renderOverview(container, navTo) {
     </div>
   `;
 
+  bindScreenSyncPill(container, navTo);
   document.getElementById('ov-scan-logs')?.addEventListener('click', () => postHost('scanPastLogs'));
   document.getElementById('ov-latest-shot')?.addEventListener('click', () => postHost('readLatestScreenshot'));
   document.getElementById('ov-open-overlay')?.addEventListener('click', () => postHost('toggleOverlay'));
@@ -515,6 +517,7 @@ export function renderQuests(container, navTo) {
           <div class="page-sub">Активных: <b>${state.progress.activeTasks.length}</b> · Выполнено: <b>${state.progress.completedTasks.length}</b> · <label class="q-lvl-inline" title="Уровень ЧВК — сразу фильтрует вкладку «Доступны сейчас»"><span>Ур. ЧВК:</span><input class="input mono q-lvl-input" id="q-player-level" type="number" min="1" max="79" value="${Number(state.settings.playerLevel || 1)}" /></label> · Всего: ${Object.keys(state.tasksById).length}</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          ${buildScreenSyncPillHtml()}
           <div class="pill-tabs" id="q-sub-tabs">
             <button class="pill-tab ${qSubView === 'quests' ? 'active' : ''}" data-sv="quests">Квесты</button>
             <button class="pill-tab ${qSubView === 'extras' ? 'active' : ''}" data-sv="extras">Ачивки и Престиж</button>
@@ -528,6 +531,7 @@ export function renderQuests(container, navTo) {
     </div>
   `;
 
+  bindScreenSyncPill(container, navTo);
   container.querySelectorAll('#q-sub-tabs button').forEach((btn) => {
     btn.addEventListener('click', () => {
       qSubView = btn.dataset.sv;
@@ -1969,6 +1973,35 @@ export function renderSettings(container) {
           </div>
         </div>
 
+        <div class="card" id="st-screen-sync-card">
+          <div class="card-title"><span>АВТО-СИНХРОНИЗАЦИЯ ПО ЭКРАНУ (OCR · BETA)</span></div>
+          <div class="switch-row">
+            <span>Авто-синхронизация меню EFT (Windows OCR)</span>
+            <input type="checkbox" id="st-screen-sync" ${s.autoScreenSyncEnabled === true ? 'checked' : ''} />
+          </div>
+          <div class="switch-row sub">
+            <span>Считывать уровень ЧВК («Персонаж → Общее»)</span>
+            <input type="checkbox" id="st-ss-level" ${s.screenSyncLevel !== false ? 'checked' : ''} />
+          </div>
+          <div class="switch-row sub">
+            <span>Собирать квесты («Задачи»)</span>
+            <input type="checkbox" id="st-ss-quests" ${s.screenSyncQuests !== false ? 'checked' : ''} />
+          </div>
+          <div class="switch-row sub">
+            <span>Показывать уведомления с кнопкой «Отменить»</span>
+            <input type="checkbox" id="st-ss-toasts" ${s.screenSyncShowToasts !== false ? 'checked' : ''} />
+          </div>
+          <div class="screen-sync-note">
+            Работает 100% в ОЗУ — скриншоты не сохраняются и никуда не отправляются. Захватывается только активное окно EFT (<code>UnityWndClass</code>), в рейде ставится пауза. Для захвата нужен режим экрана «Без рамок» (Borderless). Убежище — в следующем этапе.
+          </div>
+          <div class="screen-sync-status" id="st-ss-live-status">${buildScreenSyncLiveStatusHtml(state.screenSync)}</div>
+          <div id="st-ss-warn-box">${buildScreenSyncWarnHtml(state.screenSync)}</div>
+          <div class="screen-sync-actions">
+            <button type="button" class="btn primary sm" id="st-ss-trigger">Сканировать через 3 сек</button>
+            <button type="button" class="btn sm" id="st-ss-undo" ${state.screenSync?.canUndo ? '' : 'disabled'} title="${escapeHtml(state.screenSync?.undoSummary ? `Отменить: ${state.screenSync.undoSummary}` : 'Нет изменений для отката')}">Откатить последний синк</button>
+          </div>
+        </div>
+
         <div class="card">
           <div class="card-title"><span>ГОРЯЧИЕ КЛАВИШИ И ОВЕРЛЕЙ</span></div>
           <div style="display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--text-muted);margin-bottom:12px">
@@ -2078,10 +2111,25 @@ export function renderSettings(container) {
   bindToggle('st-autofloor', 'autoSwitchFloor');
   bindToggle('st-automode', 'autoSwitchMode');
   bindToggle('st-autosync', 'autoSyncQuestsFromLogs');
+  bindToggle('st-screen-sync', 'autoScreenSyncEnabled');
+  bindToggle('st-ss-level', 'screenSyncLevel');
+  bindToggle('st-ss-quests', 'screenSyncQuests');
+  bindToggle('st-ss-toasts', 'screenSyncShowToasts');
   bindToggle('st-ocr-en', 'enableOcrHotkey');
   bindToggle('st-sound-pings', 'soundPingsEnabled');
   bindToggle('st-autosync-start', 'autoSyncDataOnStart');
   bindToggle('st-auto-upd', 'autoCheckUpdates');
+
+  const ssTriggerBtn = document.getElementById('st-ss-trigger');
+  applyScreenSyncTriggerBtnState(ssTriggerBtn);
+  ssTriggerBtn?.addEventListener('click', () => {
+    if (ssCountdownSec !== 0) return;
+    startScreenSyncCountdown();
+  });
+  document.getElementById('st-ss-undo')?.addEventListener('click', () => {
+    if (!state.screenSync?.canUndo) return;
+    postHost('screenSyncUndo', { batchId: state.screenSync.undoBatchId || '' });
+  });
 
   document.getElementById('st-opacity')?.addEventListener('input', (e) => {
     const val = Number(e.target.value);
@@ -2249,4 +2297,216 @@ function modeLabel(m) {
   if (m === 'pve') return 'PvE';
   if (m === 'pvp-season') return 'Сезон';
   return 'PvP';
+}
+
+// ---------------- SCREEN SYNC (OCR · BETA) HELPERS ----------------
+let ssCountdownTimer = null;
+let ssCountdownSafetyTimer = null;
+let ssCountdownSec = 0;
+
+function applyScreenSyncTriggerBtnState(btn) {
+  if (!btn) return;
+  if (ssCountdownSec > 0) {
+    btn.disabled = true;
+    btn.textContent = `Сканирование через ${ssCountdownSec}...`;
+  } else if (ssCountdownSec === -1) {
+    btn.disabled = true;
+    btn.textContent = 'Сканирую...';
+  } else {
+    btn.disabled = false;
+    btn.textContent = 'Сканировать через 3 сек';
+  }
+}
+
+export function clearScreenSyncCountdown() {
+  if (ssCountdownTimer) {
+    clearInterval(ssCountdownTimer);
+    ssCountdownTimer = null;
+  }
+  if (ssCountdownSafetyTimer) {
+    clearTimeout(ssCountdownSafetyTimer);
+    ssCountdownSafetyTimer = null;
+  }
+  ssCountdownSec = 0;
+  applyScreenSyncTriggerBtnState(document.getElementById('st-ss-trigger'));
+}
+
+function startScreenSyncCountdown() {
+  clearScreenSyncCountdown();
+  ssCountdownSec = 3;
+  applyScreenSyncTriggerBtnState(document.getElementById('st-ss-trigger'));
+  postHost('screenSyncTrigger', { delayMs: 3000 });
+  ssCountdownTimer = setInterval(() => {
+    if (ssCountdownSec > 1) {
+      ssCountdownSec -= 1;
+      applyScreenSyncTriggerBtnState(document.getElementById('st-ss-trigger'));
+    } else {
+      clearInterval(ssCountdownTimer);
+      ssCountdownTimer = null;
+      ssCountdownSec = -1;
+      applyScreenSyncTriggerBtnState(document.getElementById('st-ss-trigger'));
+    }
+  }, 1000);
+  ssCountdownSafetyTimer = setTimeout(() => {
+    clearScreenSyncCountdown();
+  }, 12000);
+}
+
+export function getScreenSyncPillMeta(ss = state.screenSync) {
+  const raw = ss && typeof ss === 'object' ? ss : {};
+  const st = String(raw.status || (raw.enabled ? 'waiting_eft' : 'disabled'));
+  switch (st) {
+    case 'idle':
+    case 'watching':
+      return { dotCls: 'ok', pillText: 'OCR: активен', fullText: 'Активен (мониторинг меню EFT)', st };
+    case 'waiting_eft':
+      return { dotCls: 'warn', pillText: 'OCR: ждёт EFT', fullText: 'Ожидание активного окна EFT', st };
+    case 'paused_raid':
+      return { dotCls: 'warn', pillText: 'OCR: пауза (рейд)', fullText: 'Пауза — вы находитесь в рейде', st };
+    case 'scanning':
+      return { dotCls: 'pulse', pillText: 'OCR: скан...', fullText: 'Сканирование экрана...', st };
+    case 'black_frame':
+      return { dotCls: 'warn', pillText: 'OCR: нужен Borderless', fullText: 'Чёрный кадр — нужен режим «Без рамок»', st };
+    case 'no_ocr':
+      return { dotCls: 'off', pillText: 'OCR: нет пакета', fullText: 'Языковой пакет Windows OCR не найден', st };
+    case 'error':
+      return { dotCls: 'off', pillText: 'OCR: ошибка', fullText: raw.reason ? `Ошибка: ${raw.reason}` : 'Ошибка авто-синхронизации', st };
+    case 'disabled':
+    default:
+      return { dotCls: 'off', pillText: 'OCR: выкл', fullText: 'Выключено', st: 'disabled' };
+  }
+}
+
+function buildScreenSyncPillHtml() {
+  const ss = state.screenSync || {};
+  const meta = getScreenSyncPillMeta(ss);
+  const titleParts = [meta.fullText];
+  if (ss.reason && meta.st !== 'error') titleParts.push(String(ss.reason));
+  titleParts.push('Открыть настройки OCR');
+  const title = titleParts.join(' · ');
+  const undoTitle = ss.undoSummary ? `Отменить: ${ss.undoSummary}` : 'Откатить последний OCR-синк';
+  return `
+    <span class="sync-status-wrap" id="ss-status-wrap">
+      <button type="button" class="sync-status-pill" id="ss-status-pill" data-nav="settings" title="${escapeHtml(title)}">
+        <span class="dot ${meta.dotCls}"></span>
+        <span class="sync-status-text">${escapeHtml(meta.pillText)}</span>
+      </button>
+      ${ss.canUndo ? `<button type="button" class="sync-status-undo" id="ss-status-undo" data-batch-id="${escapeHtml(ss.undoBatchId || '')}" title="${escapeHtml(undoTitle)}" aria-label="Отменить последний OCR-синк">↺</button>` : ''}
+    </span>
+  `;
+}
+
+function bindScreenSyncPill(container, navTo) {
+  const wrap = container.querySelector('#ss-status-wrap');
+  if (!wrap) return;
+  wrap.addEventListener('click', (e) => {
+    const undoBtn = e.target.closest('#ss-status-undo');
+    if (undoBtn) {
+      const batchId = undoBtn.dataset.batchId || state.screenSync?.undoBatchId || '';
+      postHost('screenSyncUndo', { batchId });
+      return;
+    }
+    const pill = e.target.closest('[data-nav="settings"]');
+    if (pill) navTo('settings');
+  });
+}
+
+export function updateScreenSyncPillInPlace() {
+  const wrap = document.getElementById('ss-status-wrap');
+  if (!wrap) return;
+  const ss = state.screenSync || {};
+  const meta = getScreenSyncPillMeta(ss);
+  const titleParts = [meta.fullText];
+  if (ss.reason && meta.st !== 'error') titleParts.push(String(ss.reason));
+  titleParts.push('Открыть настройки OCR');
+
+  const pill = wrap.querySelector('#ss-status-pill');
+  if (pill) {
+    pill.title = titleParts.join(' · ');
+    const dot = pill.querySelector('.dot');
+    if (dot) dot.className = `dot ${meta.dotCls}`;
+    const txt = pill.querySelector('.sync-status-text');
+    if (txt) txt.textContent = meta.pillText;
+  }
+
+  let undoBtn = wrap.querySelector('#ss-status-undo');
+  if (ss.canUndo) {
+    const undoTitle = ss.undoSummary ? `Отменить: ${ss.undoSummary}` : 'Откатить последний OCR-синк';
+    if (!undoBtn) {
+      undoBtn = document.createElement('button');
+      undoBtn.type = 'button';
+      undoBtn.className = 'sync-status-undo';
+      undoBtn.id = 'ss-status-undo';
+      undoBtn.setAttribute('aria-label', 'Отменить последний OCR-синк');
+      undoBtn.textContent = '↺';
+      wrap.appendChild(undoBtn);
+    }
+    undoBtn.dataset.batchId = ss.undoBatchId || '';
+    undoBtn.title = undoTitle;
+  } else if (undoBtn) {
+    undoBtn.remove();
+  }
+}
+
+function formatScreenSyncTime(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+function buildScreenSyncLiveStatusHtml(ss = state.screenSync || {}) {
+  const meta = getScreenSyncPillMeta(ss);
+  const langs = Array.isArray(ss.ocrLanguages)
+    ? ss.ocrLanguages.filter(Boolean).join(', ')
+    : (typeof ss.ocrLanguages === 'string' ? ss.ocrLanguages : '');
+  const scanTs = formatScreenSyncTime(ss.lastScanUtc);
+  const appliedTs = formatScreenSyncTime(ss.lastAppliedUtc);
+  const stats = ss.lastStats || {};
+  const statsParts = [];
+  if (Number(stats.tasksAddedActive) > 0) statsParts.push(`+${Number(stats.tasksAddedActive)} акт.`);
+  if (Number(stats.tasksCompleted) > 0) statsParts.push(`+${Number(stats.tasksCompleted)} вып.`);
+  if (Number(stats.tasksFailed) > 0) statsParts.push(`+${Number(stats.tasksFailed)} пров.`);
+  if (stats.levelChanged) statsParts.push('уровень обновлён');
+
+  const metaBits = [];
+  metaBits.push(`Языки OCR: <b>${escapeHtml(langs || (ss.ocrAvailable === false ? 'не найдены' : 'авто'))}</b>`);
+  if (ss.lastScreen) metaBits.push(`Экран: <b>${escapeHtml(ss.lastScreen)}</b>`);
+  if (scanTs) metaBits.push(`Скан: <b>${escapeHtml(scanTs)}</b>`);
+  if (appliedTs) metaBits.push(`Применено: <b>${escapeHtml(appliedTs)}</b>`);
+  if (statsParts.length) metaBits.push(`Посл.: <b>${escapeHtml(statsParts.join(', '))}</b>`);
+
+  return `
+    <div class="screen-sync-status-main">
+      <span class="dot ${meta.dotCls}"></span>
+      <span class="screen-sync-status-label">${escapeHtml(meta.fullText)}</span>
+      ${ss.reason && meta.st !== 'error' ? `<span class="screen-sync-status-reason">· ${escapeHtml(ss.reason)}</span>` : ''}
+    </div>
+    <div class="screen-sync-status-meta mono">${metaBits.join(' · ')}</div>
+  `;
+}
+
+function buildScreenSyncWarnHtml(ss = state.screenSync || {}) {
+  const warns = [];
+  if (ss.blackFrameWarning) {
+    warns.push('Получен чёрный кадр — переключите Escape from Tarkov в режим «Без рамок» (Borderless).');
+  }
+  if (ss.ocrAvailable === false) {
+    warns.push('Языковой пакет Windows OCR не найден. Установите русский или английский язык распознавания в Параметрах Windows → Время и язык → Язык и регион.');
+  }
+  if (!warns.length) return '';
+  return warns.map((w) => `<div class="screen-sync-warn">${escapeHtml(w)}</div>`).join('');
+}
+
+export function updateScreenSyncSettingsInPlace() {
+  const ss = state.screenSync || {};
+  const liveEl = document.getElementById('st-ss-live-status');
+  if (liveEl) liveEl.innerHTML = buildScreenSyncLiveStatusHtml(ss);
+  const warnEl = document.getElementById('st-ss-warn-box');
+  if (warnEl) warnEl.innerHTML = buildScreenSyncWarnHtml(ss);
+  const undoBtn = document.getElementById('st-ss-undo');
+  if (undoBtn) {
+    undoBtn.disabled = !ss.canUndo;
+    undoBtn.title = ss.undoSummary ? `Отменить: ${ss.undoSummary}` : 'Нет изменений для отката';
+  }
 }

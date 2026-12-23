@@ -46,6 +46,10 @@ export const state = {
     autoSwitchFloor: true,
     autoSwitchMode: true,
     autoSyncQuestsFromLogs: true,
+    autoScreenSyncEnabled: false,
+    screenSyncLevel: true,
+    screenSyncQuests: true,
+    screenSyncShowToasts: true,
     enableOcrHotkey: true,
     showBossMascot: true,
     bossMascotId: 'tagilla',
@@ -73,6 +77,28 @@ export const state = {
     },
   },
   ocrStatus: 'Проверка Windows OCR...',
+  screenSync: {
+    enabled: false,
+    status: 'disabled',
+    reason: '',
+    lastScreen: '',
+    lastScanUtc: '',
+    lastAppliedUtc: '',
+    blackFrameWarning: false,
+    ocrAvailable: true,
+    ocrLanguages: [],
+    isInRaid: false,
+    eftForeground: false,
+    canUndo: false,
+    undoBatchId: '',
+    undoSummary: '',
+    lastStats: {
+      tasksAddedActive: 0,
+      tasksCompleted: 0,
+      tasksFailed: 0,
+      levelChanged: false,
+    },
+  },
   squadLive: {
     hosting: false,
     connected: false,
@@ -201,6 +227,34 @@ export function persistLootFilter() {
   saveSettingsNow();
 }
 
+export function mergeScreenSyncState(patch) {
+  if (!patch || typeof patch !== 'object') return state.screenSync;
+  const prev = state.screenSync || {};
+  const prevStats = prev.lastStats || {
+    tasksAddedActive: 0,
+    tasksCompleted: 0,
+    tasksFailed: 0,
+    levelChanged: false,
+  };
+  const nextStats = patch.lastStats && typeof patch.lastStats === 'object'
+    ? { ...prevStats, ...patch.lastStats }
+    : { ...prevStats };
+  const nextLangs = patch.ocrLanguages !== undefined
+    ? (Array.isArray(patch.ocrLanguages)
+      ? patch.ocrLanguages
+      : (typeof patch.ocrLanguages === 'string'
+        ? patch.ocrLanguages.split(/[,\s;]+/).filter(Boolean)
+        : []))
+    : (Array.isArray(prev.ocrLanguages) ? prev.ocrLanguages : []);
+  state.screenSync = {
+    ...prev,
+    ...patch,
+    ocrLanguages: nextLangs,
+    lastStats: nextStats,
+  };
+  return state.screenSync;
+}
+
 export function toast(text, kind = 'info', ms = 3600) {
   if (isOverlayMode) return;
   const root = document.getElementById('toast-root');
@@ -214,6 +268,49 @@ export function toast(text, kind = 'info', ms = 3600) {
     el.style.transition = 'opacity 0.2s';
     setTimeout(() => el.remove(), 220);
   }, ms);
+}
+
+export function toastAction(text, kind = 'info', ms = 8000, actionLabel = '', onAction = null) {
+  if (isOverlayMode) return;
+  const root = document.getElementById('toast-root');
+  if (!root) return;
+  const hasAction = !!(actionLabel && typeof onAction === 'function');
+  const el = document.createElement('div');
+  el.className = `toast ${kind}${hasAction ? ' has-action' : ''}`;
+
+  const textEl = document.createElement('span');
+  textEl.className = 'toast-text';
+  textEl.textContent = text;
+  el.appendChild(textEl);
+
+  let dismissed = false;
+  let timer = null;
+  const dismiss = () => {
+    if (dismissed) return;
+    dismissed = true;
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    el.style.opacity = '0';
+    el.style.transition = 'opacity 0.2s';
+    setTimeout(() => el.remove(), 220);
+  };
+
+  if (hasAction) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'toast-action-btn';
+    btn.textContent = actionLabel;
+    btn.addEventListener('click', () => {
+      dismiss();
+      onAction();
+    });
+    el.appendChild(btn);
+  }
+
+  root.appendChild(el);
+  timer = setTimeout(dismiss, ms);
 }
 
 export function copyText(text, okMsg = 'Скопировано!') {

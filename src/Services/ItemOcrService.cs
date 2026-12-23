@@ -10,6 +10,10 @@ using Windows.Storage.Streams;
 
 namespace RaidCommand.Services;
 
+public sealed record OcrRect(double X, double Y, double W, double H);
+public sealed record OcrWordBox(string Text, OcrRect Bounds);
+public sealed record OcrLineBox(string Text, OcrRect Bounds, IReadOnlyList<OcrWordBox> Words);
+
 public sealed record ItemCardInfo(
     string Id,
     string Name,
@@ -75,6 +79,9 @@ public sealed class ItemOcrService
 
     private static OcrEngine? _ruEngine;
     private static OcrEngine? _enEngine;
+    private static readonly SemaphoreSlim _ocrGate = new(1, 1);
+
+    internal static bool IsOcrAvailable => _ruEngine != null || _enEngine != null;
 
     static ItemOcrService()
     {
@@ -92,15 +99,25 @@ public sealed class ItemOcrService
                 _enEngine = OcrEngine.TryCreateFromLanguage(en);
         }
         catch { }
-        _ruEngine ??= OcrEngine.TryCreateFromUserProfileLanguages();
+        try
+        {
+            _ruEngine ??= OcrEngine.TryCreateFromUserProfileLanguages();
+        }
+        catch { }
+    }
+
+    internal static IReadOnlyList<string> GetAvailableLanguages()
+    {
+        var langs = new List<string>();
+        if (_ruEngine != null) langs.Add(_ruEngine.RecognizerLanguage.LanguageTag);
+        if (_enEngine != null && !string.Equals(_enEngine.RecognizerLanguage.LanguageTag, _ruEngine?.RecognizerLanguage.LanguageTag, StringComparison.OrdinalIgnoreCase))
+            langs.Add(_enEngine.RecognizerLanguage.LanguageTag);
+        return langs;
     }
 
     public static string GetStatusText()
     {
-        var langs = new List<string>();
-        if (_ruEngine != null) langs.Add(_ruEngine.RecognizerLanguage.LanguageTag);
-        if (_enEngine != null && _enEngine.RecognizerLanguage.LanguageTag != _ruEngine?.RecognizerLanguage.LanguageTag)
-            langs.Add(_enEngine.RecognizerLanguage.LanguageTag);
+        var langs = GetAvailableLanguages();
         return langs.Count > 0 ? $"Windows OCR готов ({string.Join(", ", langs)})" : "Windows OCR недоступен";
     }
 
@@ -468,35 +485,83 @@ public sealed class ItemOcrService
         return ("ПО СИТУАЦИИ", "neutral");
     }
 
+    private static List<OcrLineBox> ExtractLines(OcrResult? result)
+    {
+        var list = new List<OcrLineBox>();
+        if (result?.Lines == null) return list;
+
+        foreach (var line in result.Lines)
+        {
+            if (string.IsNullOrWhiteSpace(line.Text)) continue;
+            var words = new List<OcrWordBox>();
+            double minX = double.MaxValue, minY = double.MaxValue;
+            double maxX = double.MinValue, maxY = double.MinValue;
+            foreach (var w in line.Words)
+            {
+                if (string.IsNullOrWhiteSpace(w.Text)) continue;
+                var r = w.BoundingRect;
+                words.Add(new OcrWordBox(w.Text, new OcrRect(r.X, r.Y, r.Width, r.Height)));
+                if (r.X < minX) minX = r.X;
+                if (r.Y < minY) minY = r.Y;
+                if (r.X + r.Width > maxX) maxX = r.X + r.Width;
+                if (r.Y + r.Height > maxY) maxY = r.Y + r.Height;
+            }
+            if (words.Count == 0) continue;
+            list.Add(new OcrLineBox(line.Text, new OcrRect(minX, minY, Math.Max(0, maxX - minX), Math.Max(0, maxY - minY)), words));
+        }
+        return list;
+    }
+
+    internal static async Task<List<OcrLineBox>> RecognizeLinesAsync(Bitmap bmp, bool runRu = true, bool runEn = true)
+    {
+        var output = new List<OcrLineBox>();
+        var ru = runRu ? _ruEngine : null;
+        var en = runEn && _enEngine != null &&
+                 !string.Equals(_enEngine.RecognizerLanguage.LanguageTag, ru?.RecognizerLanguage.LanguageTag, StringComparison.OrdinalIgnoreCase)
+            ? _enEngine
+            : null;
+        if (ru == null && en == null) return output;
+
+        await _ocrGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            using var ms = new MemoryStream();
+            bmp.Save(ms, ImageFormat.Png);
+            ms.Position = 0;
+
+            using var ras = new InMemoryRandomAccessStream();
+            using (var outStream = ras.AsStreamForWrite())
+            {
+                await ms.CopyToAsync(outStream).ConfigureAwait(false);
+                await outStream.FlushAsync().ConfigureAwait(false);
+            }
+            ras.Seek(0);
+
+            var decoder = await BitmapDecoder.CreateAsync(ras);
+            using var softBmp = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied);
+
+            if (ru != null)
+            {
+                var r1 = await ru.RecognizeAsync(softBmp);
+                output.AddRange(ExtractLines(r1));
+            }
+            if (en != null)
+            {
+                var r2 = await en.RecognizeAsync(softBmp);
+                output.AddRange(ExtractLines(r2));
+            }
+        }
+        finally
+        {
+            _ocrGate.Release();
+        }
+        return output;
+    }
+
     private static async Task<string> RunOcrAsync(Bitmap bmp)
     {
-        using var ms = new MemoryStream();
-        bmp.Save(ms, ImageFormat.Png);
-        ms.Position = 0;
-
-        using var ras = new InMemoryRandomAccessStream();
-        using (var outStream = ras.AsStreamForWrite())
-        {
-            await ms.CopyToAsync(outStream);
-            await outStream.FlushAsync();
-        }
-        ras.Seek(0);
-
-        var decoder = await BitmapDecoder.CreateAsync(ras);
-        using var softBmp = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied);
-
-        var parts = new List<string>();
-        if (_ruEngine != null)
-        {
-            var r1 = await _ruEngine.RecognizeAsync(softBmp);
-            if (!string.IsNullOrWhiteSpace(r1?.Text)) parts.Add(r1.Text);
-        }
-        if (_enEngine != null && _enEngine.RecognizerLanguage.LanguageTag != _ruEngine?.RecognizerLanguage.LanguageTag)
-        {
-            var r2 = await _enEngine.RecognizeAsync(softBmp);
-            if (!string.IsNullOrWhiteSpace(r2?.Text)) parts.Add(r2.Text);
-        }
-        return string.Join("\n", parts);
+        var lines = await RecognizeLinesAsync(bmp, runRu: true, runEn: true).ConfigureAwait(false);
+        return string.Join("\n", lines.Select(l => l.Text).Where(t => !string.IsNullOrWhiteSpace(t)));
     }
 
     private static string Normalize(string s)
@@ -525,7 +590,7 @@ public sealed class ItemOcrService
         return (2.0 * hits) / (ta.Length + tb.Length);
     }
 
-    private static bool HasDigitDifference(string a, string b)
+    internal static bool HasDigitDifference(string a, string b)
     {
         if (a == b) return false;
         // Allow caliber tokens with unit suffix like "762x39" vs "762x39mm"/"762x39мм"

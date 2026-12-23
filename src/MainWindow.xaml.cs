@@ -30,6 +30,7 @@ public partial class MainWindow : Window
     private readonly ItemOcrService _ocr;
     private readonly SquadRelayService _squad;
     private readonly WikiImageService _wiki;
+    private readonly ScreenSyncService _screenSync;
     private readonly DispatcherTimer _lastMapSaveTimer;
     private string _pendingLastMap = "";
     private OverlayWindow? _overlay;
@@ -51,6 +52,7 @@ public partial class MainWindow : Window
         _ocr = new ItemOcrService();
         _squad = new SquadRelayService();
         _wiki = new WikiImageService(_settings.AppDataDir, _settings.CacheDir);
+        _screenSync = new ScreenSyncService(_settings, _progress, _logWatcher);
 
         _lastMapSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
         _lastMapSaveTimer.Tick += (_, _) =>
@@ -71,6 +73,7 @@ public partial class MainWindow : Window
             var hkWarnings = _hotkeys.Attach(this, _settings.Current.Hotkeys);
             await InitWebViewAsync();
             StartWatchers();
+            _screenSync.Start();
             if (hkWarnings.Count > 0)
             {
                 foreach (var w in hkWarnings)
@@ -83,6 +86,7 @@ public partial class MainWindow : Window
             _lastMapSaveTimer.Stop();
             _hotkeys.Dispose();
             _shotWatcher.Dispose();
+            _screenSync.Dispose();
             _logWatcher.Dispose();
             _squad.Dispose();
             _overlay?.Close();
@@ -169,6 +173,58 @@ public partial class MainWindow : Window
         _hotkeys.ToggleOverlayPressed += () => PostToMainDispatcher(ToggleOverlay);
         _hotkeys.ToggleClickThroughPressed += () => PostToMainDispatcher(() => _overlay?.ToggleClickThrough());
         _hotkeys.CenterPlayerPressed += () => SendToAll(new { type = "centerPlayer" });
+
+        _screenSync.StateChanged += st =>
+        {
+            SendToMain(new { type = "screenSyncState", data = st });
+        };
+        _screenSync.BatchApplied += b =>
+        {
+            if (b.Items.Count > 0)
+            {
+                var snap = _progress.GetMode(b.Mode);
+                SendToAll(new { type = "progressUpdated", mode = b.Mode, data = snap });
+                _ = _squad.BroadcastAsync(new
+                {
+                    kind = "quests",
+                    peerId = _squad.PeerId,
+                    nickname = _settings.Current.Nickname,
+                    mode = b.Mode,
+                    activeTasks = snap.ActiveTasks.ToList()
+                });
+            }
+            if (b.LevelChanged)
+                SendToAll(new { type = "settingsUpdated", data = _settings.Current });
+
+            SendToMain(new
+            {
+                type = "screenSyncApplied",
+                batchId = b.BatchId,
+                mode = b.Mode,
+                screen = b.Screen,
+                summary = b.Summary,
+                tasksAddedActive = b.TasksAddedActive,
+                tasksCompleted = b.TasksCompleted,
+                tasksFailed = b.TasksFailed,
+                skippedAmbiguous = b.SkippedAmbiguous,
+                levelBefore = b.LevelBefore,
+                levelAfter = b.LevelAfter,
+                levelChanged = b.LevelChanged,
+                canUndo = b.CanUndo,
+                items = b.Items
+            });
+        };
+        _screenSync.ManualScanFinished += r =>
+        {
+            SendToMain(new
+            {
+                type = "screenSyncManualResult",
+                ok = r.Ok,
+                screen = r.Screen,
+                message = r.Message,
+                blackFrame = r.BlackFrame
+            });
+        };
     }
 
     private void PostToMainDispatcher(Action action)
@@ -265,6 +321,7 @@ public partial class MainWindow : Window
     {
         if (newMode is not ("regular" or "pve" or "pvp-season")) newMode = "regular";
         _settings.Update(s => s.GameMode = newMode);
+        _screenSync.OnModeChanged(newMode);
         SendToAll(new
         {
             type = "modeChanged",
@@ -322,6 +379,10 @@ public partial class MainWindow : Window
                             bool hasAutoCheckUpdates = d.TryGetProperty("autoCheckUpdates", out _);
                             bool hasAutoSyncDataOnStart = d.TryGetProperty("autoSyncDataOnStart", out _);
                             bool hasHideoutTimers = d.TryGetProperty("hideoutTimers", out _);
+                            bool hasAutoScreenSync = d.TryGetProperty("autoScreenSyncEnabled", out _);
+                            bool hasScreenSyncLevel = d.TryGetProperty("screenSyncLevel", out _);
+                            bool hasScreenSyncQuests = d.TryGetProperty("screenSyncQuests", out _);
+                            bool hasScreenSyncToasts = d.TryGetProperty("screenSyncShowToasts", out _);
 
                             _settings.Update(s =>
                             {
@@ -358,7 +419,13 @@ public partial class MainWindow : Window
                                 if (hasAutoSyncDataOnStart) s.AutoSyncDataOnStart = patch.AutoSyncDataOnStart;
                                 if (hasHideoutTimers) s.HideoutTimers = patch.HideoutTimers ?? new();
                                 if (hasHotkeys) s.Hotkeys = (patch.Hotkeys ?? new HotkeyConfig()).Normalized();
+                                if (hasAutoScreenSync) s.AutoScreenSyncEnabled = patch.AutoScreenSyncEnabled;
+                                if (hasScreenSyncLevel) s.ScreenSyncLevel = patch.ScreenSyncLevel;
+                                if (hasScreenSyncQuests) s.ScreenSyncQuests = patch.ScreenSyncQuests;
+                                if (hasScreenSyncToasts) s.ScreenSyncShowToasts = patch.ScreenSyncShowToasts;
                             });
+
+                            _screenSync.OnSettingsChanged();
 
                             _shotWatcher.AutoDelete = _settings.Current.AutoDeleteScreenshots;
                             if (!string.Equals(oldShot, _settings.Current.ScreenshotsPath, StringComparison.OrdinalIgnoreCase))
@@ -808,6 +875,56 @@ public partial class MainWindow : Window
                     await SwitchModeInternalAsync(newMode, fromLog: false);
                     break;
                 }
+
+                case "screenSyncTrigger":
+                {
+                    var delayMs = root.TryGetProperty("delayMs", out var dlEl) && dlEl.ValueKind == JsonValueKind.Number
+                        ? dlEl.GetInt32()
+                        : 3000;
+                    _ = _screenSync.TriggerManualScanAsync(delayMs);
+                    break;
+                }
+
+                case "screenSyncUndo":
+                {
+                    var batchId = root.TryGetProperty("batchId", out var biEl) ? (biEl.GetString() ?? "") : "";
+                    var undoRes = _screenSync.UndoLastBatch(batchId);
+                    if (undoRes.RevertedTasks > 0)
+                    {
+                        var snap = _progress.GetMode(undoRes.Mode);
+                        SendToAll(new { type = "progressUpdated", mode = undoRes.Mode, data = snap });
+                        _ = _squad.BroadcastAsync(new
+                        {
+                            kind = "quests",
+                            peerId = _squad.PeerId,
+                            nickname = _settings.Current.Nickname,
+                            mode = undoRes.Mode,
+                            activeTasks = snap.ActiveTasks.ToList()
+                        });
+                    }
+                    if (undoRes.RevertedLevel)
+                        SendToAll(new { type = "settingsUpdated", data = _settings.Current });
+
+                    SendToMain(new
+                    {
+                        type = "screenSyncUndone",
+                        ok = undoRes.Ok,
+                        batchId = undoRes.BatchId,
+                        mode = undoRes.Mode,
+                        revertedTasks = undoRes.RevertedTasks,
+                        revertedLevel = undoRes.RevertedLevel,
+                        levelAfter = undoRes.LevelAfter,
+                        summary = undoRes.Summary
+                    });
+                    SendToMain(new { type = "screenSyncState", data = _screenSync.GetState() });
+                    break;
+                }
+
+                case "getScreenSyncState":
+                {
+                    SendToMain(new { type = "screenSyncState", data = _screenSync.GetState() });
+                    break;
+                }
             }
         }
         catch (Exception ex)
@@ -832,6 +949,7 @@ public partial class MainWindow : Window
             watchers = GetWatchersState(),
             squad = _squad.GetState(),
             ocrStatus = ItemOcrService.GetStatusText(),
+            screenSync = _screenSync.GetState(),
             lastPosition = lastPos,
             appDataDir = _settings.AppDataDir
         });
@@ -914,6 +1032,7 @@ public partial class MainWindow : Window
                 SendToMain(new { type = "syncProgress", message = msg, percent = pct, mode });
             });
             _ocr.Invalidate(mode);
+            _screenSync.Invalidate(mode);
             SendToAll(new { type = "dataSynced", mode, result });
         }
         catch (Exception ex)
