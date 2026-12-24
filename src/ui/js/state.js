@@ -1,4 +1,4 @@
-// Shared reactive state & host bridge (WebView2 <-> C# WPF) — F*CK RAID v0.8.0
+// Shared reactive state & host bridge (WebView2 <-> C# WPF) — F*CK RAID v0.9.0
 
 export const isOverlayMode = new URLSearchParams(location.search).get('mode') === 'overlay';
 export const CACHE_BASE = 'https://raidcmd-cache.local';
@@ -33,7 +33,7 @@ export const DEFAULT_LOOT_FILTER = {
 
 export const state = {
   view: 'overview',
-  appVersion: '0.8.0',
+  appVersion: '0.9.0',
   settings: {
     gameMode: 'regular',
     uiLayout: 'ios',
@@ -127,8 +127,14 @@ export const state = {
     shareUrls: [],
   },
   squadConnecting: false,
-  squadPeers: {}, // peerId -> { nickname, map, x, y, z, fx, fz, ts, activeTasks }
+  squadPeers: {}, // peerId -> { nickname, map, x, y, z, fx, fz, ts, activeTasks, gear, status, neededItems }
   squadPings: [], // { peerId, nickname, map, x, z, label, ts }
+  squadSelf: loadSquadSelfLocal(),
+  squadNeedsByItem: {}, // itemId -> [{ peer, reason }]
+  newsFeed: null,
+  newsLoading: false,
+  newsDismissedId: (() => { try { return localStorage.getItem('raidcmd_news_dismissed') || ''; } catch { return ''; } })(),
+  activeRaid: null, // { mapNorm, mapName, startedMs, durationMin, warned10, warned3, manual }
   weaponsDb: null,
   lootTypes: {},
   containerImages: {},
@@ -164,8 +170,10 @@ export const state = {
     kappaFound: {},
     hideoutLevels: {},
     keysOwned: {},
+    keysPacked: {},
     customMarkers: [],
     customPresets: [],
+    raidHistory: [],
     seasonPerks: [],
     lastSyncLogInfo: '',
   },
@@ -441,6 +449,9 @@ export function normalizeProgress(p) {
   const presets = Array.isArray(p?.customPresets)
     ? p.customPresets.filter((pr) => pr && typeof pr.id === 'string' && typeof pr.weaponId === 'string')
     : [];
+  const raidHistory = Array.isArray(p?.raidHistory)
+    ? p.raidHistory.filter((r) => r && typeof r.id === 'string').slice(0, 100)
+    : [];
   return {
     activeTasks: arr(p?.activeTasks),
     completedTasks: arr(p?.completedTasks),
@@ -450,8 +461,10 @@ export function normalizeProgress(p) {
     kappaFound: obj(p?.kappaFound),
     hideoutLevels: obj(p?.hideoutLevels),
     keysOwned: obj(p?.keysOwned),
+    keysPacked: obj(p?.keysPacked),
     customMarkers: markers,
     customPresets: presets,
+    raidHistory,
     seasonPerks: arr(p?.seasonPerks),
     lastSyncLogInfo: typeof p?.lastSyncLogInfo === 'string' ? p.lastSyncLogInfo : '',
   };
@@ -509,6 +522,143 @@ export function formatDateRu(iso) {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return 'Неизвестно';
   return d.toLocaleString('ru-RU');
+}
+
+export function loadSquadSelfLocal() {
+  const def = { armband: 'Нет', helmet: '', weapon: '', backpack: 'С рюкзаком', status: 'alive' };
+  try {
+    const raw = localStorage.getItem('raidcmd_squad_self');
+    if (raw) {
+      const p = JSON.parse(raw);
+      if (p && typeof p === 'object') return { ...def, ...p };
+    }
+  } catch {}
+  return def;
+}
+
+export function saveSquadSelfLocal(patch) {
+  state.squadSelf = { ...loadSquadSelfLocal(), ...(state.squadSelf || {}), ...(patch || {}) };
+  try { localStorage.setItem('raidcmd_squad_self', JSON.stringify(state.squadSelf)); } catch {}
+  return state.squadSelf;
+}
+
+export function toggleKeyPacked(itemId) {
+  if (!state.progress.keysPacked) state.progress.keysPacked = {};
+  const next = !state.progress.keysPacked[itemId];
+  if (next) state.progress.keysPacked[itemId] = true;
+  else delete state.progress.keysPacked[itemId];
+  scheduleSaveProgress();
+  return next;
+}
+
+export function addRaidLogEntry(entry) {
+  if (!Array.isArray(state.progress.raidHistory)) state.progress.raidHistory = [];
+  const row = {
+    id: entry?.id || `r_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    map: String(entry?.map || ''),
+    mapName: String(entry?.mapName || entry?.map || ''),
+    startedUtc: entry?.startedUtc || new Date().toISOString(),
+    endedUtc: entry?.endedUtc || new Date().toISOString(),
+    durationSec: Math.max(0, Math.round(Number(entry?.durationSec || 0))),
+    outcome: String(entry?.outcome || ''),
+    insured: String(entry?.insured || ''),
+    insuranceExpiresUtc: String(entry?.insuranceExpiresUtc || ''),
+    insuranceClaimed: !!entry?.insuranceClaimed,
+    note: String(entry?.note || ''),
+  };
+  state.progress.raidHistory.unshift(row);
+  if (state.progress.raidHistory.length > 100) state.progress.raidHistory.length = 100;
+  scheduleSaveProgress();
+  return row;
+}
+
+export function updateRaidLogEntry(id, patch) {
+  const list = state.progress.raidHistory || [];
+  const row = list.find((r) => r.id === id);
+  if (!row) return null;
+  Object.assign(row, patch || {});
+  scheduleSaveProgress();
+  return row;
+}
+
+export function deleteRaidLogEntry(id) {
+  if (!Array.isArray(state.progress.raidHistory)) return;
+  state.progress.raidHistory = state.progress.raidHistory.filter((r) => r.id !== id);
+  scheduleSaveProgress();
+}
+
+export function collectMyNeededItemsForSquad(limit = 80) {
+  const out = [];
+  const seen = new Set();
+  const push = (id, r) => {
+    if (!id || seen.has(id) || out.length >= limit) return;
+    seen.add(id);
+    out.push({ id, r: String(r || '').slice(0, 60) });
+  };
+  const activeSet = new Set(state.progress.activeTasks || []);
+  for (const t of Object.values(state.tasksById || {})) {
+    if (!activeSet.has(t.id)) continue;
+    for (const ob of t.objs || []) {
+      const iid = ob.item || ob.items?.[0];
+      if (!iid) continue;
+      if (ob.fir || /найт|передат|сдат|find|hand over/i.test(ob.desc || '')) {
+        push(iid, `Квест: ${t.name}`);
+      }
+    }
+  }
+  for (const cid of state.meta?.collectorItems || []) {
+    if (!state.progress.kappaFound?.[cid]) push(cid, 'Каппа');
+  }
+  for (const st of state.hideout || []) {
+    const curLv = Number(state.progress.hideoutLevels?.[st.id] || 0);
+    const nextLv = (st.levels || []).find((lv) => lv.level === curLv + 1);
+    if (!nextLv) continue;
+    for (const req of nextLv.items || []) {
+      if (req?.item) push(req.item, `${st.name} ур.${nextLv.level}`);
+    }
+  }
+  return out;
+}
+
+export function rebuildSquadNeedsIndex() {
+  const idx = {};
+  const add = (itemId, peerName, reason) => {
+    if (!itemId || typeof itemId !== 'string') return;
+    if (!idx[itemId]) idx[itemId] = [];
+    const txt = `${peerName}: ${reason || 'Нужно'}`.slice(0, 90);
+    if (idx[itemId].length < 4 && !idx[itemId].some((x) => x.text === txt)) {
+      idx[itemId].push({ peer: peerName, reason: reason || 'Нужно', text: txt });
+    }
+  };
+
+  for (const peer of Object.values(state.squadPeers || {})) {
+    if (!peer) continue;
+    const pName = String(peer.nickname || 'Боец').slice(0, 28);
+    if (Array.isArray(peer.neededItems)) {
+      for (const it of peer.neededItems) {
+        if (it && typeof it.id === 'string') add(it.id, pName, it.r || 'Нужно');
+      }
+    }
+    if (Array.isArray(peer.activeTasks)) {
+      for (const tid of peer.activeTasks) {
+        const t = state.tasksById?.[tid];
+        if (!t) continue;
+        for (const ob of t.objs || []) {
+          const iid = ob.item || ob.items?.[0];
+          if (iid && (ob.fir || /найт|передат|сдат|find|hand over/i.test(ob.desc || ''))) {
+            add(iid, pName, t.name);
+          }
+        }
+      }
+    }
+  }
+
+  state.squadNeedsByItem = idx;
+  if (!isOverlayMode) {
+    const flat = {};
+    for (const [iid, arr] of Object.entries(idx)) flat[iid] = arr.map((x) => x.text);
+    postHost('syncSquadNeeds', { needs: flat });
+  }
 }
 
 export function loadSquadLocal() {

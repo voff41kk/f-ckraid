@@ -1,0 +1,434 @@
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace RaidCommand.Services;
+
+public sealed class NewsPost
+{
+    public string Id { get; set; } = "";
+    public string Source { get; set; } = "tg_ru";
+    public string Tag { get; set; } = "НОВОСТЬ";
+    public string Title { get; set; } = "";
+    public string Text { get; set; } = "";
+    public string PublishedUtc { get; set; } = "";
+    public string Url { get; set; } = "";
+    public string ImageUrl { get; set; } = "";
+}
+
+public sealed class PatchEntry
+{
+    public string Version { get; set; } = "";
+    public List<string> Items { get; set; } = new();
+    public string Url { get; set; } = "https://escapefromtarkov.fandom.com/wiki/Changelog";
+}
+
+public sealed class NewsFeed
+{
+    public string FetchedUtc { get; set; } = "";
+    public string Channel { get; set; } = "";
+    public List<NewsPost> Posts { get; set; } = new();
+    public List<PatchEntry> Patches { get; set; } = new();
+    public string Error { get; set; } = "";
+}
+
+public sealed class NewsService
+{
+    private const string TgRuUrl = "https://t.me/s/escapefromtarkovRU";
+    private const string TgEnUrl = "https://t.me/s/escapefromtarkovEN";
+    private const string WikiApi = "https://escapefromtarkov.fandom.com/api.php";
+    private const string ChangelogUrl = "https://escapefromtarkov.fandom.com/wiki/Changelog";
+    private const string ImgUrlPrefix = "https://raidcmd-cache.local/news_img/";
+    private const int MaxPosts = 15;
+    private const int MaxImagePosts = 8;
+    private const long MaxImageBytes = 4 * 1024 * 1024;
+    private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(25);
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
+
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
+
+    private static readonly JsonSerializerOptions JsonOpts = new()
+    {
+        WriteIndented = false,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    private static readonly Regex PostSplitRegex = new(
+        @"data-post=""(escapefromtarkovRU|escapefromtarkovEN)/(\d{1,12})""",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexTimeout);
+
+    private static readonly Regex DateTimeRegex = new(
+        @"datetime=""([^""]+)""",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexTimeout);
+
+    private static readonly Regex MsgTextRegex = new(
+        @"tgme_widget_message_text[^>]*>([\s\S]*?)</div>",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexTimeout);
+
+    private static readonly Regex MsgPhotoRegex = new(
+        @"tgme_widget_message_photo_wrap[^>]*background-image:url\('([^']+)'\)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexTimeout);
+
+    private static readonly Regex PatchTagRegex = new(
+        @"патч|обновлен|хотфикс|техническ|исправлен|установк|patch|hotfix|update",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexTimeout);
+
+    private static readonly Regex EventTagRegex = new(
+        @"ивент|событ|вайп|сезон|event|wipe|untar",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexTimeout);
+
+    private static readonly Regex ServerTagRegex = new(
+        @"сервер|неполадк|работ|server|maintenance",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexTimeout);
+
+    private readonly string _cacheFile;
+    private readonly string _imgDir;
+    private readonly SemaphoreSlim _gate = new(1, 1);
+
+    static NewsService()
+    {
+        Http.DefaultRequestHeaders.UserAgent.ParseAdd(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36");
+    }
+
+    public NewsService(string cacheDir)
+    {
+        _cacheFile = Path.Combine(cacheDir, "news_feed.json");
+        _imgDir = Path.Combine(cacheDir, "news_img");
+        try { Directory.CreateDirectory(_imgDir); } catch { }
+    }
+
+    public async Task<NewsFeed> GetFeedAsync(bool force = false)
+    {
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            var cached = TryReadCache();
+            if (!force && cached != null && IsFresh(cached))
+                return cached;
+
+            var posts = new List<NewsPost>();
+            string channel = "";
+            string lastErr = "";
+
+            try
+            {
+                (posts, channel) = await FetchTelegramAsync(TgRuUrl, "tg_ru", "escapefromtarkovRU").ConfigureAwait(false);
+                if (posts.Count == 0)
+                    (posts, channel) = await FetchTelegramAsync(TgEnUrl, "tg_en", "escapefromtarkovEN").ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                lastErr = ex.Message;
+            }
+
+            var patches = new List<PatchEntry>();
+            try
+            {
+                patches = await FetchChangelogAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                if (string.IsNullOrEmpty(lastErr)) lastErr = ex.Message;
+            }
+
+            if (posts.Count == 0 && patches.Count == 0 && cached != null)
+            {
+                cached.Error = "";
+                return cached;
+            }
+
+            var feed = new NewsFeed
+            {
+                FetchedUtc = DateTime.UtcNow.ToString("o"),
+                Channel = string.IsNullOrEmpty(channel) ? (cached?.Channel ?? "escapefromtarkovRU") : channel,
+                Posts = posts.Count > 0 ? posts : (cached?.Posts ?? new List<NewsPost>()),
+                Patches = patches.Count > 0 ? patches : (cached?.Patches ?? new List<PatchEntry>()),
+                Error = (posts.Count == 0 && patches.Count == 0) ? (string.IsNullOrEmpty(lastErr) ? "empty" : "network") : ""
+            };
+
+            if (feed.Posts.Count > 0 || feed.Patches.Count > 0)
+                WriteCache(feed);
+
+            return feed;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private NewsFeed? TryReadCache()
+    {
+        try
+        {
+            if (!File.Exists(_cacheFile)) return null;
+            var raw = File.ReadAllText(_cacheFile, Encoding.UTF8);
+            var feed = JsonSerializer.Deserialize<NewsFeed>(raw, JsonOpts);
+            if (feed == null) return null;
+            feed.Posts ??= new();
+            feed.Patches ??= new();
+            return feed;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static bool IsFresh(NewsFeed f)
+    {
+        if (f.Posts.Count == 0 && f.Patches.Count == 0) return false;
+        if (!DateTime.TryParse(f.FetchedUtc, null, System.Globalization.DateTimeStyles.RoundtripKind, out var dt))
+            return false;
+        return DateTime.UtcNow - dt.ToUniversalTime() <= CacheTtl;
+    }
+
+    private void WriteCache(NewsFeed feed)
+    {
+        try
+        {
+            var dir = Path.GetDirectoryName(_cacheFile);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            var tmp = _cacheFile + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(feed, JsonOpts), new UTF8Encoding(false));
+            File.Move(tmp, _cacheFile, overwrite: true);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"NewsService cache write failed: {ex.Message}");
+        }
+    }
+
+    private async Task<(List<NewsPost> Posts, string Channel)> FetchTelegramAsync(string url, string sourceKey, string channelName)
+    {
+        var html = await Http.GetStringAsync(url).ConfigureAwait(false);
+        var matches = PostSplitRegex.Matches(html);
+        if (matches.Count == 0) return (new List<NewsPost>(), channelName);
+
+        var rawItems = new List<(NewsPost Post, string ImgUrl)>();
+        for (int i = matches.Count - 1; i >= 0 && rawItems.Count < MaxPosts; i--)
+        {
+            var m = matches[i];
+            var ch = m.Groups[1].Value;
+            var postId = m.Groups[2].Value;
+            if (!Regex.IsMatch(postId, @"^[0-9]{1,12}$", RegexOptions.None, RegexTimeout)) continue;
+
+            int start = m.Index;
+            int end = (i + 1 < matches.Count) ? matches[i + 1].Index : html.Length;
+            if (end <= start) continue;
+            var chunk = html.Substring(start, Math.Min(end - start, 20000));
+
+            var txtMatch = MsgTextRegex.Match(chunk);
+            if (!txtMatch.Success) continue;
+
+            var cleanText = CleanTgHtml(txtMatch.Groups[1].Value);
+            if (cleanText.Length == 0) continue;
+            if (cleanText.Length > 1800) cleanText = cleanText[..1800].TrimEnd() + "…";
+
+            var firstLine = cleanText
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .FirstOrDefault() ?? cleanText;
+            var title = firstLine.Length > 115 ? firstLine[..115].TrimEnd() + "…" : firstLine;
+
+            var dtMatch = DateTimeRegex.Match(chunk);
+            var published = dtMatch.Success ? dtMatch.Groups[1].Value : "";
+
+            var imgMatch = MsgPhotoRegex.Match(chunk);
+            var imgRaw = imgMatch.Success ? WebUtility.HtmlDecode(imgMatch.Groups[1].Value) : "";
+
+            rawItems.Add((new NewsPost
+            {
+                Id = $"{sourceKey}_{postId}",
+                Source = sourceKey,
+                Tag = DetectTag(cleanText),
+                Title = title,
+                Text = cleanText,
+                PublishedUtc = published,
+                Url = $"https://t.me/{ch}/{postId}",
+                ImageUrl = ""
+            }, imgRaw));
+        }
+
+        // Download preview images for up to MaxImagePosts newest posts
+        using var imgGate = new SemaphoreSlim(3);
+        var dlTasks = new List<Task>();
+        for (int i = 0; i < rawItems.Count && i < MaxImagePosts; i++)
+        {
+            var idx = i;
+            var (post, imgRaw) = rawItems[idx];
+            if (string.IsNullOrWhiteSpace(imgRaw)) continue;
+            if (!IsAllowedTelegramImageUrl(imgRaw, out var uri)) continue;
+
+            dlTasks.Add(Task.Run(async () =>
+            {
+                await imgGate.WaitAsync().ConfigureAwait(false);
+                try
+                {
+                    var localUrl = await DownloadImageAsync(post.Id, uri).ConfigureAwait(false);
+                    if (!string.IsNullOrEmpty(localUrl))
+                        post.ImageUrl = localUrl;
+                }
+                catch { }
+                finally { imgGate.Release(); }
+            }));
+        }
+        await Task.WhenAll(dlTasks).ConfigureAwait(false);
+
+        return (rawItems.Select(x => x.Post).ToList(), channelName);
+    }
+
+    private static bool IsAllowedTelegramImageUrl(string raw, out Uri uri)
+    {
+        uri = null!;
+        if (!Uri.TryCreate(raw.Trim(), UriKind.Absolute, out var u)) return false;
+        if (u.Scheme != Uri.UriSchemeHttps) return false;
+        var host = u.Host;
+        if (!host.EndsWith(".telesco.pe", StringComparison.OrdinalIgnoreCase) &&
+            !host.EndsWith(".telegram.org", StringComparison.OrdinalIgnoreCase) &&
+            !host.EndsWith(".cdn-telegram.org", StringComparison.OrdinalIgnoreCase))
+            return false;
+        uri = u;
+        return true;
+    }
+
+    private async Task<string> DownloadImageAsync(string postKey, Uri uri)
+    {
+        var safePost = new string(postKey.Where(c => char.IsLetterOrDigit(c) || c == '_').ToArray());
+        if (safePost.Length == 0) return "";
+
+        var ext = Path.GetExtension(uri.AbsolutePath).ToLowerInvariant();
+        if (ext is not (".jpg" or ".jpeg" or ".png" or ".webp")) ext = ".jpg";
+        var hash = Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(uri.AbsoluteUri)))[..10].ToLowerInvariant();
+        var file = $"{safePost}_{hash}{ext}";
+        var path = Path.Combine(_imgDir, file);
+
+        if (!File.Exists(path))
+        {
+            using var resp = await Http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode) return "";
+            if ((resp.Content.Headers.ContentLength ?? 0) > MaxImageBytes) return "";
+            using var stream = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false);
+            using var ms = new MemoryStream();
+            var buf = new byte[16384];
+            long total = 0;
+            int read;
+            while ((read = await stream.ReadAsync(buf).ConfigureAwait(false)) > 0)
+            {
+                total += read;
+                if (total > MaxImageBytes) return "";
+                ms.Write(buf, 0, read);
+            }
+            var bytes = ms.ToArray();
+            if (bytes.Length < 1024) return "";
+            var tmp = path + ".tmp";
+            await File.WriteAllBytesAsync(tmp, bytes).ConfigureAwait(false);
+            File.Move(tmp, path, overwrite: true);
+        }
+
+        return ImgUrlPrefix + file;
+    }
+
+    private async Task<List<PatchEntry>> FetchChangelogAsync()
+    {
+        var secUrl = $"{WikiApi}?action=parse&page=Changelog&prop=sections&format=json&redirects=1";
+        var secJson = await Http.GetStringAsync(secUrl).ConfigureAwait(false);
+        var targets = new List<(string Index, string Title)>();
+
+        using (var doc = JsonDocument.Parse(secJson))
+        {
+            if (!doc.RootElement.TryGetProperty("parse", out var parse) ||
+                !parse.TryGetProperty("sections", out var sections))
+                return new List<PatchEntry>();
+
+            foreach (var s in sections.EnumerateArray())
+            {
+                var lvl = s.TryGetProperty("level", out var lvEl) ? lvEl.ToString() : "";
+                if (lvl != "2") continue;
+                var idx = s.TryGetProperty("index", out var ixEl) ? ixEl.ToString() : "";
+                var line = s.TryGetProperty("line", out var lnEl) ? (lnEl.GetString() ?? "") : "";
+                if (string.IsNullOrWhiteSpace(idx) || string.IsNullOrWhiteSpace(line)) continue;
+                targets.Add((idx, StripTags(line)));
+                if (targets.Count >= 6) break;
+            }
+        }
+
+        if (targets.Count == 0) return new List<PatchEntry>();
+
+        var results = new PatchEntry?[targets.Count];
+        using var gate = new SemaphoreSlim(3);
+        var tasks = new List<Task>();
+        for (int i = 0; i < targets.Count; i++)
+        {
+            var slot = i;
+            var (idx, title) = targets[slot];
+            tasks.Add(Task.Run(async () =>
+            {
+                await gate.WaitAsync().ConfigureAwait(false);
+                try
+                {
+                    var u = $"{WikiApi}?action=parse&page=Changelog&section={Uri.EscapeDataString(idx)}&prop=text&format=json&redirects=1&disablelimitreport=1&disableeditsection=1";
+                    var json = await Http.GetStringAsync(u).ConfigureAwait(false);
+                    using var d = JsonDocument.Parse(json);
+                    if (!d.RootElement.TryGetProperty("parse", out var p) ||
+                        !p.TryGetProperty("text", out var t) ||
+                        !t.TryGetProperty("*", out var star))
+                        return;
+
+                    var html = star.GetString() ?? "";
+                    var items = new List<string>();
+                    foreach (Match li in Regex.Matches(html, @"<li[^>]*>([\s\S]*?)</li>", RegexOptions.IgnoreCase, RegexTimeout))
+                    {
+                        var text = StripTags(li.Groups[1].Value);
+                        text = Regex.Replace(text, @"\s+", " ", RegexOptions.None, RegexTimeout).Trim();
+                        if (text.Length == 0) continue;
+                        if (text.Length > 220) text = text[..220].TrimEnd() + "…";
+                        items.Add(text);
+                        if (items.Count >= 16) break;
+                    }
+                    results[slot] = new PatchEntry
+                    {
+                        Version = title,
+                        Items = items,
+                        Url = ChangelogUrl
+                    };
+                }
+                catch { }
+                finally { gate.Release(); }
+            }));
+        }
+        await Task.WhenAll(tasks).ConfigureAwait(false);
+
+        return results.Where(r => r != null && r.Items.Count > 0).Select(r => r!).ToList();
+    }
+
+    private static string CleanTgHtml(string html)
+    {
+        var s = Regex.Replace(html, @"<br\s*/?>", "\n", RegexOptions.IgnoreCase, RegexTimeout);
+        s = Regex.Replace(s, @"</p>", "\n", RegexOptions.IgnoreCase, RegexTimeout);
+        s = Regex.Replace(s, @"<[^>]+>", "", RegexOptions.None, RegexTimeout);
+        s = WebUtility.HtmlDecode(s);
+        s = s.Replace("\r\n", "\n").Replace('\r', '\n');
+        s = Regex.Replace(s, @"[ \t]+\n", "\n", RegexOptions.None, RegexTimeout);
+        s = Regex.Replace(s, @"\n{3,}", "\n\n", RegexOptions.None, RegexTimeout);
+        return s.Trim();
+    }
+
+    private static string StripTags(string s) =>
+        WebUtility.HtmlDecode(Regex.Replace(s, @"<[^>]+>", "", RegexOptions.None, RegexTimeout)).Trim();
+
+    private static string DetectTag(string text)
+    {
+        if (PatchTagRegex.IsMatch(text)) return "ПАТЧ";
+        if (EventTagRegex.IsMatch(text)) return "ИВЕНТ";
+        if (ServerTagRegex.IsMatch(text)) return "СЕРВЕРЫ";
+        return "НОВОСТЬ";
+    }
+}

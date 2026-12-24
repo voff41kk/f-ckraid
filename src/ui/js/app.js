@@ -20,7 +20,15 @@ import {
   escapeHtml,
   formatRub,
   copyText,
+  addRaidLogEntry,
+  collectMyNeededItemsForSquad,
+  rebuildSquadNeedsIndex,
 } from './state.js';
+import {
+  buildNewsTickerHtml,
+  bindNewsTickerEvents,
+  hasUnreadNews,
+} from './news.js';
 import {
   renderMapWorkspace,
   destroyMap,
@@ -33,6 +41,7 @@ import {
   renderOverlaySquadLayer,
   renderQuestsSidebar,
   renderOverlays,
+  updateRaidTimerUI,
   getPlayableMaps,
   getBossNameRu,
 } from './map.js';
@@ -45,6 +54,7 @@ import {
   renderItems,
   renderHideout,
   renderSquad,
+  renderJournal,
   renderSettings,
   updateScreenSyncPillInPlace,
   updateScreenSyncSettingsInPlace,
@@ -75,6 +85,7 @@ const MASCOT_CYCLE = [
 
 const VIEW_TO_TAB = {
   overview: 'home',
+  journal: 'home',
   maps: 'maps',
   bosses: 'maps',
   quests: 'progress',
@@ -89,7 +100,10 @@ const VIEW_TO_TAB = {
 };
 
 const TAB_SUBVIEWS = {
-  home: [{ view: 'overview', label: 'Сегодня' }],
+  home: [
+    { view: 'overview', label: 'Сегодня' },
+    { view: 'journal', label: 'Дневник и страховка' },
+  ],
   maps: [
     { view: 'maps', label: 'Карты' },
     { view: 'bosses', label: 'Боссы' },
@@ -603,6 +617,9 @@ function renderCurrentView() {
     case 'overview':
       renderOverview(container, navTo);
       break;
+    case 'journal':
+      renderJournal(container, navTo);
+      break;
     case 'maps': renderMapWorkspace(container); break;
     case 'needed': renderNeeded(container); break;
     case 'quests': renderQuests(container, navTo); break;
@@ -793,6 +810,44 @@ function startBackgroundTickers() {
       toast('Круг сектантов завершил ритуал! Забирайте лут в Убежище.', 'ok', 6000);
     }
   }, 30000);
+
+  // Live raid countdown (runs every second for map & F8 overlay)
+  setInterval(() => {
+    const r = state.activeRaid;
+    if (!r) return;
+    const leftSec = Math.round((r.durationMin * 60) - (Date.now() - r.startedMs) / 1000);
+    updateRaidTimerUI();
+    if (!r.warned10 && leftSec <= 600 && leftSec > 180) {
+      r.warned10 = true;
+      playRadioPing(660);
+      toast(`До конца рейда (${r.mapName || r.mapNorm}) ~10 минут — планируйте выход!`, 'warn', 5000);
+    }
+    if (!r.warned3 && leftSec <= 180 && leftSec > 0) {
+      r.warned3 = true;
+      playRadioPing(960);
+      toast(`До конца рейда 3 минуты! Срочно на выход!`, 'err', 6000);
+    }
+    if (leftSec <= 0 && r.manual) {
+      state.activeRaid = null;
+      updateRaidTimerUI();
+    }
+  }, 1000);
+
+  // Expiring insurance reminder (main window, every 5 min)
+  const notifiedIns = new Set();
+  setInterval(() => {
+    if (isOverlayMode) return;
+    const now = Date.now();
+    for (const row of state.progress.raidHistory || []) {
+      if (!row || !row.insured || row.insuranceClaimed || !row.insuranceExpiresUtc || notifiedIns.has(row.id)) continue;
+      const leftMs = Date.parse(row.insuranceExpiresUtc) - now;
+      if (Number.isFinite(leftMs) && leftMs > 0 && leftMs <= 4 * 3600 * 1000) {
+        notifiedIns.add(row.id);
+        toastAction(`Скоро сгорит страховка: ${row.mapName || row.map}`, 'warn', 7000, 'Дневник', () => navTo('journal'));
+        break;
+      }
+    }
+  }, 5 * 60 * 1000);
 }
 
 function pruneSquadMemory(overlay) {
@@ -1007,12 +1062,59 @@ async function handleHostMessage(msg) {
 
     case 'raidEvent': {
       const ev = msg.data;
-      if (!ev || ev.isRaidEnd) return;
-      if (state.settings.autoSwitchMap && ev.mapNormalized) {
-        state.selectedMap = ev.mapNormalized;
-        if (isOverlayMode) initOverlayMap(ev.mapNormalized);
-        else if (state.view === 'maps') renderMapWorkspace(document.getElementById('view-container'));
-        toast(`Рейд обнаружен: ${state.mapsByNorm[ev.mapNormalized]?.name || ev.mapNormalized}`, 'ok', 3000);
+      if (!ev) return;
+      if (ev.isRaidEnd) {
+        if (!isOverlayMode && state.activeRaid && !state.activeRaid.manual) {
+          const ended = state.activeRaid;
+          const durSec = Math.max(0, Math.round((Date.now() - ended.startedMs) / 1000));
+          addRaidLogEntry({
+            map: ended.mapNorm,
+            mapName: ended.mapName || state.mapsByNorm[ended.mapNorm]?.name || ended.mapNorm,
+            startedUtc: new Date(ended.startedMs).toISOString(),
+            endedUtc: new Date().toISOString(),
+            durationSec: durSec,
+          });
+          toastAction(`Рейд завершён: ${ended.mapName || ended.mapNorm}`, 'info', 6500, 'Отметить', () => navTo('journal'));
+        }
+        state.activeRaid = null;
+        updateRaidTimerUI();
+        return;
+      }
+      if (ev.mapNormalized) {
+        const mObj = state.mapsByNorm[ev.mapNormalized];
+        state.activeRaid = {
+          mapNorm: ev.mapNormalized,
+          mapName: mObj?.name || ev.mapNormalized,
+          startedMs: Date.now(),
+          durationMin: Number(mObj?.raidDuration || 40) > 0 ? Number(mObj.raidDuration) : 40,
+          warned10: false,
+          warned3: false,
+          manual: false,
+        };
+        updateRaidTimerUI();
+        if (state.settings.autoSwitchMap) {
+          state.selectedMap = ev.mapNormalized;
+          if (isOverlayMode) initOverlayMap(ev.mapNormalized);
+          else if (state.view === 'maps') renderMapWorkspace(document.getElementById('view-container'));
+          toast(`Рейд обнаружен: ${mObj?.name || ev.mapNormalized}`, 'ok', 3000);
+        }
+      }
+      break;
+    }
+
+    case 'newsFeed': {
+      if (isOverlayMode) break;
+      state.newsLoading = false;
+      state.newsFeed = msg.data || null;
+      window.dispatchEvent(new CustomEvent('raidcmd:newsFeed', { detail: state.newsFeed }));
+      if (state.view === 'overview') {
+        const mount = document.getElementById('news-ticker-mount');
+        if (mount) {
+          mount.innerHTML = buildNewsTickerHtml();
+          bindNewsTickerEvents(mount);
+        }
+        const dot = document.getElementById('ov-news-dot');
+        if (dot) dot.classList.toggle('hidden', !hasUnreadNews());
       }
       break;
     }
@@ -1097,8 +1199,11 @@ async function handleHostMessage(msg) {
       if (!state.squadLive.connected || (prevRoom && prevRoom !== newRoom)) {
         state.squadPeers = {};
         state.squadPings = [];
+        state.squadNeedsByItem = {};
         if (state.view === 'maps') renderSquadLayer();
         if (isOverlayMode) renderOverlaySquadLayer();
+      } else if (state.squadLive.connected && !isOverlayMode) {
+        setTimeout(() => window.dispatchEvent(new CustomEvent('raidcmd:squadBroadcastPulse')), 400);
       }
       updateBadges();
       if (!ok) toast(msg.message || msg.result?.error || 'Ошибка подключения к отряду', 'err', 3600);
@@ -1122,14 +1227,31 @@ async function handleHostMessage(msg) {
           updateBadges();
           if (state.view === 'maps') renderSquadLayer();
           if (isOverlayMode) renderOverlaySquadLayer();
-        } else if (d.kind === 'quests' || d.kind === 'hello') {
+        } else if (d.kind === 'quests' || d.kind === 'hello' || d.kind === 'pulse') {
           const isNew = !state.squadPeers[d.peerId];
-          state.squadPeers[d.peerId] = { ...(state.squadPeers[d.peerId] || {}), nickname: d.nickname, activeTasks: Array.isArray(d.activeTasks) ? d.activeTasks : [], ts: now };
-          if (isNew) {
+          const prev = state.squadPeers[d.peerId] || {};
+          const next = {
+            ...prev,
+            nickname: d.nickname || prev.nickname,
+            map: typeof d.map === 'string' && d.map ? d.map : prev.map,
+            activeTasks: Array.isArray(d.activeTasks) ? d.activeTasks : (prev.activeTasks || []),
+            gear: d.gear && typeof d.gear === 'object' ? d.gear : prev.gear,
+            status: typeof d.status === 'string' && d.status ? d.status : (prev.status || 'alive'),
+            neededItems: Array.isArray(d.neededItems) ? d.neededItems.slice(0, 80) : (prev.neededItems || []),
+            ts: now,
+          };
+          state.squadPeers[d.peerId] = next;
+          rebuildSquadNeedsIndex();
+          if (isNew && d.kind !== 'pulse') {
             toast(`${d.nickname || 'Боец'} в отряде!`, 'ok', 2200);
-            if (d.kind === 'hello') postHost('squadHelloReply');
+            if (d.kind === 'hello') {
+              postHost('squadHelloReply');
+              window.dispatchEvent(new CustomEvent('raidcmd:squadBroadcastPulse'));
+            }
           }
           updateBadges();
+          if (state.view === 'maps') renderSquadLayer();
+          if (isOverlayMode) renderOverlaySquadLayer();
           if (state.view === 'squad') renderSquad(document.getElementById('view-container'), navTo);
         } else if (d.kind === 'ping') {
           state.squadPings.push({ ...d, ts: now });
@@ -1802,10 +1924,32 @@ async function bootstrap() {
     if (e.target.id === 'img-lightbox') e.currentTarget.classList.add('hidden');
   });
 
+  let pulseDebounce = null;
+  const broadcastSquadPulse = () => {
+    if (isOverlayMode) return;
+    clearTimeout(pulseDebounce);
+    pulseDebounce = setTimeout(() => {
+      const self = state.squadSelf || {};
+      postHost('squadBroadcastPulse', {
+        gear: {
+          armband: self.armband || 'Нет',
+          helmet: self.helmet || '',
+          weapon: self.weapon || '',
+          backpack: self.backpack || 'С рюкзаком',
+        },
+        status: self.status || 'alive',
+        neededItems: collectMyNeededItemsForSquad(80),
+        map: state.selectedMap || '',
+      });
+    }, 300);
+  };
+  window.addEventListener('raidcmd:squadBroadcastPulse', broadcastSquadPulse);
+
   window.addEventListener('raidcmd:badges', updateBadges);
   window.addEventListener('raidcmd:progressLocalChange', () => {
     const ae = document.activeElement;
     if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA')) return;
+    if (state.squadLive?.connected) broadcastSquadPulse();
     if (state.view === 'maps') {
       renderQuestsSidebar();
       renderOverlays();
@@ -1839,6 +1983,9 @@ async function bootstrap() {
 
   startBackgroundTickers();
   postHost('ready');
+  if (!isOverlayMode) {
+    setTimeout(() => postHost('fetchNews', { force: false }), 1500);
+  }
 }
 
 bootstrap();

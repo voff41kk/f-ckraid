@@ -25,6 +25,36 @@ public sealed class WeaponPreset
     };
 }
 
+public sealed class RaidLogEntry
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Map { get; set; } = "";
+    public string MapName { get; set; } = "";
+    public string StartedUtc { get; set; } = "";
+    public string EndedUtc { get; set; } = "";
+    public int DurationSec { get; set; }
+    public string Outcome { get; set; } = "";
+    public string Insured { get; set; } = "";
+    public string InsuranceExpiresUtc { get; set; } = "";
+    public bool InsuranceClaimed { get; set; }
+    public string Note { get; set; } = "";
+
+    public RaidLogEntry Clone() => new()
+    {
+        Id = Id ?? "",
+        Map = Map ?? "",
+        MapName = MapName ?? "",
+        StartedUtc = StartedUtc ?? "",
+        EndedUtc = EndedUtc ?? "",
+        DurationSec = DurationSec,
+        Outcome = Outcome ?? "",
+        Insured = Insured ?? "",
+        InsuranceExpiresUtc = InsuranceExpiresUtc ?? "",
+        InsuranceClaimed = InsuranceClaimed,
+        Note = Note ?? ""
+    };
+}
+
 public sealed class ModeProgress
 {
     public HashSet<string> ActiveTasks { get; set; } = new();
@@ -35,8 +65,10 @@ public sealed class ModeProgress
     public Dictionary<string, bool> KappaFound { get; set; } = new();
     public Dictionary<string, int> HideoutLevels { get; set; } = new();
     public Dictionary<string, bool> KeysOwned { get; set; } = new();
+    public Dictionary<string, bool> KeysPacked { get; set; } = new();
     public List<CustomMarker> CustomMarkers { get; set; } = new();
     public List<WeaponPreset> CustomPresets { get; set; } = new();
+    public List<RaidLogEntry> RaidHistory { get; set; } = new();
     public HashSet<string> SeasonPerks { get; set; } = new();
     public string LastSyncLogInfo { get; set; } = "";
 
@@ -50,8 +82,12 @@ public sealed class ModeProgress
         KappaFound ??= new();
         HideoutLevels ??= new();
         KeysOwned ??= new();
+        KeysPacked ??= new();
         CustomMarkers ??= new();
         CustomPresets ??= new();
+        RaidHistory ??= new();
+        if (RaidHistory.Count > 100)
+            RaidHistory = RaidHistory.Where(r => r != null).Take(100).ToList();
         SeasonPerks ??= new();
         LastSyncLogInfo ??= "";
     }
@@ -69,8 +105,10 @@ public sealed class ModeProgress
             KappaFound = new Dictionary<string, bool>(KappaFound),
             HideoutLevels = new Dictionary<string, int>(HideoutLevels),
             KeysOwned = new Dictionary<string, bool>(KeysOwned),
+            KeysPacked = new Dictionary<string, bool>(KeysPacked),
             CustomMarkers = CustomMarkers.Where(m => m != null).Select(m => m.Clone()).ToList(),
             CustomPresets = CustomPresets.Where(p => p != null).Select(p => p.Clone()).ToList(),
+            RaidHistory = RaidHistory.Where(r => r != null).Take(100).Select(r => r.Clone()).ToList(),
             SeasonPerks = new HashSet<string>(SeasonPerks),
             LastSyncLogInfo = LastSyncLogInfo
         };

@@ -31,10 +31,14 @@ public partial class MainWindow : Window
     private readonly SquadRelayService _squad;
     private readonly WikiImageService _wiki;
     private readonly QuestGuideService _guides;
+    private readonly NewsService _news;
     private readonly ScreenSyncService _screenSync;
     private readonly DispatcherTimer _lastMapSaveTimer;
     private readonly List<string> _pendingHotkeyWarnings = new();
     private string _pendingLastMap = "";
+    private object? _lastSquadGear;
+    private string _lastSquadStatus = "alive";
+    private object? _lastSquadNeededItems;
     private OverlayWindow? _overlay;
     private ItemPopupWindow? _itemPopup;
     private bool _overlayAutoShown;
@@ -58,6 +62,7 @@ public partial class MainWindow : Window
         _squad = new SquadRelayService();
         _wiki = new WikiImageService(_settings.AppDataDir, _settings.CacheDir);
         _guides = new QuestGuideService(_settings.CacheDir);
+        _news = new NewsService(_settings.CacheDir);
         _screenSync = new ScreenSyncService(_settings, _progress, _logWatcher);
 
         _lastMapSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
@@ -798,7 +803,117 @@ public partial class MainWindow : Window
                 case "squadLeave":
                 {
                     await _squad.LeaveAllAsync();
+                    _ocr.UpdateSquadNeeds(null);
                     SendToMain(new { type = "squadState", state = _squad.GetState() });
+                    break;
+                }
+
+                case "squadBroadcastPulse":
+                {
+                    static string TrimStr(JsonElement obj, string key, int maxLen)
+                    {
+                        if (obj.ValueKind != JsonValueKind.Object || !obj.TryGetProperty(key, out var el) || el.ValueKind != JsonValueKind.String)
+                            return "";
+                        var v = (el.GetString() ?? "").Trim();
+                        return v.Length > maxLen ? v[..maxLen] : v;
+                    }
+
+                    var status = TrimStr(root, "status", 20);
+                    if (status is not ("alive" or "wounded" or "looting" or "extracted")) status = "alive";
+                    var mapNorm = TrimStr(root, "map", 48);
+                    if (string.IsNullOrEmpty(mapNorm)) mapNorm = _settings.Current.LastMap;
+
+                    object? gearObj = null;
+                    if (root.TryGetProperty("gear", out var gEl) && gEl.ValueKind == JsonValueKind.Object)
+                    {
+                        gearObj = new
+                        {
+                            armband = TrimStr(gEl, "armband", 24),
+                            helmet = TrimStr(gEl, "helmet", 40),
+                            weapon = TrimStr(gEl, "weapon", 40),
+                            backpack = TrimStr(gEl, "backpack", 24)
+                        };
+                    }
+
+                    var neededList = new List<object>();
+                    if (root.TryGetProperty("neededItems", out var niEl) && niEl.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var it in niEl.EnumerateArray())
+                        {
+                            if (neededList.Count >= 80) break;
+                            var iid = TrimStr(it, "id", 40);
+                            var reason = TrimStr(it, "r", 64);
+                            if (iid.Length > 0) neededList.Add(new { id = iid, r = reason });
+                        }
+                    }
+
+                    _lastSquadGear = gearObj;
+                    _lastSquadStatus = status;
+                    _lastSquadNeededItems = neededList;
+
+                    if (_squad.IsConnected)
+                    {
+                        await _squad.BroadcastAsync(new
+                        {
+                            kind = "pulse",
+                            peerId = _squad.PeerId,
+                            nickname = _settings.Current.Nickname,
+                            mode = _settings.Current.GameMode,
+                            map = mapNorm,
+                            activeTasks = _progress.GetMode(_settings.Current.GameMode).ActiveTasks.ToList(),
+                            gear = gearObj,
+                            status,
+                            neededItems = neededList,
+                            ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                        });
+                    }
+                    break;
+                }
+
+                case "syncSquadNeeds":
+                {
+                    var dict = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+                    if (root.TryGetProperty("needs", out var nEl) && nEl.ValueKind == JsonValueKind.Object)
+                    {
+                        int count = 0;
+                        foreach (var prop in nEl.EnumerateObject())
+                        {
+                            if (count >= 400) break;
+                            if (prop.Name.Length > 48 || prop.Value.ValueKind != JsonValueKind.Array) continue;
+                            var list = new List<string>();
+                            foreach (var rEl in prop.Value.EnumerateArray())
+                            {
+                                if (rEl.ValueKind != JsonValueKind.String) continue;
+                                var rs = rEl.GetString() ?? "";
+                                if (!string.IsNullOrWhiteSpace(rs)) list.Add(rs);
+                                if (list.Count >= 4) break;
+                            }
+                            if (list.Count > 0)
+                            {
+                                dict[prop.Name] = list;
+                                count++;
+                            }
+                        }
+                    }
+                    _ocr.UpdateSquadNeeds(dict);
+                    break;
+                }
+
+                case "fetchNews":
+                {
+                    var force = root.TryGetProperty("force", out var fEl) && fEl.ValueKind == JsonValueKind.True;
+                    _ = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            var feed = await _news.GetFeedAsync(force);
+                            SendToMain(new { type = "newsFeed", data = feed });
+                        }
+                        catch
+                        {
+                            SendToMain(new { type = "newsFeed", data = new NewsFeed { Error = "network" } });
+                        }
+                    });
                     break;
                 }
 
@@ -1454,7 +1569,11 @@ public partial class MainWindow : Window
             peerId = _squad.PeerId,
             nickname = _settings.Current.Nickname,
             mode = _settings.Current.GameMode,
+            map = string.IsNullOrEmpty(_logWatcher.CurrentMap) ? _settings.Current.LastMap : _logWatcher.CurrentMap,
             activeTasks = _progress.GetMode(_settings.Current.GameMode).ActiveTasks.ToList(),
+            gear = _lastSquadGear,
+            status = _lastSquadStatus,
+            neededItems = _lastSquadNeededItems,
             ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
         });
         if (_shotWatcher.LastPosition is { } pos)

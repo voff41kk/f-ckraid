@@ -9,6 +9,10 @@ import {
   scheduleSaveProgress,
   saveSettingsNow,
   saveSquadLocal,
+  saveSquadSelfLocal,
+  addRaidLogEntry,
+  updateRaidLogEntry,
+  deleteRaidLogEntry,
   normalizeProgress,
   postHost,
   toast,
@@ -22,6 +26,7 @@ import {
 import { getPlayableMaps, countActiveTasksByMap, getTasksForMap, getBossNameRu } from './map.js';
 import { BOSS_AVATARS } from './icons.js';
 import { renderCultistCircle, openPriceHistoryModal } from './ammo.js';
+import { buildNewsTickerHtml, bindNewsTickerEvents, openNewsModal, hasUnreadNews } from './news.js';
 
 const BOSS_INFO = {
   bossBully: { hp: 752, tip: 'Держится со свитой в общагах, на новой заправке или крепости. Сначала выманивай свиту за угол, используй гранаты и короткие пики.' },
@@ -150,10 +155,16 @@ export function renderOverview(container, navTo) {
         </div>
         <div class="home-header-actions">
           ${buildScreenSyncPillHtml()}
+          <button type="button" class="btn sm" id="ov-open-news" title="Новости официального Telegram EFT и последние патчи">
+            <span class="dot ${hasUnreadNews() ? 'pulse' : 'hidden'}" id="ov-news-dot" style="background:var(--accent)"></span>
+            Новости
+          </button>
           <button type="button" class="btn sm" id="ov-open-overlay">Мини-карта (${escapeHtml(hkOverlay)})</button>
         </div>
       </div>
 
+      <div id="news-ticker-mount">${buildNewsTickerHtml()}</div>
+      ${buildExpiringInsuranceStripHtml()}
       <div id="ss-preview-mount">${buildScreenSyncPreviewHtml()}</div>
       ${buildOtherModeHintHtml()}
 
@@ -332,7 +343,10 @@ export function renderOverview(container, navTo) {
   bindScreenSyncPill(container, navTo);
   bindScreenSyncPreview(container, () => renderOverview(container, navTo));
   bindOtherModeHint(container);
+  bindNewsTickerEvents(container);
 
+  document.getElementById('ov-open-news')?.addEventListener('click', () => openNewsModal('tg'));
+  document.getElementById('ov-open-journal')?.addEventListener('click', () => navTo('journal'));
   document.getElementById('ov-open-overlay')?.addEventListener('click', () => postHost('toggleOverlay'));
   document.getElementById('ov-latest-shot')?.addEventListener('click', () => postHost('readLatestScreenshot'));
   document.getElementById('ov-goto-kappa')?.addEventListener('click', () => navTo('kappa'));
@@ -1873,6 +1887,7 @@ export function renderItems(container) {
                   <span>${escapeHtml(it.n)}</span>
                   ${collectorSet.has(it.id) ? '<span class="tag kappa">КАППА</span>' : ''}
                   ${it.nf ? '<span class="tag danger">NO FLEA</span>' : ''}
+                  ${state.squadNeedsByItem?.[it.id]?.length ? `<span class="tag squad-tag" title="${escapeHtml(state.squadNeedsByItem[it.id].map((x) => x.text).join('\n'))}">Отряд: ${escapeHtml(state.squadNeedsByItem[it.id].map((x) => x.peer).slice(0, 2).join(', '))}</span>` : ''}
                 </div>
                 <div style="font-size:11px;color:var(--text-dim)">${escapeHtml(it.s || '')} · ${it.w}×${it.h} · ${it.wt} кг${typeof it.oc === 'number' ? ` · Лотов: ${it.oc}` : ''}</div>
               </div>
@@ -2291,6 +2306,221 @@ function renderCraftsTab(body) {
 }
 
 // ---------------- 8. SQUAD ----------------
+function buildExpiringInsuranceStripHtml() {
+  const now = Date.now();
+  const soon = (state.progress.raidHistory || []).filter((r) => {
+    if (!r || !r.insured || r.insuranceClaimed || !r.insuranceExpiresUtc) return false;
+    const ex = Date.parse(r.insuranceExpiresUtc);
+    return Number.isFinite(ex) && ex > now && ex - now <= 6 * 3600 * 1000;
+  });
+  if (!soon.length) return '';
+  const minLeft = Math.max(1, Math.round(Math.min(...soon.map((r) => Date.parse(r.insuranceExpiresUtc) - now)) / 60000));
+  const label = minLeft >= 60 ? `${Math.floor(minLeft / 60)} ч ${minLeft % 60} м` : `${minLeft} мин`;
+  return `
+    <div class="news-ticker ins-alert-strip">
+      <span class="tag danger">СТРАХОВКА</span>
+      <span class="news-ticker-text" style="cursor:default">Сгорает возврат (${soon.length}): ближайшее через ${escapeHtml(label)}</span>
+      <button type="button" class="card-link" id="ov-open-journal">Дневник →</button>
+    </div>`;
+}
+
+function formatLeftShort(iso) {
+  const ex = Date.parse(iso);
+  if (!Number.isFinite(ex)) return '—';
+  const diffMin = Math.round((ex - Date.now()) / 60000);
+  if (diffMin <= 0) return 'истекло';
+  if (diffMin < 60) return `${diffMin} мин`;
+  const h = Math.floor(diffMin / 60);
+  if (h < 24) return `${h} ч ${diffMin % 60} м`;
+  const d = Math.floor(h / 24);
+  return `${d} д ${h % 24} ч`;
+}
+
+export function renderJournal(container) {
+  container.classList.remove('map-mode');
+  const history = Array.isArray(state.progress.raidHistory) ? state.progress.raidHistory : [];
+  const maps = getPlayableMaps();
+  const total = history.length;
+  const survived = history.filter((r) => r.outcome === 'survived').length;
+  const kia = history.filter((r) => r.outcome === 'kia' || r.outcome === 'mia').length;
+  const rated = survived + kia;
+  const sr = rated > 0 ? Math.round((survived / rated) * 100) : 0;
+
+  const activeIns = history
+    .filter((r) => r.insured && !r.insuranceClaimed && r.insuranceExpiresUtc)
+    .sort((a, b) => Date.parse(a.insuranceExpiresUtc) - Date.parse(b.insuranceExpiresUtc));
+
+  const byMap = {};
+  for (const r of history) {
+    if (!r.mapName && !r.map) continue;
+    const key = r.mapName || r.map;
+    byMap[key] = byMap[key] || { n: 0, s: 0, k: 0 };
+    byMap[key].n++;
+    if (r.outcome === 'survived') byMap[key].s++;
+    else if (r.outcome === 'kia' || r.outcome === 'mia') byMap[key].k++;
+  }
+  const mapRows = Object.entries(byMap).sort((a, b) => b[1].n - a[1].n).slice(0, 6);
+
+  container.innerHTML = `
+    <div class="page">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Дневник рейдов и страховка</h1>
+          <div class="page-sub">Автоматическая запись из логов EFT · таймер возврата снаряжения у Прапора (72ч) и Терапевта (6д)</div>
+        </div>
+        <button type="button" class="btn primary sm" id="jrn-add-open">+ Добавить рейд</button>
+      </div>
+
+      <div class="card hidden" id="jrn-add-form" style="margin-bottom:14px">
+        <div class="card-title"><span>Новый рейд / страховка</span></div>
+        <div class="settings-grid" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr))">
+          <div class="field">
+            <label>Локация</label>
+            <select class="select" id="jrn-new-map">
+              ${maps.map((m) => `<option value="${escapeHtml(m.normalizedName)}" data-name="${escapeHtml(m.name)}" ${m.normalizedName === state.selectedMap ? 'selected' : ''}>${escapeHtml(m.name)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label>Итог</label>
+            <select class="select" id="jrn-new-outcome">
+              <option value="survived">Выжил</option>
+              <option value="kia">Погиб</option>
+              <option value="mia">Пропал</option>
+              <option value="">Не указано</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Страховка</label>
+            <select class="select" id="jrn-new-ins">
+              <option value="">Без страховки</option>
+              <option value="prapor">Прапор (72ч)</option>
+              <option value="therapist">Терапевт (6д)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Заметка</label>
+            <input class="input" id="jrn-new-note" placeholder="Например: квест + броня 5 кл." maxlength="100" />
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;margin-top:10px">
+          <button type="button" class="btn primary sm" id="jrn-save-new">Сохранить</button>
+          <button type="button" class="btn sm" id="jrn-cancel-new">Отмена</button>
+        </div>
+      </div>
+
+      <div class="journal-grid" style="margin-bottom:14px">
+        <div class="card">
+          <div class="card-title"><span>Сводка выживания</span></div>
+          <div class="journal-stats">
+            <div><span class="mono journal-stat-num">${total}</span><span class="journal-stat-lbl">Всего</span></div>
+            <div><span class="mono journal-stat-num" style="color:var(--ok)">${survived}</span><span class="journal-stat-lbl">Выжил</span></div>
+            <div><span class="mono journal-stat-num" style="color:var(--danger)">${kia}</span><span class="journal-stat-lbl">Погиб</span></div>
+            <div><span class="mono journal-stat-num" style="color:var(--accent-strong)">${sr}%</span><span class="journal-stat-lbl">SR</span></div>
+          </div>
+          ${mapRows.length ? `<div class="journal-map-chips">${mapRows.map(([nm, st]) => `<span class="tag">${escapeHtml(nm)}: ${st.s}/${st.s + st.k || st.n}</span>`).join('')}</div>` : ''}
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>Активные страховки (${activeIns.length})</span></div>
+          ${activeIns.length ? activeIns.map((r) => {
+            const leftMs = Date.parse(r.insuranceExpiresUtc) - Date.now();
+            const cls = leftMs <= 6 * 3600 * 1000 ? 'danger' : leftMs <= 18 * 3600 * 1000 ? 'warn' : 'ok';
+            const trName = r.insured === 'therapist' ? 'Терапевт' : 'Прапор';
+            return `
+              <div class="journal-ins-row">
+                <div>
+                  <b>${escapeHtml(r.mapName || r.map || 'Рейд')}</b>
+                  <span class="mono" style="color:var(--text-dim);font-size:11.5px"> · ${trName}${r.note ? ` · ${escapeHtml(r.note)}` : ''}</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:6px">
+                  <span class="tag ${cls === 'danger' ? 'danger' : cls === 'warn' ? 'kappa' : 'done'} mono">${escapeHtml(formatLeftShort(r.insuranceExpiresUtc))}</span>
+                  <button type="button" class="btn sm success" data-jrn-claim="${escapeHtml(r.id)}">Забрал</button>
+                </div>
+              </div>`;
+          }).join('') : `<div style="font-size:12.5px;color:var(--text-dim)">Нет активных страховок. Отметьте страховку в истории рейдов или добавьте вручную.</div>`}
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>История рейдов</span></div>
+        ${history.length ? history.map((r) => {
+          const dt = r.endedUtc || r.startedUtc;
+          const dtStr = dt ? new Date(dt).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+          const mins = r.durationSec ? `${Math.max(1, Math.round(r.durationSec / 60))} мин` : '';
+          return `
+            <div class="journal-row">
+              <div style="min-width:140px">
+                <b>${escapeHtml(r.mapName || r.map || 'Локация')}</b>
+                <div class="mono" style="font-size:11px;color:var(--text-dim)">${escapeHtml(dtStr)}${mins ? ` · ${mins}` : ''}</div>
+              </div>
+              <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center">
+                <button type="button" class="btn sm ${r.outcome === 'survived' ? 'success' : ''}" data-jrn-out="${escapeHtml(r.id)}" data-val="survived">Выжил</button>
+                <button type="button" class="btn sm ${r.outcome === 'kia' ? 'danger' : ''}" data-jrn-out="${escapeHtml(r.id)}" data-val="kia">Погиб</button>
+              </div>
+              <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin-left:auto">
+                <button type="button" class="btn sm ${r.insured === 'prapor' ? 'primary' : ''}" data-jrn-ins="${escapeHtml(r.id)}" data-val="prapor">Прапор</button>
+                <button type="button" class="btn sm ${r.insured === 'therapist' ? 'primary' : ''}" data-jrn-ins="${escapeHtml(r.id)}" data-val="therapist">Терапевт</button>
+                <button type="button" class="btn sm" data-jrn-del="${escapeHtml(r.id)}" title="Удалить запись">×</button>
+              </div>
+            </div>`;
+        }).join('') : `<div class="empty-state"><p>Пока нет записей. Как только зайдёте в рейд с включёнными логами EFT, он появится здесь автоматически.</p></div>`}
+      </div>
+    </div>`;
+
+  const form = container.querySelector('#jrn-add-form');
+  container.querySelector('#jrn-add-open')?.addEventListener('click', () => form?.classList.toggle('hidden'));
+  container.querySelector('#jrn-cancel-new')?.addEventListener('click', () => form?.classList.add('hidden'));
+  container.querySelector('#jrn-save-new')?.addEventListener('click', () => {
+    const sel = container.querySelector('#jrn-new-map');
+    const mapNorm = sel?.value || 'customs';
+    const mapName = sel?.selectedOptions?.[0]?.dataset?.name || mapNorm;
+    const outcome = container.querySelector('#jrn-new-outcome')?.value || '';
+    const ins = container.querySelector('#jrn-new-ins')?.value || '';
+    const note = (container.querySelector('#jrn-new-note')?.value || '').trim();
+    const hours = ins === 'therapist' ? 144 : ins === 'prapor' ? 72 : 0;
+    addRaidLogEntry({
+      map: mapNorm,
+      mapName,
+      outcome,
+      insured: ins,
+      insuranceExpiresUtc: hours ? new Date(Date.now() + hours * 3600 * 1000).toISOString() : '',
+      insuranceClaimed: false,
+      note,
+    });
+    toast('Рейд добавлен в дневник', 'ok', 2000);
+    renderJournal(container);
+  });
+  container.querySelectorAll('[data-jrn-claim]').forEach((b) => b.addEventListener('click', () => {
+    updateRaidLogEntry(b.dataset.jrnClaim, { insuranceClaimed: true });
+    toast('Страховка отмечена как забранная', 'ok', 1800);
+    renderJournal(container);
+  }));
+  container.querySelectorAll('[data-jrn-out]').forEach((b) => b.addEventListener('click', () => {
+    updateRaidLogEntry(b.dataset.jrnOut, { outcome: b.dataset.val });
+    renderJournal(container);
+  }));
+  container.querySelectorAll('[data-jrn-ins]').forEach((b) => b.addEventListener('click', () => {
+    const ins = b.dataset.val;
+    const cur = (state.progress.raidHistory || []).find((x) => x.id === b.dataset.jrnIns);
+    if (cur?.insured === ins) {
+      updateRaidLogEntry(b.dataset.jrnIns, { insured: '', insuranceExpiresUtc: '', insuranceClaimed: false });
+    } else {
+      const hours = ins === 'therapist' ? 144 : 72;
+      const baseMs = cur?.endedUtc ? Date.parse(cur.endedUtc) || Date.now() : Date.now();
+      updateRaidLogEntry(b.dataset.jrnIns, {
+        insured: ins,
+        insuranceExpiresUtc: new Date(baseMs + hours * 3600 * 1000).toISOString(),
+        insuranceClaimed: false,
+      });
+    }
+    renderJournal(container);
+  }));
+  container.querySelectorAll('[data-jrn-del]').forEach((b) => b.addEventListener('click', () => {
+    deleteRaidLogEntry(b.dataset.jrnDel);
+    renderJournal(container);
+  }));
+}
+
 export function renderSquad(container, navTo) {
   container.classList.remove('map-mode');
   const myPayload = {
@@ -2364,10 +2594,74 @@ export function renderSquad(container, navTo) {
           </div>
         </div>
         ${Object.keys(state.squadPeers || {}).length ? `
-          <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;gap:6px">
-            ${Object.values(state.squadPeers).map((p) => `<span class="tag active">● ${escapeHtml(p.nickname || 'Боец')} (${escapeHtml(p.map || '—')})</span>`).join('')}
+          <div class="squad-peers-grid">
+            ${Object.values(state.squadPeers).map((p) => {
+              const armColors = { 'Нет': '#64748b', 'Белая': '#f3f4f6', 'Жёлтая': '#facc15', 'Зелёная': '#22c55e', 'Красная': '#ef4444', 'Синяя': '#3b82f6', 'Фиолет.': '#a855f7' };
+              const stNames = { alive: 'Жив', wounded: 'Ранен', looting: 'Лутаюсь', extracted: 'Вышел' };
+              const dotCol = (p.gear?.armband && Object.hasOwn(armColors, p.gear.armband)) ? armColors[p.gear.armband] : '#64748b';
+              const parts = [p.gear?.helmet, p.gear?.weapon, p.gear?.backpack].filter(Boolean);
+              const stLabel = (p.status && Object.hasOwn(stNames, p.status)) ? stNames[p.status] : 'Жив';
+              const needCnt = Array.isArray(p.neededItems) ? p.neededItems.length : 0;
+              return `
+                <div class="squad-peer-card">
+                  <div class="squad-peer-head">
+                    <span class="ov-armband-dot" style="background:${dotCol}"></span>
+                    <b>${escapeHtml(p.nickname || 'Боец')}</b>
+                    <span class="tag ${p.status === 'wounded' ? 'danger' : p.status === 'extracted' ? 'done' : 'active'}">${escapeHtml(stLabel)}</span>
+                  </div>
+                  <div class="squad-peer-sub">${escapeHtml(state.mapsByNorm[p.map]?.name || p.map || 'Вне карты')}${p.gear?.armband && p.gear.armband !== 'Нет' ? ` · Повязка: ${escapeHtml(p.gear.armband)}` : ''}${needCnt ? ` · Нужно: ${needCnt} шт.` : ''}</div>
+                  ${parts.length ? `<div class="squad-peer-sub">${escapeHtml(parts.join(' · '))}</div>` : ''}
+                </div>`;
+            }).join('')}
           </div>` : ''}
       </div>
+
+      <div class="card" style="margin-bottom:16px">
+        <div class="card-title">
+          <span>Пульс отряда и примета (анти-тимкилл на F8)</span>
+          <span class="tag">${escapeHtml(({ alive: 'Жив', wounded: 'Ранен', looting: 'Лутаюсь', extracted: 'Вышел' })[state.squadSelf?.status || 'alive'])}</span>
+        </div>
+        <div class="squad-pulse-grid">
+          <div class="field">
+            <label>Цвет повязки</label>
+            <div class="armband-chips">
+              ${['Нет', 'Белая', 'Жёлтая', 'Зелёная', 'Красная', 'Синяя', 'Фиолет.'].map((nm) => `<button type="button" class="lvl-chip ${(state.squadSelf?.armband || 'Нет') === nm ? 'active' : ''}" data-sq-arm="${nm}">${nm}</button>`).join('')}
+            </div>
+          </div>
+          <div class="field">
+            <label>Статус в рейде</label>
+            <div class="armband-chips">
+              ${[['alive', 'Жив'], ['wounded', 'Ранен'], ['looting', 'Лутаюсь'], ['extracted', 'Вышел']].map(([k, lbl]) => `<button type="button" class="lvl-chip ${(state.squadSelf?.status || 'alive') === k ? 'active' : ''}" data-sq-st="${k}">${lbl}</button>`).join('')}
+            </div>
+          </div>
+          <div class="field">
+            <label>Шлем</label>
+            <input class="input" id="sq-self-helmet" maxlength="40" placeholder="Например: Улач / Алтын" value="${escapeHtml(state.squadSelf?.helmet || '')}" />
+          </div>
+          <div class="field">
+            <label>Оружие</label>
+            <input class="input" id="sq-self-weapon" maxlength="40" placeholder="Например: М4 / АК-74М" value="${escapeHtml(state.squadSelf?.weapon || '')}" />
+          </div>
+          <div class="field">
+            <label>Рюкзак</label>
+            <select class="select" id="sq-self-bag">
+              ${['С рюкзаком', 'Без рюкзака', 'Большой рюкзак'].map((b) => `<option value="${b}" ${(state.squadSelf?.backpack || 'С рюкзаком') === b ? 'selected' : ''}>${b}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+      </div>
+
+      ${Object.keys(state.squadNeedsByItem || {}).length ? `
+        <div class="card" style="margin-bottom:16px">
+          <div class="card-title"><span>Радар нужного лута отряда (${Object.keys(state.squadNeedsByItem).length})</span></div>
+          <div class="squad-radar-list">
+            ${Object.entries(state.squadNeedsByItem).slice(0, 24).map(([iid, reasons]) => {
+              const it = state.itemsById[iid];
+              const nm = it?.s || it?.n || iid;
+              return `<span class="tag squad-tag" title="${escapeHtml(reasons.map((x) => x.text).join('\n'))}">${escapeHtml(nm)} · ${escapeHtml([...new Set(reasons.map((x) => x.peer))].join(', '))}</span>`;
+            }).join('')}
+          </div>
+        </div>` : ''}
 
       <details class="card ss-details-card" style="margin-bottom:16px">
         <summary class="card-details-summary">Дополнительно · LAN-сервер и офлайн-код (RC1)</summary>
@@ -2466,6 +2760,32 @@ export function renderSquad(container, navTo) {
     postHost('squadLeave');
     state.squadPeers = {};
     state.squadPings = [];
+    state.squadNeedsByItem = {};
+  });
+
+  // Squad pulse / anti-teamkill handlers
+  const emitPulse = () => window.dispatchEvent(new CustomEvent('raidcmd:squadBroadcastPulse'));
+  container.querySelectorAll('[data-sq-arm]').forEach((b) => b.addEventListener('click', () => {
+    saveSquadSelfLocal({ armband: b.dataset.sqArm });
+    container.querySelectorAll('[data-sq-arm]').forEach((x) => x.classList.toggle('active', x === b));
+    emitPulse();
+  }));
+  container.querySelectorAll('[data-sq-st]').forEach((b) => b.addEventListener('click', () => {
+    saveSquadSelfLocal({ status: b.dataset.sqSt });
+    container.querySelectorAll('[data-sq-st]').forEach((x) => x.classList.toggle('active', x === b));
+    emitPulse();
+  }));
+  container.querySelector('#sq-self-helmet')?.addEventListener('change', (e) => {
+    saveSquadSelfLocal({ helmet: e.target.value.trim() });
+    emitPulse();
+  });
+  container.querySelector('#sq-self-weapon')?.addEventListener('change', (e) => {
+    saveSquadSelfLocal({ weapon: e.target.value.trim() });
+    emitPulse();
+  });
+  container.querySelector('#sq-self-bag')?.addEventListener('change', (e) => {
+    saveSquadSelfLocal({ backpack: e.target.value });
+    emitPulse();
   });
   document.getElementById('sq-copy')?.addEventListener('click', () => {
     copyText(myCode, 'RC1-код скопирован!');

@@ -36,10 +36,16 @@ public sealed record ItemCardInfo(
     int BasePrice = 0,
     string Verdict = "",
     string VerdictTone = "neutral",
-    string AmmoInfo = "");
+    string AmmoInfo = "",
+    int FleaFee = 0,
+    int NetFleaPrice = 0,
+    string TopBarter = "",
+    List<string>? NeededBySquad = null);
 
 public sealed class ItemOcrService
 {
+    private sealed record BarterHint(string TraderId, int Level, string RewardItemId, int RewardCount, List<(string ItemId, int Count)> Reqs);
+
     private sealed class CachedItem
     {
         public string Id { get; set; } = "";
@@ -65,17 +71,21 @@ public sealed class ItemOcrService
     private sealed record HideoutNeed(string StationId, string StationName, int Level, int Count);
 
     private readonly List<CachedItem> _items = new();
+    private readonly Dictionary<string, CachedItem> _itemsById = new();
     private readonly Dictionary<string, string> _traders = new();
     private readonly HashSet<string> _kappaIds = new();
     private readonly Dictionary<string, List<HideoutNeed>> _hideoutByItem = new();
     private readonly Dictionary<string, List<(string taskId, string taskName)>> _questByItem = new();
     private readonly Dictionary<string, string> _ammoInfoByItem = new();
+    private readonly Dictionary<string, List<BarterHint>> _bartersByReqItem = new();
+    private Dictionary<string, List<string>> _squadNeedsByItem = new();
     private readonly object _lock = new();
     private string _loadedMode = "";
     private DateTime _loadedItemsWriteUtc = DateTime.MinValue;
     private DateTime _loadedTasksWriteUtc = DateTime.MinValue;
     private DateTime _loadedHideoutWriteUtc = DateTime.MinValue;
     private DateTime _loadedAmmoWriteUtc = DateTime.MinValue;
+    private DateTime _loadedBartersWriteUtc = DateTime.MinValue;
 
     private static OcrEngine? _ruEngine;
     private static OcrEngine? _enEngine;
@@ -121,6 +131,36 @@ public sealed class ItemOcrService
         return langs.Count > 0 ? $"Windows OCR готов ({string.Join(", ", langs)})" : "Windows OCR недоступен";
     }
 
+    public void UpdateSquadNeeds(Dictionary<string, List<string>>? needsByItem)
+    {
+        var clean = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        if (needsByItem != null)
+        {
+            int count = 0;
+            foreach (var (itemId, reasons) in needsByItem)
+            {
+                if (count >= 400) break;
+                if (string.IsNullOrWhiteSpace(itemId) || reasons == null || reasons.Count == 0) continue;
+                var list = reasons
+                    .Where(r => !string.IsNullOrWhiteSpace(r))
+                    .Select(r => r.Trim())
+                    .Select(r => r.Length > 90 ? r[..90] : r)
+                    .Distinct(StringComparer.Ordinal)
+                    .Take(4)
+                    .ToList();
+                if (list.Count > 0)
+                {
+                    clean[itemId.Trim()] = list;
+                    count++;
+                }
+            }
+        }
+        lock (_lock)
+        {
+            _squadNeedsByItem = clean;
+        }
+    }
+
     public void Invalidate(string? mode = null)
     {
         lock (_lock)
@@ -129,15 +169,18 @@ public sealed class ItemOcrService
             {
                 _loadedMode = "";
                 _items.Clear();
+                _itemsById.Clear();
                 _traders.Clear();
                 _kappaIds.Clear();
                 _hideoutByItem.Clear();
                 _questByItem.Clear();
                 _ammoInfoByItem.Clear();
+                _bartersByReqItem.Clear();
                 _loadedItemsWriteUtc = DateTime.MinValue;
                 _loadedTasksWriteUtc = DateTime.MinValue;
                 _loadedHideoutWriteUtc = DateTime.MinValue;
                 _loadedAmmoWriteUtc = DateTime.MinValue;
+                _loadedBartersWriteUtc = DateTime.MinValue;
             }
         }
     }
@@ -159,25 +202,30 @@ public sealed class ItemOcrService
             var tkPath = Path.Combine(dir, "tasks.json");
             var hdPath = Path.Combine(dir, "hideout.json");
             var amPath = Path.Combine(dir, "ammo.json");
+            var btPath = Path.Combine(dir, "barters.json");
 
             var itTs = GetWriteUtc(itPath);
             var tkTs = GetWriteUtc(tkPath);
             var hdTs = GetWriteUtc(hdPath);
             var amTs = GetWriteUtc(amPath);
+            var btTs = GetWriteUtc(btPath);
 
             if (_loadedMode == mode && _items.Count > 0 &&
                 itTs == _loadedItemsWriteUtc &&
                 tkTs == _loadedTasksWriteUtc &&
                 hdTs == _loadedHideoutWriteUtc &&
-                amTs == _loadedAmmoWriteUtc)
+                amTs == _loadedAmmoWriteUtc &&
+                btTs == _loadedBartersWriteUtc)
                 return;
 
             _items.Clear();
+            _itemsById.Clear();
             _traders.Clear();
             _kappaIds.Clear();
             _hideoutByItem.Clear();
             _questByItem.Clear();
             _ammoInfoByItem.Clear();
+            _bartersByReqItem.Clear();
 
             try
             {
@@ -278,7 +326,7 @@ public sealed class ItemOcrService
                         var n = v.TryGetProperty("n", out var np) ? (np.GetString() ?? "") : "";
                         var s = v.TryGetProperty("s", out var sp) ? (sp.GetString() ?? "") : "";
                         var en = v.TryGetProperty("en", out var enp) ? (enp.GetString() ?? "") : "";
-                        _items.Add(new CachedItem
+                        var ci = new CachedItem
                         {
                             Id = p.Name,
                             Name = n,
@@ -298,7 +346,45 @@ public sealed class ItemOcrService
                             W = Math.Max(1, v.TryGetProperty("w", out var wp) ? wp.GetInt32() : 1),
                             H = Math.Max(1, v.TryGetProperty("h", out var hp) ? hp.GetInt32() : 1),
                             Wt = v.TryGetProperty("wt", out var wtp) ? wtp.GetDouble() : 0
-                        });
+                        };
+                        _items.Add(ci);
+                        _itemsById[ci.Id] = ci;
+                    }
+                }
+
+                if (File.Exists(btPath))
+                {
+                    using var doc = JsonDocument.Parse(File.ReadAllText(btPath));
+                    if (doc.RootElement.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var el in doc.RootElement.EnumerateArray())
+                        {
+                            var trId = el.TryGetProperty("tr", out var trEl) ? (trEl.GetString() ?? "") : "";
+                            var lvl = el.TryGetProperty("lvl", out var lvEl) ? lvEl.GetInt32() : 1;
+                            if (!el.TryGetProperty("off", out var offEl) || offEl.ValueKind != JsonValueKind.Object) continue;
+                            var rewId = offEl.TryGetProperty("id", out var rIdEl) ? (rIdEl.GetString() ?? "") : "";
+                            var rewCnt = offEl.TryGetProperty("c", out var rCEl) ? Math.Max(1, rCEl.GetInt32()) : 1;
+                            if (string.IsNullOrEmpty(rewId)) continue;
+                            if (!el.TryGetProperty("req", out var reqEl) || reqEl.ValueKind != JsonValueKind.Array) continue;
+                            var reqs = new List<(string ItemId, int Count)>();
+                            foreach (var r in reqEl.EnumerateArray())
+                            {
+                                var rid = r.TryGetProperty("id", out var riEl) ? (riEl.GetString() ?? "") : "";
+                                var rc = r.TryGetProperty("c", out var rcEl) ? Math.Max(1, rcEl.GetInt32()) : 1;
+                                if (!string.IsNullOrEmpty(rid)) reqs.Add((rid, rc));
+                            }
+                            if (reqs.Count == 0) continue;
+                            var hint = new BarterHint(trId, lvl, rewId, rewCnt, reqs);
+                            foreach (var (rid, _) in reqs.DistinctBy(x => x.ItemId))
+                            {
+                                if (!_bartersByReqItem.TryGetValue(rid, out var bl))
+                                {
+                                    bl = new List<BarterHint>();
+                                    _bartersByReqItem[rid] = bl;
+                                }
+                                bl.Add(hint);
+                            }
+                        }
                     }
                 }
 
@@ -307,6 +393,7 @@ public sealed class ItemOcrService
                 _loadedTasksWriteUtc = tkTs;
                 _loadedHideoutWriteUtc = hdTs;
                 _loadedAmmoWriteUtc = amTs;
+                _loadedBartersWriteUtc = btTs;
             }
             catch (Exception ex)
             {
@@ -452,8 +539,14 @@ public sealed class ItemOcrService
             bool isKappa = _kappaIds.Contains(best.Id);
             bool kappaNeeded = isKappa && !progressSnapshot.KappaFound.GetValueOrDefault(best.Id, false);
             var ammoInfo = _ammoInfoByItem.TryGetValue(best.Id, out var ai) ? ai : "";
+            var squadNeedList = _squadNeedsByItem.TryGetValue(best.Id, out var snl) ? new List<string>(snl) : new List<string>();
+            int fleaFee = best.NoFlea ? 0 : EstimateFleaFee(best.BasePrice, best.Flea);
+            int netFlea = best.NoFlea || best.Flea <= 0 ? 0 : Math.Max(0, best.Flea - fleaFee);
+            var topBarter = FindTopBarter(best.Id);
 
-            var (verdict, verdictTone) = ComputeVerdict(kappaNeeded, hasActiveQuest, questList.Count > 0, hideoutList.Count > 0, best.Flea, best.TraderPrice, best.NoFlea);
+            var (verdict, verdictTone) = ComputeVerdict(
+                kappaNeeded, hasActiveQuest, questList.Count > 0, hideoutList.Count > 0,
+                squadNeedList.Count > 0, netFlea, best.TraderPrice, best.NoFlea);
 
             return new ItemCardInfo(
                 best.Id, best.Name, best.ShortName, best.Icon,
@@ -463,30 +556,93 @@ public sealed class ItemOcrService
                 isKappa,
                 hideoutList, questList,
                 rawText.Trim(), Math.Round(clampedScore, 2),
-                best.BasePrice, verdict, verdictTone, ammoInfo);
+                best.BasePrice, verdict, verdictTone, ammoInfo,
+                fleaFee, netFlea, topBarter, squadNeedList);
         }
+    }
+
+    public static int EstimateFleaFee(int basePrice, int fleaPrice)
+    {
+        if (fleaPrice <= 0) return 0;
+        if (basePrice <= 0) return (int)Math.Round(fleaPrice * 0.12);
+        double po = Math.Log10((double)fleaPrice / basePrice);
+        double vr = fleaPrice >= basePrice ? Math.Pow(4.0, Math.Clamp(po, 0, 3)) : 1.0;
+        double fee = basePrice * 0.05 * Math.Pow(4.0, Math.Clamp(-po, 0, 3)) + fleaPrice * 0.05 * vr;
+        return (int)Math.Clamp(Math.Round(fee), 0, Math.Round(fleaPrice * 0.75));
+    }
+
+    private string FindTopBarter(string itemId)
+    {
+        if (!_bartersByReqItem.TryGetValue(itemId, out var barters) || barters.Count == 0)
+            return "";
+
+        string bestText = "";
+        int bestRank = int.MinValue;
+        foreach (var b in barters)
+        {
+            if (!_itemsById.TryGetValue(b.RewardItemId, out var rew)) continue;
+            int rewUnit = Math.Max(rew.Flea > 0 ? rew.Flea : rew.Avg24h, rew.TraderPrice);
+            int rewPrice = rewUnit * b.RewardCount;
+            if (rewPrice <= 15_000) continue;
+
+            int reqCost = 0;
+            bool unknownCost = false;
+            foreach (var (rid, rc) in b.Reqs)
+            {
+                if (_itemsById.TryGetValue(rid, out var ri))
+                {
+                    int rp = ri.Flea > 0 ? ri.Flea : (ri.Avg24h > 0 ? ri.Avg24h : ri.TraderPrice);
+                    reqCost += rp * rc;
+                }
+                else
+                {
+                    unknownCost = true;
+                }
+            }
+
+            int gain = rewPrice - reqCost;
+            bool worthwhile = gain > 0 || (unknownCost && rewPrice > 80_000) || (b.Reqs.Count == 1 && rewPrice > 100_000);
+            if (!worthwhile) continue;
+
+            int rank = gain > 0 ? gain : rewPrice / 4;
+            if (rank > bestRank)
+            {
+                bestRank = rank;
+                var trName = _traders.TryGetValue(b.TraderId, out var tn) && !string.IsNullOrEmpty(tn) ? tn : "Торговец";
+                var rName = !string.IsNullOrEmpty(rew.ShortName) ? rew.ShortName : rew.Name;
+                var qty = b.RewardCount > 1 ? $" ×{b.RewardCount}" : "";
+                bestText = $"{trName} Ур.{b.Level} → {rName}{qty} (~{rewPrice:N0} ₽)";
+            }
+        }
+        return bestText;
     }
 
     private static (string text, string tone) ComputeVerdict(
         bool kappaNeeded, bool hasActiveQuest, bool hasAnyQuest, bool neededHideout,
-        int fleaPrice, int traderPrice, bool noFlea)
+        bool hasSquadNeed, int netFleaPrice, int traderPrice, bool noFlea)
     {
         if (kappaNeeded) return ("ОСТАВИТЬ (Каппа)", "keep");
-        if (hasActiveQuest || hasAnyQuest) return ("ОСТАВИТЬ (квест)", "keep");
+        if (hasActiveQuest) return ("ОСТАВИТЬ (активн. квест)", "keep");
+        if (hasSquadNeed) return ("НУЖНО ДРУГУ", "squad");
+        if (hasAnyQuest) return ("ОСТАВИТЬ (квест)", "keep");
         if (neededHideout) return ("ОСТАВИТЬ (убежище)", "keep");
 
-        if (!noFlea && fleaPrice > 0 && fleaPrice > traderPrice * 1.15)
-            return ("НА БАРАХОЛКУ", "flea");
+        if (!noFlea && netFleaPrice > 0 && netFleaPrice > traderPrice + 1500)
+        {
+            return traderPrice > 0
+                ? ($"БАРАХОЛКА (+{netFleaPrice - traderPrice:N0} ₽ чист.)", "flea")
+                : ("НА БАРАХОЛКУ", "flea");
+        }
 
         if (traderPrice > 0)
         {
-            var diff = fleaPrice > 0 ? traderPrice - fleaPrice : 0;
+            var diff = netFleaPrice > 0 ? traderPrice - netFleaPrice : 0;
             return diff > 0
-                ? ($"ТОРГОВЦУ (+{diff:N0} ₽)", "trader")
+                ? ($"ТОРГОВЦУ (+{diff:N0} ₽ к чист.)", "trader")
                 : ("ТОРГОВЦУ", "trader");
         }
 
-        if (!noFlea && fleaPrice > 0)
+        if (!noFlea && netFleaPrice > 0)
             return ("НА БАРАХОЛКУ", "flea");
 
         return ("ПО СИТУАЦИИ", "neutral");

@@ -70,7 +70,15 @@ public partial class ItemPopupWindow : Window
         SlotVal.Text = card.PricePerSlot > 0 ? $"{card.PricePerSlot:N0} ₽" : "—";
         SizeVal.Text = $"{card.Width}×{card.Height} · {card.Weight:F2} кг";
 
-        if (card.BasePrice > 0)
+        if (card.FleaPrice > 0 && card.FleaFee > 0)
+        {
+            var feePart = $"Барахолка чист.: ~{card.NetFleaPrice:N0} ₽ (ком. ~{card.FleaFee:N0} ₽)";
+            BasePriceVal.Text = card.BasePrice > 0
+                ? $"{feePart} · База: {card.BasePrice:N0} ₽"
+                : feePart;
+            BasePriceVal.Visibility = Visibility.Visible;
+        }
+        else if (card.BasePrice > 0)
         {
             BasePriceVal.Text = $"База / Сектанты: {card.BasePrice:N0} ₽";
             BasePriceVal.Visibility = Visibility.Visible;
@@ -101,6 +109,7 @@ public partial class ItemPopupWindow : Window
             var (fg, bg) = card.VerdictTone switch
             {
                 "keep" => ("#FF9F0A", "#24FF9F0A"),
+                "squad" => ("#59B8E6", "#2659B8E6"),
                 "flea" => ("#34C759", "#2434C759"),
                 "trader" => ("#5EA0FF", "#245EA0FF"),
                 _ => ("#B4BAC8", "#1FFFFFFF")
@@ -109,9 +118,19 @@ public partial class ItemPopupWindow : Window
         }
         if (card.IsKappa) AddBadge("Каппа · Коллекционер", "#FF9F0A", "#24FF9F0A");
         if (card.NeededForQuests.Any(q => q.StartsWith("★"))) AddBadge("Активный квест", "#34C759", "#2434C759");
+        if (card.NeededBySquad is { Count: > 0 }) AddBadge("Отряд: нужно другу", "#59B8E6", "#2659B8E6");
         if (card.NeededForHideout.Count > 0) AddBadge("Нужен в убежище", "#5EA0FF", "#245EA0FF");
 
         NotesPanel.Children.Clear();
+        if (card.NeededBySquad is { Count: > 0 })
+        {
+            foreach (var s in card.NeededBySquad.Take(2))
+                NotesPanel.Children.Add(new TextBlock { Text = $"Отряд: {s}", Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x8F, 0xD9, 0xFB)), FontSize = 11, FontFamily = new System.Windows.Media.FontFamily("Segoe UI"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1.5, 0, 1.5) });
+        }
+        if (!string.IsNullOrWhiteSpace(card.TopBarter))
+        {
+            NotesPanel.Children.Add(new TextBlock { Text = $"Бартер: {card.TopBarter}", Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xF4, 0xC4, 0x65)), FontSize = 11, FontFamily = new System.Windows.Media.FontFamily("Segoe UI"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1.5, 0, 1.5) });
+        }
         foreach (var q in card.NeededForQuests.Take(2))
             NotesPanel.Children.Add(new TextBlock { Text = $"Квест: {q}", Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xD6, 0xDA, 0xE5)), FontSize = 11, FontFamily = new System.Windows.Media.FontFamily("Segoe UI"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1.5, 0, 1.5) });
         foreach (var h in card.NeededForHideout.Take(2))

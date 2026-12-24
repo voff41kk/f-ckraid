@@ -5,6 +5,7 @@ import {
   formatRub,
   getTaskStatus,
   setTaskStatus,
+  toggleKeyPacked,
   scheduleSaveProgress,
   persistMapLayers,
   persistLootFilter,
@@ -139,6 +140,27 @@ let lootAllFloors = false;
 let lastLootRenderStats = { shown: 0, total: 0, clustered: false };
 let pingMenuEl = null;
 let questsPanelCollapsed = false;
+let mapSidebarTab = 'quests'; // 'quests' | 'keys' | 'route'
+let routeLayer = null;
+let routeExcludedTaskIds = new Set();
+let routeCustomStart = null; // { x, z, label }
+let routePickingStart = false;
+
+const ARMBAND_COLORS = {
+  'Нет': 'transparent',
+  'Белая': '#f3f4f6',
+  'Жёлтая': '#facc15',
+  'Зелёная': '#22c55e',
+  'Красная': '#ef4444',
+  'Синяя': '#3b82f6',
+  'Фиолет.': '#a855f7',
+};
+const SQUAD_STATUS_LABELS = {
+  alive: 'Жив',
+  wounded: 'Ранен',
+  looting: 'Лутаюсь',
+  extracted: 'Вышел',
+};
 
 function getAccentPalette() {
   try {
@@ -181,6 +203,9 @@ export function destroyMap() {
   rulerPoints = [];
   rulerLayer = null;
   rulerActive = false;
+  routeLayer = null;
+  routeCustomStart = null;
+  routePickingStart = false;
   effectiveLayers = [];
   activeFloorIndex = -1;
   currentMeta = null;
@@ -277,11 +302,13 @@ export function renderMapWorkspace(container) {
           </div>
 
           <div class="map-float-group map-float-actions">
+            <button type="button" class="map-chip map-raid-timer" id="map-raid-timer-btn" title="Таймер рейда (клик — запустить / сбросить)">⏱ Рейд</button>
+            <button type="button" class="map-chip" id="btn-route" title="Построить маршрут «Квесты → Выход»">Маршрут</button>
             <button type="button" class="map-chip" id="btn-map-style" title="Переключить спутник / векторная схема">Спутник</button>
             <button type="button" class="map-chip" id="btn-ruler" title="Линейка для замера дистанции (в метрах)">Линейка</button>
             <button type="button" class="map-chip" id="btn-center-player" title="Центрировать на последней позиции (F10)">Я на карте</button>
             <button type="button" class="map-chip" id="btn-toggle-overlay-map" title="Открыть мини-карту поверх игры (F8)">Оверлей</button>
-            <button type="button" class="map-chip ${questsPanelCollapsed ? '' : 'active'}" id="btn-toggle-quests-panel" title="Показать / скрыть список квестов на карте">Квесты</button>
+            <button type="button" class="map-chip ${questsPanelCollapsed ? '' : 'active'}" id="btn-toggle-quests-panel" title="Показать / скрыть боковую панель">Панель</button>
           </div>
         </div>
 
@@ -296,11 +323,12 @@ export function renderMapWorkspace(container) {
       </section>
 
       <aside class="map-sidebar-right ${questsPanelCollapsed ? 'collapsed' : ''}" id="map-sidebar-right">
-        <div class="panel-header">
-          <span>Квесты на карте</span>
-          <span class="mono" id="mq-count-badge" style="color:var(--text-muted)">0</span>
+        <div class="map-sidebar-tabs" id="map-sidebar-tabs">
+          <button type="button" data-stab="quests" class="${mapSidebarTab === 'quests' ? 'active' : ''}">Квесты <span class="mono" id="mq-count-badge">0</span></button>
+          <button type="button" data-stab="keys" class="${mapSidebarTab === 'keys' ? 'active' : ''}">Ключи</button>
+          <button type="button" data-stab="route" class="${mapSidebarTab === 'route' ? 'active' : ''}">Маршрут</button>
         </div>
-        <div class="map-quests-filter" id="mq-filter">
+        <div class="map-quests-filter ${mapSidebarTab === 'quests' ? '' : 'hidden'}" id="mq-filter">
           <button type="button" data-f="active" class="${state.mapQuestFilter === 'active' ? 'active' : ''}">Активные</button>
           <button type="button" data-f="kappa" class="${state.mapQuestFilter === 'kappa' ? 'active' : ''}">Каппа</button>
           <button type="button" data-f="all" class="${state.mapQuestFilter === 'all' ? 'active' : ''}">Доступные</button>
@@ -388,6 +416,17 @@ export function renderMapWorkspace(container) {
     renderLootLayer();
   });
 
+  // Right sidebar tabs
+  container.querySelectorAll('#map-sidebar-tabs button').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      mapSidebarTab = btn.dataset.stab || 'quests';
+      container.querySelectorAll('#map-sidebar-tabs button').forEach((b) => b.classList.toggle('active', b === btn));
+      document.getElementById('mq-filter')?.classList.toggle('hidden', mapSidebarTab !== 'quests');
+      renderQuestsSidebar();
+      if (mapSidebarTab === 'route') renderRouteLayer();
+    });
+  });
+
   // Right quest filters
   container.querySelectorAll('#mq-filter button').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -396,6 +435,42 @@ export function renderMapWorkspace(container) {
       renderQuestsSidebar();
       renderOverlays();
     });
+  });
+
+  // Raid timer button
+  document.getElementById('map-raid-timer-btn')?.addEventListener('click', () => {
+    if (state.activeRaid) {
+      state.activeRaid = null;
+      updateRaidTimerUI();
+      toast('Таймер рейда остановлен', 'info', 2000);
+    } else if (currentMapObj) {
+      const dur = Number(currentMapObj.raidDuration || 40);
+      state.activeRaid = {
+        mapNorm: currentMapObj.normalizedName,
+        mapName: currentMapObj.name,
+        startedMs: Date.now(),
+        durationMin: dur > 0 ? dur : 40,
+        warned10: false,
+        warned3: false,
+        manual: true,
+      };
+      updateRaidTimerUI();
+      toast(`Таймер рейда запущен: ${currentMapObj.name} (${dur} мин)`, 'ok', 2500);
+    }
+  });
+
+  // Route quick button
+  document.getElementById('btn-route')?.addEventListener('click', () => {
+    questsPanelCollapsed = false;
+    document.getElementById('map-workspace')?.classList.remove('quests-collapsed');
+    document.getElementById('map-sidebar-right')?.classList.remove('collapsed');
+    document.getElementById('btn-toggle-quests-panel')?.classList.add('active');
+    mapSidebarTab = 'route';
+    container.querySelectorAll('#map-sidebar-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.stab === 'route'));
+    document.getElementById('mq-filter')?.classList.add('hidden');
+    renderQuestsSidebar();
+    renderRouteLayer();
+    setTimeout(() => leafletMap?.invalidateSize(), 260);
   });
 
   // Floating buttons
@@ -1500,6 +1575,39 @@ export function renderOverlays() {
   }
 
   renderSquadLayer();
+  if (mapSidebarTab === 'route') renderRouteLayer();
+  updateRaidTimerUI();
+}
+
+export function updateRaidTimerUI() {
+  const mapBtn = document.getElementById('map-raid-timer-btn');
+  const ovEl = document.getElementById('overlay-raid-timer');
+  const r = state.activeRaid;
+  if (!r) {
+    if (mapBtn) {
+      mapBtn.textContent = currentMapObj?.raidDuration ? `⏱ ${currentMapObj.raidDuration}м` : '⏱ Рейд';
+      mapBtn.classList.remove('warn', 'danger', 'active');
+    }
+    if (ovEl) ovEl.classList.add('hidden');
+    return;
+  }
+  const totalSec = Math.max(0, Math.round((r.durationMin * 60) - (Date.now() - r.startedMs) / 1000));
+  const mm = String(Math.floor(totalSec / 60)).padStart(2, '0');
+  const ss = String(totalSec % 60).padStart(2, '0');
+  const isTrain = (r.mapNorm === 'reserve' || r.mapNorm === 'lighthouse') && totalSec <= 25 * 60 && totalSec > 7 * 60;
+  const label = `⏱ ${mm}:${ss}${isTrain ? ' · 🚂' : ''}`;
+  const cls = totalSec <= 180 ? 'danger' : totalSec <= 600 ? 'warn' : '';
+  if (mapBtn) {
+    mapBtn.textContent = label;
+    mapBtn.classList.add('active');
+    mapBtn.classList.toggle('warn', cls === 'warn');
+    mapBtn.classList.toggle('danger', cls === 'danger');
+  }
+  if (ovEl) {
+    ovEl.textContent = label;
+    ovEl.classList.remove('hidden', 'warn', 'danger', 'ok');
+    if (cls) ovEl.classList.add(cls);
+  }
 }
 
 export function renderSquadLayer() {
@@ -1512,24 +1620,57 @@ export function renderSquadLayer() {
   const now = Date.now();
 
   for (const [peerId, peer] of Object.entries(state.squadPeers || {})) {
-    if (!peer || peer.map !== state.selectedMap || typeof peer.x !== 'number') continue;
-    const ll = worldToLatLng(peer.x, peer.z, currentMeta);
-    const angle = computeScreenHeadingDeg(leafletMap, peer.x, peer.z, peer.fx ?? 0, peer.fz ?? 1, currentMeta);
-    L.marker(ll, {
-      zIndexOffset: 900,
-      icon: L.divIcon({
-        className: '',
-        html: `<div class="mk-player-wrap">
-          <svg class="mk-player-cone" style="transform:rotate(${angle}deg)" viewBox="0 0 64 64">
-            <path d="M32,32 L60,18 A30,30 0 0,1 60,46 Z" fill="rgba(108,194,232,0.38)" />
-          </svg>
-          <div style="position:absolute;left:25px;top:25px;width:14px;height:14px;border-radius:50%;background:#59b8e6;border:2px solid #fff;box-shadow:0 0 12px #59b8e6;"></div>
-          <div style="position:absolute;left:50%;top:42px;transform:translateX(-50%);white-space:nowrap;font-size:11.5px;background:color-mix(in srgb, var(--bg) 88%, transparent);border:1px solid #59b8e6;color:#bde6f7;padding:1px 5px;border-radius:3px;">${escapeHtml(peer.nickname || peerId)}</div>
-        </div>`,
-        iconSize: [64, 64],
-        iconAnchor: [32, 32],
-      }),
-    }).bindPopup(`<b>${escapeHtml(peer.nickname || 'Союзник')}</b><br>X:${peer.x.toFixed(0)} Z:${peer.z.toFixed(0)} Y:${(peer.y || 0).toFixed(1)}`).addTo(g);
+    if (!peer) continue;
+    if (peer.map === state.selectedMap && typeof peer.x === 'number') {
+      const ll = worldToLatLng(peer.x, peer.z, currentMeta);
+      const angle = computeScreenHeadingDeg(leafletMap, peer.x, peer.z, peer.fx ?? 0, peer.fz ?? 1, currentMeta);
+      const armCol = (peer.gear?.armband && Object.hasOwn(ARMBAND_COLORS, peer.gear.armband)) ? ARMBAND_COLORS[peer.gear.armband] : '#59b8e6';
+      const stLabel = (peer.status && Object.hasOwn(SQUAD_STATUS_LABELS, peer.status)) ? SQUAD_STATUS_LABELS[peer.status] : '';
+      L.marker(ll, {
+        zIndexOffset: 900,
+        icon: L.divIcon({
+          className: '',
+          html: `<div class="mk-player-wrap">
+            <svg class="mk-player-cone" style="transform:rotate(${angle}deg)" viewBox="0 0 64 64">
+              <path d="M32,32 L60,18 A30,30 0 0,1 60,46 Z" fill="rgba(108,194,232,0.38)" />
+            </svg>
+            <div style="position:absolute;left:25px;top:25px;width:14px;height:14px;border-radius:50%;background:#59b8e6;border:2px solid ${armCol === 'transparent' ? '#fff' : armCol};box-shadow:0 0 12px #59b8e6;"></div>
+            <div style="position:absolute;left:50%;top:42px;transform:translateX(-50%);white-space:nowrap;font-size:11.5px;background:color-mix(in srgb, var(--bg) 88%, transparent);border:1px solid #59b8e6;color:#bde6f7;padding:1px 5px;border-radius:3px;">${escapeHtml(peer.nickname || peerId)}${stLabel ? ` · ${escapeHtml(stLabel)}` : ''}</div>
+          </div>`,
+          iconSize: [64, 64],
+          iconAnchor: [32, 32],
+        }),
+      }).bindPopup(`<b>${escapeHtml(peer.nickname || 'Союзник')}</b>${stLabel ? ` (${escapeHtml(stLabel)})` : ''}<br>X:${peer.x.toFixed(0)} Z:${peer.z.toFixed(0)} Y:${(peer.y || 0).toFixed(1)}`).addTo(g);
+    }
+
+    // Teammate active quest pins on this map (when quests layer is on)
+    if (state.mapLayers.quests && currentMapObj && Array.isArray(peer.activeTasks)) {
+      const myActive = new Set(state.progress.activeTasks || []);
+      for (const tid of peer.activeTasks) {
+        if (myActive.has(tid)) continue;
+        const t = state.tasksById?.[tid];
+        if (!t) continue;
+        if (t.map !== currentMapObj.id && !(t.maps || []).includes(currentMapObj.id)) continue;
+        for (const ob of t.objs || []) {
+          for (const z of ob.zones || []) {
+            if (!z.pos) continue;
+            if (z.map && z.map !== currentMapObj.id && state.mapsById[z.map]?.normalizedName !== currentMapObj.normalizedName) continue;
+            const ll = worldToLatLng(z.pos[0], z.pos[2], currentMeta);
+            L.marker(ll, {
+              zIndexOffset: 240,
+              icon: L.divIcon({
+                className: '',
+                html: `<div class="mk-friend-quest" title="Квест друга">🤝</div>`,
+                iconSize: [22, 22],
+                iconAnchor: [11, 11],
+              }),
+            }).bindTooltip(`Квест друга ${escapeHtml(peer.nickname || '')}: ${escapeHtml(t.name)}`, { direction: 'top', offset: [0, -10] })
+              .bindPopup(`<div><div style="font-size:11px;color:#8fd9fb;font-weight:600">Квест друга: ${escapeHtml(peer.nickname || 'Боец')}</div><div style="font-weight:700;margin:3px 0">${escapeHtml(t.name)}</div><div style="font-size:11.5px;color:var(--text-muted)">${escapeHtml(ob.desc || '')}</div><div style="margin-top:6px"><button type="button" class="btn sm primary" data-qg-open="${escapeHtml(t.id)}">Гайд квеста</button></div></div>`)
+              .addTo(g);
+          }
+        }
+      }
+    }
   }
 
   state.squadPings = (state.squadPings || []).filter((p) => now - (p.ts || 0) < 15000);
@@ -1615,8 +1756,19 @@ export function renderQuestsSidebar() {
   const badge = document.getElementById('mq-count-badge');
   if (!list || !currentMapObj) return;
 
-  const tasks = getTasksForMap(currentMapObj.id, state.mapQuestFilter);
-  if (badge) badge.textContent = String(tasks.length);
+  const activeTasks = getTasksForMap(currentMapObj.id, state.mapQuestFilter);
+  if (badge) badge.textContent = String(getTasksForMap(currentMapObj.id, state.mapQuestFilter).length);
+
+  if (mapSidebarTab === 'keys') {
+    renderKeysSidebar(list);
+    return;
+  }
+  if (mapSidebarTab === 'route') {
+    renderRouteSidebar(list);
+    return;
+  }
+
+  const tasks = activeTasks;
 
   if (tasks.length === 0) {
     const openCount = getTasksForMap(currentMapObj.id, 'all').length;
@@ -1682,6 +1834,247 @@ export function renderQuestsSidebar() {
       refreshMapListCounts();
       window.dispatchEvent(new CustomEvent('raidcmd:badges'));
     });
+  });
+}
+
+function renderKeysSidebar(list) {
+  const mapObj = currentMapObj;
+  if (!mapObj) return;
+  const active = getTasksForMap(mapObj.id, 'active');
+  const questKeys = new Map();
+  for (const t of active) {
+    for (const ob of t.objs || []) {
+      for (const grp of ob.keys || []) {
+        for (const kid of grp) {
+          if (!questKeys.has(kid)) questKeys.set(kid, { id: kid, tasks: new Set() });
+          questKeys.get(kid).tasks.add(t.name);
+        }
+      }
+    }
+  }
+  for (const ak of mapObj.accessKeys || []) {
+    const kid = typeof ak === 'string' ? ak : ak?.id;
+    if (kid && !questKeys.has(kid)) questKeys.set(kid, { id: kid, tasks: new Set(['Доступ на карту']) });
+  }
+
+  const topLocksMap = new Map();
+  for (const lk of mapObj.locks || []) {
+    if (!lk?.key || !lk?.pos) continue;
+    const it = state.itemsById[lk.key];
+    const price = Math.max(it?.p || 0, it?.p24 || 0, it?.t || 0);
+    if (!topLocksMap.has(lk.key) || price > topLocksMap.get(lk.key).price) {
+      topLocksMap.set(lk.key, { id: lk.key, name: it?.n || lk.keyName || lk.key, price, pos: lk.pos });
+    }
+  }
+  const topLocks = [...topLocksMap.values()].sort((a, b) => b.price - a.price).slice(0, 5);
+  const qRows = [...questKeys.values()];
+  const owned = state.progress.keysOwned || {};
+  const packed = state.progress.keysPacked || {};
+
+  list.innerHTML = `
+    <div class="map-sec-head">Ключница под ${escapeHtml(mapObj.name)}</div>
+    ${qRows.length ? qRows.map((k) => {
+      const it = state.itemsById[k.id];
+      const name = it?.n || k.id;
+      const price = Math.max(it?.p || 0, it?.t || 0);
+      const isPacked = !!packed[k.id];
+      const isOwned = !!owned[k.id];
+      return `
+        <div class="map-key-row ${isPacked ? 'packed' : ''}">
+          <label class="map-key-check">
+            <input type="checkbox" data-pack-key="${escapeHtml(k.id)}" ${isPacked ? 'checked' : ''} />
+            <div>
+              <div class="map-key-name">${escapeHtml(name)}</div>
+              <div class="map-key-sub">${escapeHtml([...k.tasks].slice(0, 2).join(', '))}${isOwned ? ' · есть в схроне' : ''}${price ? ` · ${formatRub(price)}` : ''}</div>
+            </div>
+          </label>
+        </div>`;
+    }).join('') : `<div class="empty-state" style="padding:14px 10px"><p style="font-size:12px">Для ваших активных квестов на этой карте ключи не требуются.</p></div>`}
+    ${topLocks.length ? `
+      <div class="map-sec-head" style="margin-top:12px">Топ комнат по цене ключа</div>
+      ${topLocks.map((lk) => `
+        <button type="button" class="map-key-row map-key-btn" data-lock-x="${lk.pos[0]}" data-lock-z="${lk.pos[2]}">
+          <div class="map-key-name">🔑 ${escapeHtml(lk.name)}</div>
+          <div class="map-key-sub mono">${lk.price ? formatRub(lk.price) : 'Цена —'} · показать →</div>
+        </button>`).join('')}` : ''}
+  `;
+
+  list.querySelectorAll('input[data-pack-key]').forEach((cb) => {
+    cb.addEventListener('change', () => {
+      toggleKeyPacked(cb.dataset.packKey);
+      cb.closest('.map-key-row')?.classList.toggle('packed', cb.checked);
+    });
+  });
+  list.querySelectorAll('[data-lock-x]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!leafletMap || !currentMeta) return;
+      state.mapLayers.locks = true;
+      renderOverlays();
+      const ll = worldToLatLng(Number(btn.dataset.lockX), Number(btn.dataset.lockZ), currentMeta);
+      leafletMap.setView(ll, Math.max(leafletMap.getZoom(), (currentMeta.minZoom ?? 1) + 2), { animate: true });
+    });
+  });
+}
+
+function buildOptimalRoute() {
+  const mapObj = currentMapObj;
+  if (!mapObj) return { steps: [], totalDist: 0 };
+  const active = getTasksForMap(mapObj.id, 'active').filter((t) => !routeExcludedTaskIds.has(t.id));
+  const rawPts = [];
+  for (const t of active) {
+    let addedForTask = false;
+    for (const ob of t.objs || []) {
+      for (const z of ob.zones || []) {
+        if (!z.pos) continue;
+        if (z.map && z.map !== mapObj.id && state.mapsById[z.map]?.normalizedName !== mapObj.normalizedName) continue;
+        if (rawPts.some((p) => distanceMeters(p.x, p.z, z.pos[0], z.pos[2]) < 15)) continue;
+        rawPts.push({ kind: 'quest', taskId: t.id, label: t.name, desc: ob.desc || '', x: z.pos[0], z: z.pos[2] });
+        addedForTask = true;
+        break;
+      }
+      if (addedForTask && rawPts.length >= 6) break;
+    }
+    if (rawPts.length >= 6) break;
+  }
+
+  let cur = null;
+  const steps = [];
+  if (routeCustomStart) {
+    cur = { x: routeCustomStart.x, z: routeCustomStart.z };
+    steps.push({ kind: 'start', label: 'Старт (точка)', x: cur.x, z: cur.z, segDist: 0 });
+  } else if (state.lastPosition && state.lastPosition.map === mapObj.normalizedName) {
+    cur = { x: state.lastPosition.x, z: state.lastPosition.z };
+    steps.push({ kind: 'start', label: 'Моя позиция', x: cur.x, z: cur.z, segDist: 0 });
+  }
+
+  const remaining = [...rawPts];
+  let totalDist = 0;
+  while (remaining.length > 0) {
+    let bestIdx = 0;
+    let bestD = Infinity;
+    if (cur) {
+      for (let i = 0; i < remaining.length; i++) {
+        const d = distanceMeters(cur.x, cur.z, remaining[i].x, remaining[i].z);
+        if (d < bestD) { bestD = d; bestIdx = i; }
+      }
+    } else {
+      bestD = 0;
+    }
+    const next = remaining.splice(bestIdx, 1)[0];
+    totalDist += bestD;
+    steps.push({ ...next, segDist: Math.round(bestD) });
+    cur = { x: next.x, z: next.z };
+  }
+
+  if (cur) {
+    const pmcExtracts = (mapObj.extracts || []).filter((e) => e.pos && e.faction !== 'scav');
+    let bestEx = null;
+    let bestExD = Infinity;
+    for (const ex of pmcExtracts) {
+      const d = distanceMeters(cur.x, cur.z, ex.pos[0], ex.pos[2]);
+      if (d < bestExD) { bestExD = d; bestEx = ex; }
+    }
+    if (bestEx) {
+      totalDist += bestExD;
+      steps.push({ kind: 'extract', label: `Выход: ${bestEx.name}`, x: bestEx.pos[0], z: bestEx.pos[2], segDist: Math.round(bestExD) });
+    }
+  }
+  return { steps, totalDist: Math.round(totalDist) };
+}
+
+function renderRouteLayer() {
+  if (!leafletMap || !currentMeta) return;
+  if (routeLayer && leafletMap.hasLayer(routeLayer)) {
+    leafletMap.removeLayer(routeLayer);
+    routeLayer = null;
+  }
+  if (mapSidebarTab !== 'route') return;
+  const { steps } = buildOptimalRoute();
+  if (steps.length < 2) return;
+
+  routeLayer = L.layerGroup().addTo(leafletMap);
+  const { accentStrong } = getAccentPalette();
+  const latLngs = steps.map((s) => worldToLatLng(s.x, s.z, currentMeta));
+  L.polyline(latLngs, { color: accentStrong, weight: 3, opacity: 0.9, dashArray: '8, 7' }).addTo(routeLayer);
+
+  let qIdx = 0;
+  steps.forEach((s, i) => {
+    const bg = s.kind === 'extract' ? '#34c759' : s.kind === 'start' ? '#59b8e6' : accentStrong;
+    const text = s.kind === 'extract' ? '✓' : s.kind === 'start' ? '●' : String(++qIdx);
+    L.marker(latLngs[i], {
+      zIndexOffset: 750,
+      icon: L.divIcon({
+        className: '',
+        html: `<div class="mk-route-pin" style="background:${bg}">${text}</div>`,
+        iconSize: [24, 24],
+        iconAnchor: [12, 12],
+      }),
+    }).bindTooltip(escapeHtml(s.label), { direction: 'top', offset: [0, -10] }).addTo(routeLayer);
+  });
+}
+
+function renderRouteSidebar(list) {
+  const mapObj = currentMapObj;
+  if (!mapObj) return;
+  const active = getTasksForMap(mapObj.id, 'active');
+  const { steps, totalDist } = buildOptimalRoute();
+  const runSec = Math.round(totalDist / 4.5);
+  const heavySec = Math.round(totalDist / 3.0);
+  const fmtTime = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+
+  list.innerHTML = `
+    <div class="map-sec-head">Маршрут «Квесты → Выход»</div>
+    ${steps.length >= 2 ? `
+      <div class="map-route-summary">
+        <div>Дистанция: <b class="mono">${totalDist} м</b></div>
+        <div class="map-key-sub">Бегом: <b class="mono">~${fmtTime(runSec)}</b> · с перегрузом: <b class="mono">~${fmtTime(heavySec)}</b></div>
+      </div>
+      <div class="map-route-steps">
+        ${steps.map((s, i) => `
+          <div class="map-route-step ${s.kind}">
+            <span class="mono map-route-idx">${s.kind === 'extract' ? '✓' : s.kind === 'start' ? '●' : i}</span>
+            <div style="min-width:0;flex:1">
+              <div class="map-key-name">${escapeHtml(s.label)}</div>
+              ${s.segDist ? `<div class="map-key-sub mono">+${s.segDist} м</div>` : ''}
+            </div>
+          </div>`).join('')}
+      </div>
+    ` : `<div class="empty-state" style="padding:14px 10px"><p style="font-size:12px">Нужны активные квесты с точками на этой карте (или ваша позиция).</p></div>`}
+    <div style="display:flex;gap:6px;margin:10px 0 8px">
+      <button type="button" class="btn sm" id="route-clear-btn">Сбросить</button>
+      <button type="button" class="btn sm primary" id="route-redraw-btn">Обновить</button>
+    </div>
+    ${active.length ? `
+      <div class="map-sec-head">Включить квесты в маршрут</div>
+      ${active.map((t) => `
+        <label class="map-key-row map-key-check">
+          <input type="checkbox" data-rt-task="${escapeHtml(t.id)}" ${routeExcludedTaskIds.has(t.id) ? '' : 'checked'} />
+          <span class="map-key-name">${escapeHtml(t.name)}</span>
+        </label>`).join('')}
+    ` : ''}
+  `;
+
+  list.querySelectorAll('input[data-rt-task]').forEach((cb) => {
+    cb.addEventListener('change', () => {
+      const tid = cb.dataset.rtTask;
+      if (cb.checked) routeExcludedTaskIds.delete(tid);
+      else routeExcludedTaskIds.add(tid);
+      renderRouteLayer();
+      renderRouteSidebar(list);
+    });
+  });
+  list.querySelector('#route-redraw-btn')?.addEventListener('click', () => {
+    renderRouteLayer();
+    renderRouteSidebar(list);
+  });
+  list.querySelector('#route-clear-btn')?.addEventListener('click', () => {
+    routeExcludedTaskIds.clear();
+    routeCustomStart = null;
+    if (routeLayer && leafletMap?.hasLayer(routeLayer)) {
+      leafletMap.removeLayer(routeLayer);
+      routeLayer = null;
+    }
+    renderRouteSidebar(list);
   });
 }
 
@@ -1999,11 +2392,34 @@ export function renderOverlaySquadLayer() {
     if (!peer || peer.map !== ovMapNorm || typeof peer.x !== 'number') continue;
     L.circleMarker(worldToLatLng(peer.x, peer.z, ovMeta), {
       radius: 5.5,
-      color: '#ffffff',
+      color: (peer.gear?.armband && Object.hasOwn(ARMBAND_COLORS, peer.gear.armband) && ARMBAND_COLORS[peer.gear.armband] !== 'transparent') ? ARMBAND_COLORS[peer.gear.armband] : '#ffffff',
       fillColor: '#59b8e6',
       fillOpacity: 0.95,
-      weight: 1.6,
+      weight: 2,
     }).bindTooltip(escapeHtml(peer.nickname || peerId), { permanent: true, direction: 'bottom', offset: [0, 4], className: 'ov-peer-tip' }).addTo(ovSquadLayer);
+  }
+
+  // Anti-teamkill "Squad Pulse" strip inside F8 overlay
+  const strip = document.getElementById('overlay-squad-strip');
+  if (strip) {
+    const peers = Object.values(state.squadPeers || {}).filter(Boolean);
+    if (!peers.length) {
+      strip.classList.add('hidden');
+      strip.innerHTML = '';
+    } else {
+      strip.classList.remove('hidden');
+      strip.innerHTML = peers.slice(0, 5).map((p) => {
+        const arm = (p.gear?.armband && Object.hasOwn(ARMBAND_COLORS, p.gear.armband)) ? ARMBAND_COLORS[p.gear.armband] : 'transparent';
+        const parts = [p.gear?.helmet, p.gear?.weapon, p.gear?.backpack].filter(Boolean);
+        const st = (p.status && Object.hasOwn(SQUAD_STATUS_LABELS, p.status)) ? SQUAD_STATUS_LABELS[p.status] : 'Жив';
+        return `<span class="ov-sq-chip">
+          <span class="ov-armband-dot" style="background:${arm === 'transparent' ? '#64748b' : arm}"></span>
+          <b>${escapeHtml(p.nickname || 'Боец')}</b>
+          ${parts.length ? `<span class="ov-sq-gear">${escapeHtml(parts.join(' · '))}</span>` : ''}
+          <span class="ov-sq-st ${escapeHtml(p.status || 'alive')}">${escapeHtml(st)}</span>
+        </span>`;
+      }).join('');
+    }
   }
 
   const pings = (state.squadPings || []).filter((p) => now - (p.ts || 0) < 15000);
