@@ -1,3 +1,4 @@
+import './questguide.js';
 import {
   state,
   isOverlayMode,
@@ -1192,6 +1193,12 @@ async function handleHostMessage(msg) {
       break;
     }
 
+    case 'questGuideResult': {
+      if (isOverlayMode) break;
+      window.dispatchEvent(new CustomEvent('raidcmd:questGuide', { detail: { taskId: msg.taskId, data: msg.data } }));
+      break;
+    }
+
     case 'wikiImageResult': {
       const res = msg.data;
       if (res && res.key) {
@@ -1280,7 +1287,7 @@ async function handleHostMessage(msg) {
       }
       const curLvl = Number(state.settings.playerLevel || 1);
       const hasLvlChange = detLvl >= 1 && detLvl <= 79 && detLvl !== curLvl;
-      if (suggestions.length > 0 || hasLvlChange) {
+      if (hasLvlChange) {
         playRadioPing(780);
       }
       updateScreenSyncPillInPlace();
@@ -1288,15 +1295,7 @@ async function handleHostMessage(msg) {
         updateScreenSyncPreviewInPlace(navTo);
       } else {
         if (state.view === 'settings') updateScreenSyncSettingsInPlace();
-        if (suggestions.length > 0) {
-          toastAction(
-            `Найдены квесты с экрана: ${suggestions.length}`,
-            'ok',
-            7500,
-            'Открыть',
-            () => navTo('quests'),
-          );
-        } else if (hasLvlChange) {
+        if (hasLvlChange) {
           toastAction(
             `Обнаружен уровень ЧВК: ${detLvl}`,
             'ok',
@@ -1804,6 +1803,16 @@ async function bootstrap() {
   });
 
   window.addEventListener('raidcmd:badges', updateBadges);
+  window.addEventListener('raidcmd:progressLocalChange', () => {
+    const ae = document.activeElement;
+    if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA')) return;
+    if (state.view === 'maps') {
+      renderQuestsSidebar();
+      renderOverlays();
+    } else {
+      renderCurrentView();
+    }
+  });
   window.addEventListener('raidcmd:mascots', applyMascotsUI);
   window.addEventListener('raidcmd:layout', (e) => applyLayout(e.detail || state.settings.uiLayout || 'ios'));
   window.addEventListener('raidcmd:openUpdate', openUpdateModal);

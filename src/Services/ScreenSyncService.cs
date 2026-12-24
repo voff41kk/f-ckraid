@@ -321,6 +321,7 @@ public sealed class ScreenSyncService : IDisposable
     private int? _pendingLevelValue;
     private DateTime _pendingLevelUntilUtc = DateTime.MinValue;
     private readonly Dictionary<(string taskId, string status), int> _pendingTaskConfirms = new();
+    private readonly Dictionary<string, HashSet<string>> _suppressedByMode = new(StringComparer.OrdinalIgnoreCase);
     private string _lastTasksMode = "";
 
     private string _loadedMode = "";
@@ -451,6 +452,44 @@ public sealed class ScreenSyncService : IDisposable
             }
         }
         SignalWake();
+    }
+
+    public void OnManualProgressUpdated(string mode, ModeProgress prevSnap, ModeProgress nextSnap)
+    {
+        if (string.IsNullOrWhiteSpace(mode)) return;
+        lock (_stateLock)
+        {
+            if (!_suppressedByMode.TryGetValue(mode, out var suppressed))
+            {
+                suppressed = new HashSet<string>(StringComparer.Ordinal);
+                _suppressedByMode[mode] = suppressed;
+            }
+
+            static HashSet<string> AnyTracked(ModeProgress s)
+            {
+                var set = new HashSet<string>(s.ActiveTasks, StringComparer.Ordinal);
+                foreach (var id in s.CompletedTasks) set.Add(id);
+                foreach (var id in s.FailedTasks) set.Add(id);
+                return set;
+            }
+
+            var prevAny = AnyTracked(prevSnap);
+            var nextAny = AnyTracked(nextSnap);
+
+            foreach (var id in prevAny)
+            {
+                if (!nextAny.Contains(id))
+                    suppressed.Add(id);
+            }
+            foreach (var id in nextAny)
+            {
+                suppressed.Remove(id);
+            }
+            foreach (var id in nextSnap.DeferredTasks)
+            {
+                suppressed.Add(id);
+            }
+        }
     }
 
     public void Invalidate(string? mode = null)
@@ -1596,29 +1635,23 @@ public sealed class ScreenSyncService : IDisposable
 
         var currentSnap = _progress.GetMode(mode);
 
-        // Build suggestions list for matched titles without explicit status words (never auto-written!)
-        var suggestions = new List<ScreenSyncSuggestion>();
-        foreach (var sug in parseRes.Suggestions)
-        {
-            var curStatus = GetCurrentTaskStatus(currentSnap, sug.TaskId);
-            if (curStatus is "active" or "complete")
-                continue;
-            suggestions.Add(new ScreenSyncSuggestion(
-                sug.TaskId,
-                sug.Name,
-                sug.TraderId,
-                sug.MinLvl,
-                curStatus));
-        }
-
         var candidatesToApply = new List<(ParsedTaskMatch Match, string PrevStatus)>();
         var seenConfirmKeys = new HashSet<(string taskId, string status)>();
+        var handledTaskIds = new HashSet<string>(StringComparer.Ordinal);
         bool waitingConfirm = false;
 
+        HashSet<string>? suppressed;
         lock (_stateLock)
         {
+            suppressed = _suppressedByMode.TryGetValue(mode, out var sup) && sup.Count > 0
+                ? new HashSet<string>(sup, StringComparer.Ordinal)
+                : null;
+
             foreach (var match in parseRes.Matches)
             {
+                handledTaskIds.Add(match.TaskId);
+                if (suppressed != null && suppressed.Contains(match.TaskId) && match.Status == "active")
+                    continue;
                 var prev = GetCurrentTaskStatus(currentSnap, match.TaskId);
                 if (!IsAllowedTransition(prev, match.Status))
                     continue;
@@ -1648,6 +1681,35 @@ public sealed class ScreenSyncService : IDisposable
             // Prune stale pending confirmations not present in the current frame
             foreach (var k in _pendingTaskConfirms.Keys.Where(k => !seenConfirmKeys.Contains(k)).ToList())
                 _pendingTaskConfirms.Remove(k);
+        }
+
+        // Auto-add matched titles without explicit status words straight into active quests
+        // (respects completed/failed/deferred/explicit-ignore and ambiguous duplicates; full Undo supported!)
+        var deferredSet = currentSnap.DeferredTasks;
+        var suggestions = new List<ScreenSyncSuggestion>();
+        foreach (var sug in parseRes.Suggestions)
+        {
+            if (handledTaskIds.Contains(sug.TaskId))
+                continue;
+            if (suppressed != null && suppressed.Contains(sug.TaskId))
+                continue;
+            var curStatus = GetCurrentTaskStatus(currentSnap, sug.TaskId);
+            if (curStatus is "active" or "complete" or "failed")
+                continue;
+            if (deferredSet != null && deferredSet.Contains(sug.TaskId))
+                continue;
+
+            handledTaskIds.Add(sug.TaskId);
+            candidatesToApply.Add((
+                new ParsedTaskMatch(
+                    TaskId: sug.TaskId,
+                    Name: sug.Name,
+                    Status: "active",
+                    ExactMatch: sug.ExactMatch,
+                    ExactStatus: false,
+                    Score: sug.Score,
+                    MatchedText: sug.MatchedText),
+                curStatus));
         }
 
         if (!fromImageBytes && (_logWatcher.IsInRaid || (!isManual && !_settings.Current.AutoScreenSyncEnabled)))

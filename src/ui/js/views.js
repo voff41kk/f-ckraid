@@ -198,7 +198,7 @@ export function renderOverview(container, navTo) {
               ${topMapTasks.slice(0, 5).map((t) => `
                 <div class="bento-quest-row">
                   <div class="bento-quest-info">
-                    <div class="bento-quest-name">${escapeHtml(t.name)}</div>
+                    <div class="bento-quest-name"><button type="button" class="qg-title-link" data-qg-open="${escapeHtml(t.id)}">${escapeHtml(t.name)}</button></div>
                     <div class="bento-quest-sub">${escapeHtml(state.tradersById[t.trader]?.name || '')} · Ур. ${t.minLvl}${t.kappa ? ' · Каппа' : ''}</div>
                   </div>
                   <div class="bento-quest-btns">
@@ -1296,7 +1296,7 @@ export function renderQuests(container, navTo) {
       return `
         <div class="quest-card ${st === 'active' ? 'is-active' : st === 'complete' ? 'is-done' : ''} ${isDef && qFilterStatus === 'available' ? 'is-deferred' : ''}">
           <div class="quest-card-top">
-            <div class="quest-title">${escapeHtml(t.name)}</div>
+            <div class="quest-title"><button type="button" class="qg-title-link" data-qg-open="${escapeHtml(t.id)}">${escapeHtml(t.name)}</button></div>
             ${st === 'active' ? '<span class="tag active">АКТИВЕН</span>' : st === 'complete' ? '<span class="tag done">СДАН</span>' : ''}
           </div>
           <div class="quest-meta">
@@ -1316,10 +1316,10 @@ export function renderQuests(container, navTo) {
           <div class="quest-card-foot">
             <button type="button" class="btn sm ${st === 'active' ? 'primary' : ''}" data-qa="active" data-id="${escapeHtml(t.id)}">Активен</button>
             <button type="button" class="btn sm ${st === 'complete' ? 'success' : ''}" data-qa="complete" data-id="${escapeHtml(t.id)}">Выполнен</button>
-            ${qFilterStatus === 'available' && st === 'none' ? `<button type="button" class="btn sm q-defer-btn" data-defer="${escapeHtml(t.id)}" title="${isDef ? 'Вернуть в список доступных' : 'Скрыть квест из «Доступные»'}">${isDef ? 'Вернуть' : 'Не сейчас'}</button>` : ''}
+            ${(st === 'active' || (qFilterStatus === 'available' && st === 'none')) ? `<button type="button" class="btn sm q-defer-btn" data-defer="${escapeHtml(t.id)}" title="${isDef ? 'Вернуть в список доступных' : 'Убрать из активных / скрыть'}">${isDef ? 'Вернуть' : 'Не сейчас'}</button>` : ''}
             ${st !== 'none' ? `<button type="button" class="btn sm" data-qa="none" data-id="${escapeHtml(t.id)}">Сброс</button>` : ''}
             ${mapNorm ? `<button type="button" class="btn sm" data-go-map="${escapeHtml(mapNorm)}" data-id="${escapeHtml(t.id)}" style="margin-left:auto">На карту</button>` : ''}
-            ${safeWiki ? `<button type="button" class="btn sm" data-wiki="${escapeHtml(safeWiki)}">Wiki</button>` : ''}
+            <button type="button" class="btn sm" data-qg-open="${escapeHtml(t.id)}">Гайд</button>
           </div>
         </div>`;
     }).join('');
@@ -1364,8 +1364,12 @@ export function renderQuests(container, navTo) {
     });
     grid.querySelectorAll('button[data-defer]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const nowDef = toggleTaskDeferred(btn.dataset.defer);
-        toast(nowDef ? 'Скрыто из «Доступные»' : 'Квест возвращён в «Доступные»', 'info', 2000);
+        const tid = btn.dataset.defer;
+        if (!isTaskDeferred(tid) && getTaskStatus(tid) === 'active') {
+          setTaskStatus(tid, 'none');
+        }
+        const nowDef = toggleTaskDeferred(tid);
+        toast(nowDef ? 'Скрыто из активных / «Доступные»' : 'Квест возвращён в «Доступные»', 'info', 2000);
         paintList();
       });
     });
@@ -1375,9 +1379,6 @@ export function renderQuests(container, navTo) {
         state.focusedTaskId = btn.dataset.id;
         navTo('maps');
       });
-    });
-    grid.querySelectorAll('button[data-wiki]').forEach((btn) => {
-      btn.addEventListener('click', () => postHost('openExternal', { url: btn.dataset.wiki }));
     });
     grid.querySelectorAll('button[data-jump-q]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -3515,11 +3516,12 @@ function syncPreviewSelection() {
 function buildScreenSyncPreviewHtml() {
   const pv = state.screenSyncPreview;
   if (!pv || typeof pv !== 'object') return '';
-  const sugg = Array.isArray(pv.suggestions) ? pv.suggestions.filter((s) => s && s.taskId) : [];
+  // Quests now flow straight into "Мои квесты" automatically; keep the compact strip only for large level-jump confirmation.
+  const sugg = [];
   const curLvl = Number(state.settings.playerLevel || 1);
   const detLvl = Number(pv.detectedLevel || 0);
   const hasLvlChange = detLvl >= 1 && detLvl <= 79 && detLvl !== curLvl;
-  if (sugg.length === 0 && !hasLvlChange) return '';
+  if (!hasLvlChange) return '';
 
   syncPreviewSelection();
 

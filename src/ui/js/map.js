@@ -1022,7 +1022,7 @@ function makeWikiPopupHtml(key, title, subtitle, pos, rawKey, kind, fallbackImag
     wrapClass = 'wiki-shot-wrap chibi-mode';
     shotHtml = `<img class="wiki-shot-chibi" src="${u}" alt="${safeTitle}" data-lightbox-src="${u}" data-lightbox-title="${safeTitle}" />`;
   } else if (cached) {
-    shotHtml = `<div class="wiki-shot-status">Фото не найдено${cachedPage ? ` · <a href="#" data-external-url="${escapeHtml(cachedPage)}" style="color:var(--brass-strong)">Открыть EFT Wiki</a>` : ''}</div>`;
+    shotHtml = `<div class="wiki-shot-status">Фото не найдено</div>`;
   }
   const posText = pos ? `<div class="mono" style="font-size:11.5px;color:var(--text-dim);margin-top:2px">X:${pos[0]} Y:${pos[1]} Z:${pos[2]}</div>` : '';
   return `<div style="min-width:248px">
@@ -1032,7 +1032,7 @@ function makeWikiPopupHtml(key, title, subtitle, pos, rawKey, kind, fallbackImag
     <div class="${wrapClass}" id="wiki-slot-${safeKey}">${shotHtml}</div>
     <div style="margin-top:6px;display:flex;justify-content:space-between;align-items:center;gap:8px">
       <button class="btn sm" style="padding:2px 7px;font-size:11.5px" data-attach-poi-key="${safeKey}" data-attach-poi-title="${safeTitle}" data-attach-poi-map="${escapeHtml(mapNorm)}" data-attach-poi-kind="${escapeHtml(kind)}">+ Своё фото</button>
-      ${cachedPage ? `<a href="#" data-external-url="${escapeHtml(cachedPage)}" style="font-size:11.5px;color:var(--brass)">EFT Wiki →</a>` : ''}
+      ${''}
     </div>
   </div>`;
 }
@@ -1098,7 +1098,7 @@ if (!window.__wikiListenerBound) {
       slot.className = 'wiki-shot-wrap';
       slot.innerHTML = `<img src="${u}" alt="${safeTitle}" data-lightbox-src="${u}" data-lightbox-title="${safeTitle}" />`;
     } else {
-      slot.innerHTML = `<div class="wiki-shot-status">Фото не найдено${pageUrl ? ` · <a href="#" data-external-url="${escapeHtml(pageUrl)}" style="color:var(--brass-strong)">Открыть EFT Wiki</a>` : ''}</div>`;
+      slot.innerHTML = `<div class="wiki-shot-status">Фото не найдено</div>`;
     }
   });
 }
@@ -1592,7 +1592,7 @@ function buildQuestPopup(task, ob, trader, wKey = '') {
     ? (cached
         ? (safeCachedImg
             ? `<div class="wiki-shot-wrap" id="wiki-slot-${safeKey}"><img src="${escapeHtml(safeCachedImg)}" alt="${safeTaskName}" data-lightbox-src="${escapeHtml(safeCachedImg)}" data-lightbox-title="${safeTaskName}" /></div>`
-            : `<div class="wiki-shot-wrap" id="wiki-slot-${safeKey}"><div class="wiki-shot-status">Нет фото${safeCachedPage ? ` · <a href="#" data-external-url="${escapeHtml(safeCachedPage)}" style="color:var(--brass-strong)">Открыть Wiki</a>` : ''}</div></div>`)
+            : `<div class="wiki-shot-wrap" id="wiki-slot-${safeKey}"><div class="wiki-shot-status">Нет фото</div></div>`)
         : `<div class="wiki-shot-wrap" id="wiki-slot-${safeKey}"><div class="wiki-shot-status">Загружаю скрин с Wiki...</div></div>`)
     : '';
   return `
@@ -1603,9 +1603,9 @@ function buildQuestPopup(task, ob, trader, wKey = '') {
       ${keyRows.join('')}
       ${ob.fir ? `<div style="margin-top:4px;font-size:11.5px;color:var(--amber)">★ Найдено в рейде</div>` : ''}
       ${shotHtml}
-      ${safeWiki ? `<div style="margin-top:6px;display:flex;justify-content:space-between;align-items:center">
+      ${task.id ? `<div style="margin-top:6px;display:flex;justify-content:space-between;align-items:center">
         ${wKey ? `<button class="btn sm" style="padding:2px 7px;font-size:11.5px" data-attach-poi-key="${safeKey}" data-attach-poi-title="${safeTaskName}" data-attach-poi-map="${escapeHtml(currentMapObj?.normalizedName || '')}" data-attach-poi-kind="quest">+ Своё фото</button>` : '<span></span>'}
-        <a href="#" data-external-url="${escapeHtml(safeWiki)}" style="font-size:11.5px;color:var(--brass)">EFT Wiki →</a>
+        <button type="button" class="btn sm primary" style="padding:2px 9px;font-size:11.5px" data-qg-open="${escapeHtml(task.id)}">Гайд квеста</button>
       </div>` : ''}
     </div>`;
 }

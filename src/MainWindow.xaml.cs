@@ -30,6 +30,7 @@ public partial class MainWindow : Window
     private readonly ItemOcrService _ocr;
     private readonly SquadRelayService _squad;
     private readonly WikiImageService _wiki;
+    private readonly QuestGuideService _guides;
     private readonly ScreenSyncService _screenSync;
     private readonly DispatcherTimer _lastMapSaveTimer;
     private readonly List<string> _pendingHotkeyWarnings = new();
@@ -56,6 +57,7 @@ public partial class MainWindow : Window
         _ocr = new ItemOcrService();
         _squad = new SquadRelayService();
         _wiki = new WikiImageService(_settings.AppDataDir, _settings.CacheDir);
+        _guides = new QuestGuideService(_settings.CacheDir);
         _screenSync = new ScreenSyncService(_settings, _progress, _logWatcher);
 
         _lastMapSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
@@ -581,8 +583,10 @@ public partial class MainWindow : Window
                         var mp = JsonSerializer.Deserialize<ModeProgress>(d.GetRawText(), CaseInsensitiveOpts);
                         if (mp != null)
                         {
+                            var prevSnap = _progress.GetMode(mode);
                             _progress.ReplaceMode(mode, mp);
                             var snap = _progress.GetMode(mode);
+                            _screenSync.OnManualProgressUpdated(mode, prevSnap, snap);
                             SendToOverlay(new { type = "progressUpdated", mode, data = snap });
                             _ = _squad.BroadcastAsync(new
                             {
@@ -951,6 +955,22 @@ public partial class MainWindow : Window
                         uiLayout = _settings.Current.UiLayout,
                         autoShowOverlayInRaid = _settings.Current.AutoShowOverlayInRaid,
                         crashTail = crashTail.Length > 1500 ? crashTail[^1500..] : crashTail
+                    });
+                    break;
+                }
+
+                case "fetchQuestGuide":
+                {
+                    var gid = root.TryGetProperty("taskId", out var gidEl) && gidEl.ValueKind == JsonValueKind.String ? (gidEl.GetString() ?? "") : "";
+                    var gName = root.TryGetProperty("name", out var gnEl) && gnEl.ValueKind == JsonValueKind.String ? (gnEl.GetString() ?? "") : "";
+                    var gWiki = root.TryGetProperty("wiki", out var gwEl) && gwEl.ValueKind == JsonValueKind.String ? (gwEl.GetString() ?? "") : "";
+                    var gForce = root.TryGetProperty("force", out var gfEl) && gfEl.ValueKind == JsonValueKind.True;
+                    if (gName.Length > 200) gName = gName[..200];
+                    if (gWiki.Length > 400) gWiki = "";
+                    _ = Task.Run(async () =>
+                    {
+                        var g = await _guides.GetAsync(gid, gName, gWiki, gForce);
+                        SendToMain(new { type = "questGuideResult", taskId = gid, data = g });
                     });
                     break;
                 }

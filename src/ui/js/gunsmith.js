@@ -782,7 +782,7 @@ function renderGunsmithQuests(body, db, weaponList, paintBody) {
   if (!gsGuides) {
     shotsHtml = `<div class="empty-state" style="padding:36px">Загрузка скриншотов сборок...</div>`;
   } else if (!curGroup || (!shotMod && !shotInsp)) {
-    shotsHtml = `<div class="empty-state" style="padding:36px">Скриншоты для этого квеста не найдены.${safeWiki ? ' Нажмите «Wiki →» сверху.' : ''}</div>`;
+    shotsHtml = `<div class="empty-state" style="padding:36px">Скриншоты для этого квеста не найдены.</div>`;
   } else if (gsShotMode === 'modding' && shotMod) {
     shotsHtml = `<div class="gs-q-shots-grid">${buildShotCard(shotMod, `СХЕМА МОДОВ · ${curGroup.label}`, `${curTask.name} — ${curGroup.label} (Схема модов)`)}</div>`;
   } else if (gsShotMode === 'inspect' && shotInsp) {
@@ -846,7 +846,7 @@ function renderGunsmithQuests(body, db, weaponList, paintBody) {
             <button class="btn sm ${curSt === 'active' ? 'primary' : ''}" data-gqa="active" data-id="${escapeHtml(curTask.id)}">Активен</button>
             <button class="btn sm ${curSt === 'complete' ? 'success' : ''}" data-gqa="complete" data-id="${escapeHtml(curTask.id)}">Сдан</button>
             ${curGroup?.weaponId && db.weapons?.[curGroup.weaponId] ? `<button class="btn sm primary" id="gs-q-open-builder">Открыть в конструкторе</button>` : ''}
-            ${safeWiki ? `<button class="btn sm" id="gs-q-wiki">Wiki →</button>` : ''}
+            ${state.tasksById?.[curTask.id] ? `<button type="button" class="btn sm" data-qg-open="${escapeHtml(curTask.id)}">Гайд квеста</button>` : ''}
           </div>
         </div>
 
@@ -929,7 +929,5 @@ function renderGunsmithQuests(body, db, weaponList, paintBody) {
     }
   });
 
-  document.getElementById('gs-q-wiki')?.addEventListener('click', () => {
-    if (safeWiki) postHost('openExternal', { url: safeWiki });
-  });
+  // Wiki button replaced by in-app quest guide (data-qg-open handled globally)
 }
