@@ -2885,7 +2885,7 @@ details.ss-details { margin-top: 12px; border-top: 1px solid var(--border); padd
 .qg-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 16px 20px 10px; border-bottom: 1px solid var(--border); }
 .qg-title { font-size: 20px; font-weight: 700; line-height: 1.2; margin-bottom: 8px; }
 .qg-tags { display: flex; flex-wrap: wrap; gap: 6px; }
-.qg-scroll { overflow-y: auto; padding: 6px 20px 14px; min-height: 0; flex: 1; }
+.qg-scroll { overflow-y: auto; padding: 6px 20px 20px; min-height: 0; flex: 1; overscroll-behavior: contain; }
 .qg-sec { margin-top: 14px; }
 .qg-sec h4 { font-size: 13px; font-weight: 700; color: var(--accent-strong); margin-bottom: 8px; }
 .qg-sec h5 { font-size: 12.5px; font-weight: 600; margin: 10px 0 4px; color: var(--text); }
@@ -2930,6 +2930,7 @@ details.ss-details { margin-top: 12px; border-top: 1px solid var(--border); padd
 
 #news-modal { align-items: center; padding-top: 0; z-index: 1920; }
 .news-modal-dialog { width: min(760px, 94vw); }
+#news-modal-body { display: flex; flex-direction: column; flex: 1; min-height: 0; max-height: 88vh; overflow: hidden; }
 .news-list { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
 .news-post-card {
   background: var(--surface-2); border: 1px solid var(--border);
@@ -2948,7 +2949,10 @@ details.ss-details { margin-top: 12px; border-top: 1px solid var(--border); padd
   background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px;
 }
 .news-patch-sum { display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; list-style: none; }
-.news-patch-items { margin: 8px 0 0 18px; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--text-muted); line-height: 1.45; }
+.news-patch-items { margin: 8px 0 0 4px; display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; color: var(--text-muted); line-height: 1.45; }
+.news-patch-h { font-size: 13px; font-weight: 700; color: var(--accent-strong); margin: 10px 0 4px; }
+.news-patch-p { font-size: 12.5px; line-height: 1.5; color: var(--text-muted); margin: 4px 0; }
+.news-patch-li { font-size: 12.5px; line-height: 1.45; color: var(--text-muted); margin: 2px 0 2px 16px; list-style: disc; display: list-item; }
 
 /* ========== v0.9.0 Map Sidebar Tabs, Keys, Route & Timer ========== */
 .map-sidebar-tabs {

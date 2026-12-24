@@ -28,6 +28,7 @@ import {
   buildNewsTickerHtml,
   bindNewsTickerEvents,
   hasUnreadNews,
+  checkNewPatchNotification,
 } from './news.js';
 import {
   renderMapWorkspace,
@@ -848,6 +849,12 @@ function startBackgroundTickers() {
       }
     }
   }, 5 * 60 * 1000);
+
+  // Auto-refresh EFT news & patch notes every 15 minutes
+  setInterval(() => {
+    if (isOverlayMode) return;
+    postHost('fetchNews', { force: false });
+  }, 15 * 60 * 1000);
 }
 
 function pruneSquadMemory(overlay) {
@@ -1106,6 +1113,7 @@ async function handleHostMessage(msg) {
       if (isOverlayMode) break;
       state.newsLoading = false;
       state.newsFeed = msg.data || null;
+      checkNewPatchNotification(state.newsFeed);
       window.dispatchEvent(new CustomEvent('raidcmd:newsFeed', { detail: state.newsFeed }));
       if (state.view === 'overview') {
         const mount = document.getElementById('news-ticker-mount');

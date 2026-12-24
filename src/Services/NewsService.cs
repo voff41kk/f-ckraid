@@ -21,15 +21,24 @@ public sealed class NewsPost
     public string ImageUrl { get; set; } = "";
 }
 
+public sealed class PatchBlock
+{
+    public string Type { get; set; } = "li"; // "h" | "p" | "li"
+    public string Text { get; set; } = "";
+}
+
 public sealed class PatchEntry
 {
     public string Version { get; set; } = "";
+    public string Lang { get; set; } = "ru";
+    public List<PatchBlock> Blocks { get; set; } = new();
     public List<string> Items { get; set; } = new();
-    public string Url { get; set; } = "https://escapefromtarkov.fandom.com/wiki/Changelog";
+    public string Url { get; set; } = "";
 }
 
 public sealed class NewsFeed
 {
+    public int SchemaVersion { get; set; } = 2;
     public string FetchedUtc { get; set; } = "";
     public string Channel { get; set; } = "";
     public List<NewsPost> Posts { get; set; } = new();
@@ -41,13 +50,18 @@ public sealed class NewsService
 {
     private const string TgRuUrl = "https://t.me/s/escapefromtarkovRU";
     private const string TgEnUrl = "https://t.me/s/escapefromtarkovEN";
-    private const string WikiApi = "https://escapefromtarkov.fandom.com/api.php";
-    private const string ChangelogUrl = "https://escapefromtarkov.fandom.com/wiki/Changelog";
+    private const string RuWikiApi = "https://escapefromtarkov.fandom.com/ru/api.php";
+    private const string RuChangelogPage = "История_изменений";
+    private const string EnWikiApi = "https://escapefromtarkov.fandom.com/api.php";
+    private const string EnChangelogPage = "Changelog";
     private const string ImgUrlPrefix = "https://raidcmd-cache.local/news_img/";
+    private const int CurrentSchemaVersion = 2;
     private const int MaxPosts = 15;
     private const int MaxImagePosts = 8;
+    private const int MaxPatches = 10;
+    private const int MaxBlocksPerPatch = 220;
     private const long MaxImageBytes = 4 * 1024 * 1024;
-    private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(25);
+    private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
@@ -147,6 +161,7 @@ public sealed class NewsService
 
             var feed = new NewsFeed
             {
+                SchemaVersion = CurrentSchemaVersion,
                 FetchedUtc = DateTime.UtcNow.ToString("o"),
                 Channel = string.IsNullOrEmpty(channel) ? (cached?.Channel ?? "escapefromtarkovRU") : channel,
                 Posts = posts.Count > 0 ? posts : (cached?.Posts ?? new List<NewsPost>()),
@@ -185,6 +200,7 @@ public sealed class NewsService
 
     private static bool IsFresh(NewsFeed f)
     {
+        if (f.SchemaVersion < CurrentSchemaVersion) return false;
         if (f.Posts.Count == 0 && f.Patches.Count == 0) return false;
         if (!DateTime.TryParse(f.FetchedUtc, null, System.Globalization.DateTimeStyles.RoundtripKind, out var dt))
             return false;
@@ -338,7 +354,19 @@ public sealed class NewsService
 
     private async Task<List<PatchEntry>> FetchChangelogAsync()
     {
-        var secUrl = $"{WikiApi}?action=parse&page=Changelog&prop=sections&format=json&redirects=1";
+        try
+        {
+            var ru = await FetchWikiChangelogAsync(RuWikiApi, RuChangelogPage, "ru").ConfigureAwait(false);
+            if (ru.Count > 0) return ru;
+        }
+        catch { }
+
+        return await FetchWikiChangelogAsync(EnWikiApi, EnChangelogPage, "en").ConfigureAwait(false);
+    }
+
+    private async Task<List<PatchEntry>> FetchWikiChangelogAsync(string apiBase, string pageTitle, string lang)
+    {
+        var secUrl = $"{apiBase}?action=parse&page={Uri.EscapeDataString(pageTitle)}&prop=sections&format=json&redirects=1";
         var secJson = await Http.GetStringAsync(secUrl).ConfigureAwait(false);
         var targets = new List<(string Index, string Title)>();
 
@@ -356,7 +384,7 @@ public sealed class NewsService
                 var line = s.TryGetProperty("line", out var lnEl) ? (lnEl.GetString() ?? "") : "";
                 if (string.IsNullOrWhiteSpace(idx) || string.IsNullOrWhiteSpace(line)) continue;
                 targets.Add((idx, StripTags(line)));
-                if (targets.Count >= 6) break;
+                if (targets.Count >= MaxPatches) break;
             }
         }
 
@@ -374,7 +402,7 @@ public sealed class NewsService
                 await gate.WaitAsync().ConfigureAwait(false);
                 try
                 {
-                    var u = $"{WikiApi}?action=parse&page=Changelog&section={Uri.EscapeDataString(idx)}&prop=text&format=json&redirects=1&disablelimitreport=1&disableeditsection=1";
+                    var u = $"{apiBase}?action=parse&page={Uri.EscapeDataString(pageTitle)}&section={Uri.EscapeDataString(idx)}&prop=text&format=json&redirects=1&disablelimitreport=1&disableeditsection=1";
                     var json = await Http.GetStringAsync(u).ConfigureAwait(false);
                     using var d = JsonDocument.Parse(json);
                     if (!d.RootElement.TryGetProperty("parse", out var p) ||
@@ -383,21 +411,15 @@ public sealed class NewsService
                         return;
 
                     var html = star.GetString() ?? "";
-                    var items = new List<string>();
-                    foreach (Match li in Regex.Matches(html, @"<li[^>]*>([\s\S]*?)</li>", RegexOptions.IgnoreCase, RegexTimeout))
-                    {
-                        var text = StripTags(li.Groups[1].Value);
-                        text = Regex.Replace(text, @"\s+", " ", RegexOptions.None, RegexTimeout).Trim();
-                        if (text.Length == 0) continue;
-                        if (text.Length > 220) text = text[..220].TrimEnd() + "…";
-                        items.Add(text);
-                        if (items.Count >= 16) break;
-                    }
+                    var blocks = ParsePatchHtmlToBlocks(html);
+                    if (blocks.Count == 0) return;
                     results[slot] = new PatchEntry
                     {
                         Version = title,
-                        Items = items,
-                        Url = ChangelogUrl
+                        Lang = lang,
+                        Blocks = blocks,
+                        Items = blocks.Where(b => b.Type == "li").Select(b => b.Text).ToList(),
+                        Url = ""
                     };
                 }
                 catch { }
@@ -406,7 +428,55 @@ public sealed class NewsService
         }
         await Task.WhenAll(tasks).ConfigureAwait(false);
 
-        return results.Where(r => r != null && r.Items.Count > 0).Select(r => r!).ToList();
+        return results.Where(r => r != null && r.Blocks.Count > 0).Select(r => r!).ToList();
+    }
+
+    private static List<PatchBlock> ParsePatchHtmlToBlocks(string html)
+    {
+        // Skip any MediaWiki <div id="toc"> injected before the section headline
+        var hlIdx = html.IndexOf("class=\"mw-headline\"", StringComparison.OrdinalIgnoreCase);
+        if (hlIdx >= 0)
+        {
+            var h2End = html.IndexOf("</h2>", hlIdx, StringComparison.OrdinalIgnoreCase);
+            if (h2End >= 0) html = html[(h2End + 5)..];
+        }
+
+        var o = RegexOptions.IgnoreCase | RegexOptions.Singleline;
+        html = Regex.Replace(html, @"<!--[\s\S]*?-->", "", RegexOptions.Singleline, RegexTimeout);
+        html = Regex.Replace(html, @"<(script|style|noscript|table)\b[\s\S]*?</\1>", "", o, RegexTimeout);
+        html = Regex.Replace(html, @"<sup\b[\s\S]*?</sup>", "", o, RegexTimeout);
+        html = Regex.Replace(html, @"<h[34][^>]*>([\s\S]*?)</h[34]>", "\n@@H@@$1\n", o, RegexTimeout);
+        html = Regex.Replace(html, @"<li[^>]*>", "\n@@L@@", o, RegexTimeout);
+        html = Regex.Replace(html, @"</p>|</li>|</ul>|</ol>|</div>|<br\s*/?>|<p[^>]*>|<ul[^>]*>|<ol[^>]*>|<div[^>]*>", "\n", o, RegexTimeout);
+
+        var blocks = new List<PatchBlock>();
+        foreach (var rawLine in html.Split('\n'))
+        {
+            if (blocks.Count >= MaxBlocksPerPatch) break;
+            var line = rawLine.Trim();
+            if (line.Length == 0) continue;
+
+            string type = "p";
+            if (line.StartsWith("@@H@@", StringComparison.Ordinal))
+            {
+                type = "h";
+                line = line[5..];
+            }
+            else if (line.StartsWith("@@L@@", StringComparison.Ordinal))
+            {
+                type = "li";
+                line = line[5..];
+            }
+
+            var text = StripTags(line);
+            text = Regex.Replace(text, @"\s+", " ", RegexOptions.None, RegexTimeout).Trim();
+            text = text.Replace("[править]", "").Replace("[edit]", "").Trim();
+            if (text.Length == 0 || (type == "p" && text.Length <= 3)) continue;
+            if (text.Length > 600) text = text[..600].TrimEnd() + "…";
+
+            blocks.Add(new PatchBlock { Type = type, Text = text });
+        }
+        return blocks;
     }
 
     private static string CleanTgHtml(string html)

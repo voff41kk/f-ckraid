@@ -1,4 +1,4 @@
-import { state, escapeHtml, safeUrl, postHost } from './state.js';
+import { state, escapeHtml, safeUrl, postHost, playRadioPing, toastAction } from './state.js';
 
 let activeTab = 'tg';
 let bound = false;
@@ -91,6 +91,24 @@ export function closeNewsModal() {
   document.getElementById('news-modal')?.classList.add('hidden');
 }
 
+export function checkNewPatchNotification(feed) {
+  const latestVer = feed?.patches?.[0]?.version;
+  if (!latestVer || typeof latestVer !== 'string') return;
+  try {
+    const key = 'raidcmd_last_patch_ver';
+    const prev = localStorage.getItem(key);
+    if (!prev) {
+      localStorage.setItem(key, latestVer);
+      return;
+    }
+    if (prev !== latestVer) {
+      localStorage.setItem(key, latestVer);
+      playRadioPing(760);
+      toastAction(`Вышел новый патч EFT: ${latestVer}`, 'ok', 8000, 'Изменения', () => openNewsModal('patches'));
+    }
+  } catch {}
+}
+
 function renderTgTab(feed) {
   const posts = feed?.posts || [];
   if (state.newsLoading && !posts.length) {
@@ -102,7 +120,6 @@ function renderTgTab(feed) {
   return `<div class="news-list">
     ${posts.map((p) => {
       const img = safeUrl(p.imageUrl || '');
-      const url = safeUrl(p.url || '');
       const safeText = escapeHtml(p.text || '').replace(/\n/g, '<br/>');
       const dateStr = p.publishedUtc ? new Date(p.publishedUtc).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
       return `
@@ -110,7 +127,6 @@ function renderTgTab(feed) {
           <div class="news-post-head">
             <span class="tag ${tagClass(p.tag)}">${escapeHtml(p.tag || 'НОВОСТЬ')}</span>
             <span class="mono news-post-date">${escapeHtml(dateStr)}${p.publishedUtc ? ` · ${escapeHtml(formatAgoShort(p.publishedUtc))}` : ''}</span>
-            ${url ? `<button type="button" class="card-link" style="margin-left:auto" data-news-ext="${escapeHtml(url)}">В Telegram →</button>` : ''}
           </div>
           ${img ? `<button type="button" class="news-post-img-btn" data-news-zoom="${escapeHtml(img)}" data-news-cap="${escapeHtml(p.title || 'EFT News')}"><img class="news-post-img" src="${escapeHtml(img)}" alt="" loading="lazy" /></button>` : ''}
           <div class="news-post-text">${safeText}</div>
@@ -125,7 +141,7 @@ function renderPatchesTab(feed) {
   const serverOk = serverCode === 'OK';
   const statusBar = `<div class="news-server-strip">
     <span class="dot ${serverOk ? 'ok' : 'warn'}"></span>
-    <span>Статус серверов EFT: <b>${escapeHtml(serverCode)}</b></span>
+    <span>Серверы EFT: <b>${escapeHtml(serverCode)}</b> · Автообновление каждые 15 мин</span>
     ${feed?.fetchedUtc ? `<span class="mono" style="margin-left:auto;color:var(--text-dim);font-size:11.5px">Обновлено ${escapeHtml(formatAgoShort(feed.fetchedUtc))}</span>` : ''}
   </div>`;
 
@@ -135,20 +151,29 @@ function renderPatchesTab(feed) {
   if (!patches.length) {
     return statusBar + `<div class="qg-empty">Список изменений пока пуст. Нажмите «Обновить».</div>`;
   }
+
+  let openedMajor = false;
   return statusBar + `<div class="news-list">
     ${patches.map((pt, idx) => {
-      const url = safeUrl(pt.url || '');
+      const blocks = Array.isArray(pt.blocks) && pt.blocks.length
+        ? pt.blocks
+        : (Array.isArray(pt.items) ? pt.items.map((text) => ({ type: 'li', text })) : []);
+      const contentCount = blocks.filter((b) => b.type !== 'h').length;
+      const shouldOpen = idx === 0 || (!openedMajor && blocks.length >= 6);
+      if (idx > 0 && blocks.length >= 6) openedMajor = true;
+      const bodyHtml = blocks.map((b) => {
+        if (b.type === 'h') return `<h5 class="news-patch-h">${escapeHtml(b.text || '')}</h5>`;
+        if (b.type === 'p') return `<p class="news-patch-p">${escapeHtml(b.text || '')}</p>`;
+        return `<div class="news-patch-li">${escapeHtml(b.text || '')}</div>`;
+      }).join('');
       return `
-        <details class="news-patch-card" ${idx < 2 ? 'open' : ''}>
+        <details class="news-patch-card" ${shouldOpen ? 'open' : ''}>
           <summary class="news-patch-sum">
-            <span class="tag active">ПАТЧ</span>
+            <span class="tag active">${pt.lang === 'en' ? 'EN' : 'ПАТЧ'}</span>
             <b>${escapeHtml(pt.version || '')}</b>
-            <span class="mono" style="margin-left:auto;color:var(--text-dim);font-size:11.5px">${(pt.items || []).length} п.</span>
+            <span class="mono" style="margin-left:auto;color:var(--text-dim);font-size:11.5px">${contentCount} п.</span>
           </summary>
-          <ul class="news-patch-items">
-            ${(pt.items || []).map((li) => `<li>${escapeHtml(li)}</li>`).join('')}
-          </ul>
-          ${url ? `<div style="margin-top:8px"><button type="button" class="card-link" data-news-ext="${escapeHtml(url)}">Полный список на Wiki →</button></div>` : ''}
+          <div class="news-patch-items">${bodyHtml}</div>
         </details>`;
     }).join('')}
   </div>`;
@@ -186,10 +211,6 @@ function renderModalBody() {
   body.querySelectorAll('[data-news-tab]').forEach((b) => b.addEventListener('click', () => {
     activeTab = b.dataset.newsTab || 'tg';
     renderModalBody();
-  }));
-  body.querySelectorAll('[data-news-ext]').forEach((b) => b.addEventListener('click', () => {
-    const u = safeUrl(b.dataset.newsExt || '');
-    if (u) postHost('openExternal', { url: u });
   }));
   body.querySelectorAll('[data-news-zoom]').forEach((b) => b.addEventListener('click', () => {
     window.__openLightbox?.(b.dataset.newsZoom, b.dataset.newsCap || 'EFT News');

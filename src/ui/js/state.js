@@ -1,4 +1,4 @@
-// Shared reactive state & host bridge (WebView2 <-> C# WPF) — F*CK RAID v0.9.0
+// Shared reactive state & host bridge (WebView2 <-> C# WPF) — F*CK RAID v0.9.1
 
 export const isOverlayMode = new URLSearchParams(location.search).get('mode') === 'overlay';
 export const CACHE_BASE = 'https://raidcmd-cache.local';
@@ -33,7 +33,7 @@ export const DEFAULT_LOOT_FILTER = {
 
 export const state = {
   view: 'overview',
-  appVersion: '0.9.0',
+  appVersion: '0.9.1',
   settings: {
     gameMode: 'regular',
     uiLayout: 'ios',
