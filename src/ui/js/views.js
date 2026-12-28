@@ -39,6 +39,15 @@ const BOSS_INFO = {
   bossZryachiy: { hp: 1655, tip: 'Снайпер на острове маяка. Без декодера проход заминирован и простреливается.' },
   bossKolontay: { hp: 1090, tip: 'В ближнем бою клинит оружие дубинкой! Держи дистанцию и снимай охрану первой.' },
   bossPartisan: { hp: 850, tip: 'Ставит растяжки вокруг укрытий и охотится на низкую карму. Внимательно смотри под ноги в лесу.' },
+  bossPovadyr: { hp: 980, tip: 'Новый босс Сезона 2 на локации «Конец пути». Действует с охраной — используй укрытия и сначала снимай свиту.' },
+  followerPovadyr: { hp: 560, tip: 'Охрана босса Поводырь на локации «Конец пути». Прикрывают босса с флангов.' },
+  bossWedge: { hp: 920, tip: 'Спецбосс сезонной операции. Работает агрессивно с хорошей защитой — бери бронебойные патроны.' },
+  bossBullyBlackDiv: { hp: 950, tip: 'Командир группы Black Division. Отличная экипировка и слаженная работа — выманивай по одному.' },
+  pmcBotBlackDiv: { hp: 540, tip: 'Оперативники Black Division. Опасны на средней дистанции, активно используют гранаты.' },
+  untarPatrolman: { hp: 460, tip: 'Патрульный миротворец UNTAR. Не открывай огонь первым без причины — при соблюдении ROE лоялен.' },
+  untarQRF: { hp: 520, tip: 'Группа быстрого реагирования UNTAR QRF. Прилетают на агрессию против миротворцев или нарушение периметра.' },
+  untarSecurity: { hp: 500, tip: 'Охрана объектов и грузов UNTAR. Держит блокпосты и склады ООН.' },
+  untarSniper: { hp: 440, tip: 'Снайпер UNTAR на высотах и блокпостах. Не нарушай правила применения силы на открытых участках.' },
   bossKnight: { hp: 1120, tip: 'Тройка Головорезов (Найт, Биг Пайп, Бёрдай). Выманивай на закрытое пространство и принимай по одному.' },
   bossTagillaAgro: { hp: 1350, tip: 'Усиленный Тагилла в Лабиринте. Сверхвысокая агрессия в тесных коридорах — держи пути отхода, используй гранаты и топовые патроны.' },
   bossKillaAgro: { hp: 1050, tip: 'Агрессивная версия Киллы в Лабиринте. Следи за флангами, не стой в проходах и используй тяжёлый бронебойный калибр.' },
@@ -151,7 +160,7 @@ export function renderOverview(container, navTo) {
       <div class="page-header home-header">
         <div>
           <h1 class="page-title">Сегодня</h1>
-          <div class="page-sub">${escapeHtml(modeLabel(state.settings.gameMode))} · Уровень ${curLvl}${curFaction ? ` · ${escapeHtml(curFaction)}` : ''} · Помощник v${escapeHtml(state.appVersion || '0.7.0')}</div>
+          <div class="page-sub">${escapeHtml(modeLabel(state.settings.gameMode))}${state.settings.gameMode === 'pvp-season' ? ' · <b style="color:var(--info)">UNTAR Control</b> · Евро-барахолка (€)' : ''} · Уровень ${curLvl}${curFaction ? ` · ${escapeHtml(curFaction)}` : ''} · Помощник v${escapeHtml(state.appVersion || '0.10.0')}</div>
         </div>
         <div class="home-header-actions">
           ${buildScreenSyncPillHtml()}
@@ -979,6 +988,7 @@ export function renderQuests(container, navTo) {
         <button class="pill-tab ${qFilterStatus === 'mine' ? 'active' : ''}" data-st="mine" id="qt-mine">Мои (${state.progress.activeTasks.length})</button>
         <button class="pill-tab ${qFilterStatus === 'available' ? 'active' : ''}" data-st="available" id="qt-available">Доступные</button>
         <button class="pill-tab ${qFilterStatus === 'kappa' ? 'active' : ''}" data-st="kappa">Каппа</button>
+        ${state.settings.gameMode === 'pvp-season' ? `<button class="pill-tab ${qFilterStatus === 'season' ? 'active' : ''}" data-st="season">UNTAR S2</button>` : ''}
         <button class="pill-tab ${qFilterStatus === 'complete' ? 'active' : ''}" data-st="complete" id="qt-complete">Выполнены (${state.progress.completedTasks.length})</button>
         <button class="pill-tab ${qFilterStatus === 'all' ? 'active' : ''}" data-st="all">Все (${totalTasks})</button>
       </div>
@@ -1242,6 +1252,9 @@ export function renderQuests(container, navTo) {
           if (!t.kappa) return false;
           if (!matchesPlayerFaction(t)) return false;
         }
+        if (qFilterStatus === 'season') {
+          if (!t.isSeasonQuest) return false;
+        }
         if (qFilterStatus === 'available') {
           if (st !== 'none') return false;
           if (!qShowDeferred && deferredSet.has(t.id)) return false;
@@ -1318,6 +1331,7 @@ export function renderQuests(container, navTo) {
             <span class="tag">Ур. ${t.minLvl || 0}</span>
             ${mapObj ? `<span class="tag">${escapeHtml(mapObj.name)}</span>` : '<span class="tag">Любая карта</span>'}
             ${(tf === 'USEC' || tf === 'BEAR') ? `<span class="tag">${escapeHtml(tf)}</span>` : ''}
+            ${t.isSeasonQuest ? '<span class="tag" style="background:rgba(56,189,248,0.16);color:#7dd3fc;border-color:rgba(56,189,248,0.38)">UNTAR S2</span>' : ''}
             ${t.kappa ? '<span class="tag kappa">КАППА</span>' : ''}
             ${t.lk ? '<span class="tag lk">СМОТРИТЕЛЬ</span>' : ''}
             ${unlockHtml}
@@ -1485,36 +1499,65 @@ function renderExtrasView(mount) {
   paint();
 }
 
+let seasonPerkFilter = 'all';
+
 function renderSeasonPerksView(mount) {
   const s = state.season;
-  if (!s) {
+  const meta = state.untarSeasonMeta;
+  if (!s && !meta) {
     mount.innerHTML = `<div class="card empty-state"><h3>Нет сезонных данных</h3><p>Переключитесь в режим <b>«Сезон»</b> и нажмите <b>«База»</b>, чтобы загрузить <code>season.json</code>.</p></div>`;
     return;
   }
 
-  const allPerks = [...(s.perksCommon || []), ...(s.perksPersonal || [])];
+  const commonPerks = Array.isArray(s?.perks?.common) ? s.perks.common : (Array.isArray(s?.perksCommon) ? s.perksCommon : []);
+  const personalPerks = Array.isArray(s?.perks?.personal) ? s.perks.personal : (Array.isArray(s?.perksPersonal) ? s.perksPersonal : []);
   const chosen = new Set(state.progress.seasonPerks || []);
-  const poster = safeUrl(s.poster);
-  const budget = Number(s.perkPoints || s.maxPoints || 10);
-  const spent = allPerks.filter((p) => chosen.has(p.id)).reduce((sum, p) => sum + Number(p.cost || 1), 0);
+  const poster = safeUrl(s?.imageLink || s?.poster || '');
 
-  const renderGroup = (title, list) => `
+  const getPoints = (pk) => Number(pk?.points ?? pk?.cost ?? 0);
+  const getExclIds = (pk) => {
+    const raw = Array.isArray(pk?.excl) ? pk.excl : (Array.isArray(pk?.exclusiveToPerks) ? pk.exclusiveToPerks : []);
+    return raw.map((x) => (typeof x === 'string' ? x : x?.id)).filter(Boolean);
+  };
+
+  const posCount = personalPerks.filter((p) => getPoints(p) < 0).length;
+  const negCount = personalPerks.filter((p) => getPoints(p) > 0).length;
+  const chosenPersonal = personalPerks.filter((p) => chosen.has(p.id));
+  const balance = chosenPersonal.reduce((sum, p) => sum + getPoints(p), 0);
+  const balanceOk = balance >= 0;
+
+  const filteredPersonal = personalPerks.filter((pk) => {
+    const pts = getPoints(pk);
+    if (seasonPerkFilter === 'pos') return pts < 0;
+    if (seasonPerkFilter === 'neg') return pts > 0;
+    if (seasonPerkFilter === 'chosen') return chosen.has(pk.id);
+    return true;
+  }).sort((a, b) => getPoints(a) - getPoints(b) || String(a.name || '').localeCompare(String(b.name || ''), 'ru'));
+
+  const rulesHtml = Array.isArray(meta?.rules) && meta.rules.length > 0
+    ? `<div class="card" style="margin-bottom:14px;border-color:rgba(56,189,248,0.28)">
+         <div class="card-title"><span>Правила сезона: ${escapeHtml(meta.name || s?.name || 'UNTAR Control')}</span><span class="tag" style="color:#7dd3fc;border-color:rgba(56,189,248,0.35)">Патч ${escapeHtml(meta.patch || '1.4.0.0')}</span></div>
+         <div style="display:grid;gap:6px;font-size:12.5px;color:var(--text-muted)">
+           ${meta.rules.map((r) => `<div>• ${escapeHtml(r)}</div>`).join('')}
+         </div>
+       </div>`
+    : '';
+
+  const renderCommonGroup = () => !commonPerks.length ? '' : `
     <div class="card" style="margin-bottom:14px">
-      <div class="card-title"><span>${escapeHtml(title)} (${list.length})</span></div>
+      <div class="card-title"><span>Общие модификаторы сезона (${commonPerks.length})</span><span class="mono" style="font-size:11px;color:var(--text-dim)">Всегда активны</span></div>
       <div class="quest-grid">
-        ${list.map((pk) => {
-          const on = chosen.has(pk.id);
+        ${commonPerks.map((pk) => {
           const ic = safeUrl(pk.ic || pk.icon);
-          const excl = Array.isArray(pk.exclusiveToPerks) ? pk.exclusiveToPerks : [];
           return `
-            <div class="quest-card ${on ? 'is-active' : ''}" data-perk-card="${escapeHtml(pk.id)}" style="cursor:pointer">
+            <div class="quest-card" style="opacity:0.95;cursor:default">
               <div style="display:flex;align-items:center;gap:10px">
                 ${ic ? `<img src="${escapeHtml(ic)}" alt="" style="width:36px;height:36px;object-fit:contain" onerror="this.style.visibility='hidden'" />` : ''}
                 <div style="flex:1">
                   <div class="quest-title">${escapeHtml(pk.name || pk.id)}</div>
-                  <div class="mono" style="font-size:11.5px;color:var(--brass)">Стоимость: ${pk.cost || 1} очк.${excl.length ? ` · Взаимоискл.: ${excl.length}` : ''}</div>
+                  <div class="mono" style="font-size:11px;color:#7dd3fc">Глобальное правило</div>
                 </div>
-                <span class="tag ${on ? 'done' : ''}">${on ? 'ВЫБРАН' : 'ВЫБРАТЬ'}</span>
+                <span class="tag done">АКТИВНО</span>
               </div>
               <div style="font-size:12px;color:var(--text-muted)">${escapeHtml(pk.desc || pk.description || '')}</div>
             </div>`;
@@ -1522,34 +1565,89 @@ function renderSeasonPerksView(mount) {
       </div>
     </div>`;
 
+  const renderPersonalGroup = () => `
+    <div class="card" style="margin-bottom:14px">
+      <div class="card-title" style="flex-wrap:wrap;gap:8px">
+        <span>Личные модификаторы (${personalPerks.length})</span>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+          <div class="pill-tabs" id="sp-filter-tabs">
+            <button type="button" class="pill-tab ${seasonPerkFilter === 'all' ? 'active' : ''}" data-spf="all">Все (${personalPerks.length})</button>
+            <button type="button" class="pill-tab ${seasonPerkFilter === 'pos' ? 'active' : ''}" data-spf="pos">Баффы (${posCount})</button>
+            <button type="button" class="pill-tab ${seasonPerkFilter === 'neg' ? 'active' : ''}" data-spf="neg">Дебаффы (${negCount})</button>
+            <button type="button" class="pill-tab ${seasonPerkFilter === 'chosen' ? 'active' : ''}" data-spf="chosen">Выбрано (${chosenPersonal.length})</button>
+          </div>
+          ${chosenPersonal.length > 0 ? `<button type="button" class="btn sm ghost" id="sp-reset-btn">Сбросить</button>` : ''}
+        </div>
+      </div>
+      <div class="quest-grid">
+        ${filteredPersonal.map((pk) => {
+          const on = chosen.has(pk.id);
+          const ic = safeUrl(pk.ic || pk.icon);
+          const pts = getPoints(pk);
+          const excl = getExclIds(pk);
+          const ptsLabel = pts > 0 ? `+${pts} очк.` : `${pts} очк.`;
+          const ptsColor = pts > 0 ? 'var(--ok)' : (pts < 0 ? 'var(--amber)' : 'var(--text-muted)');
+          return `
+            <div class="quest-card ${on ? 'is-active' : ''}" data-perk-card="${escapeHtml(pk.id)}" style="cursor:pointer">
+              <div style="display:flex;align-items:center;gap:10px">
+                ${ic ? `<img src="${escapeHtml(ic)}" alt="" style="width:36px;height:36px;object-fit:contain" onerror="this.style.visibility='hidden'" />` : ''}
+                <div style="flex:1">
+                  <div class="quest-title">${escapeHtml(pk.name || pk.id)}</div>
+                  <div class="mono" style="font-size:11.5px;color:${ptsColor}">${pts > 0 ? 'Дебафф: ' : pts < 0 ? 'Бафф: ' : ''}${ptsLabel}${excl.length ? ` · Взаимоискл.: ${excl.length}` : ''}</div>
+                </div>
+                <span class="tag ${on ? 'done' : ''}">${on ? 'ВЫБРАН' : 'ВЫБРАТЬ'}</span>
+              </div>
+              <div style="font-size:12px;color:var(--text-muted)">${escapeHtml(pk.desc || pk.description || '')}</div>
+            </div>`;
+        }).join('') || `<div class="empty-state" style="grid-column:1/-1">В этом фильтре модификаторов нет</div>`}
+      </div>
+    </div>`;
+
   mount.innerHTML = `
     <div class="card" style="margin-bottom:14px;display:flex;gap:14px;align-items:center;flex-wrap:wrap">
-      ${poster ? `<img src="${escapeHtml(poster)}" alt="" style="width:120px;height:72px;object-fit:cover;border-radius:6px;border:1px solid var(--line)" />` : ''}
+      ${poster ? `<img src="${escapeHtml(poster)}" alt="" style="width:128px;height:72px;object-fit:cover;border-radius:6px;border:1px solid var(--line)" />` : ''}
       <div style="flex:1">
-        <div style="font-family:'Inter',sans-serif;font-weight:700;font-size:20px;color:var(--accent-strong)">${escapeHtml(s.name || 'Сезон')}</div>
-        <div class="mono" style="font-size:11px;color:var(--text-muted)">${s.start ? escapeHtml(formatDateRu(s.start)) : '—'} → ${s.end ? escapeHtml(formatDateRu(s.end)) : '—'}</div>
+        <div style="font-family:'Inter',sans-serif;font-weight:700;font-size:20px;color:var(--accent-strong)">${escapeHtml(s?.name || meta?.name || 'Сезон')}</div>
+        <div class="mono" style="font-size:11px;color:var(--text-muted)">${s?.start ? escapeHtml(formatDateRu(s.start)) : escapeHtml(meta?.start || '—')} → ${s?.end ? escapeHtml(formatDateRu(s.end)) : escapeHtml(meta?.end || '—')}</div>
       </div>
       <div style="text-align:right">
-        <div class="mono" style="font-size:11px;color:var(--text-dim)">ОЧКИ ПЕРКОВ</div>
-        <div class="mono" style="font-size:20px;font-weight:700;color:${spent > budget ? 'var(--danger)' : 'var(--brass-strong)'}">${spent} / ${budget}</div>
+        <div class="mono" style="font-size:11px;color:var(--text-dim)">БАЛАНС МОДИФИКАТОРОВ</div>
+        <div class="mono" style="font-size:22px;font-weight:700;color:${balanceOk ? 'var(--ok)' : 'var(--danger)'}">${balance > 0 ? `+${balance}` : balance}</div>
+        <div class="mono" style="font-size:11px;color:${balanceOk ? 'var(--text-muted)' : 'var(--danger)'}">${balanceOk ? 'Билд валиден' : `Не хватает +${Math.abs(balance)} очк.`}</div>
       </div>
     </div>
-    ${(s.perksCommon?.length ? renderGroup('Общие перки', s.perksCommon) : '')}
-    ${(s.perksPersonal?.length ? renderGroup('Личные перки', s.perksPersonal) : '')}
+    ${rulesHtml}
+    ${renderCommonGroup()}
+    ${renderPersonalGroup()}
   `;
+
+  mount.querySelectorAll('#sp-filter-tabs button').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      seasonPerkFilter = btn.dataset.spf || 'all';
+      renderSeasonPerksView(mount);
+    });
+  });
+
+  mount.querySelector('#sp-reset-btn')?.addEventListener('click', () => {
+    state.progress.seasonPerks = [];
+    scheduleSaveProgress();
+    renderSeasonPerksView(mount);
+  });
 
   mount.querySelectorAll('[data-perk-card]').forEach((card) => {
     card.addEventListener('click', () => {
       const id = card.dataset.perkCard;
-      const pk = allPerks.find((x) => x.id === id);
+      const pk = personalPerks.find((x) => x.id === id);
       if (!pk) return;
       if (chosen.has(id)) {
         chosen.delete(id);
       } else {
-        // Remove mutually exclusive perks automatically
-        for (const ex of pk.exclusiveToPerks || []) {
-          const exId = typeof ex === 'string' ? ex : ex?.id;
-          if (exId) chosen.delete(exId);
+        for (const exId of getExclIds(pk)) chosen.delete(exId);
+        // Also remove any already chosen perk that excludes the newly selected perk
+        for (const other of personalPerks) {
+          if (chosen.has(other.id) && getExclIds(other).includes(id)) {
+            chosen.delete(other.id);
+          }
         }
         chosen.add(id);
       }

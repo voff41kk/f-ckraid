@@ -32,18 +32,21 @@ public sealed class LogWatcher : IDisposable
         ["groundzero"] = "ground-zero",
         ["labyrinth"] = "the-labyrinth",
         ["terminal"] = "terminal",
-        ["icebreaker"] = "icebreaker"
+        ["icebreaker"] = "icebreaker",
+        ["endoftheline"] = "end-of-the-line",
+        ["end_of_the_line"] = "end-of-the-line",
+        ["end-of-the-line"] = "end-of-the-line"
     };
 
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(200);
 
     // EFT application.log map matching lines
     private static readonly Regex LocationRegex = new(
-        @"(?:Location|location|shortId|sceneName)""?\s*[:=]\s*""?(bigmap|factory4_day|factory4_night|Woods|Shoreline|Interchange|RezervBase|Lighthouse|TarkovStreets|laboratory|Sandbox_high|Sandbox_start|Sandbox|Labyrinth|Terminal|Icebreaker)""?",
+        @"(?:Location|location|shortId|sceneName)""?\s*[:=]\s*""?(bigmap|factory4_day|factory4_night|Woods|Shoreline|Interchange|RezervBase|Lighthouse|TarkovStreets|laboratory|Sandbox_high|Sandbox_start|Sandbox|Labyrinth|Terminal|Icebreaker|EndOfTheLine|end_of_the_line|end-of-the-line)""?",
         RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexTimeout);
 
     private static readonly Regex SceneLoadingRegex = new(
-        @"(?:Loading map|LoadScene|PrepareGame|GameStarted).*?(bigmap|factory4_day|factory4_night|Woods|Shoreline|Interchange|RezervBase|Lighthouse|TarkovStreets|laboratory|Sandbox_high|Sandbox_start|Sandbox|Labyrinth|Terminal|Icebreaker)",
+        @"(?:Loading map|LoadScene|PrepareGame|GameStarted).*?(bigmap|factory4_day|factory4_night|Woods|Shoreline|Interchange|RezervBase|Lighthouse|TarkovStreets|laboratory|Sandbox_high|Sandbox_start|Sandbox|Labyrinth|Terminal|Icebreaker|EndOfTheLine|end_of_the_line|end-of-the-line)",
         RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexTimeout);
 
     // EFT notification / quest templateId patterns (24-hex ObjectId)
@@ -401,6 +404,21 @@ public sealed class LogWatcher : IDisposable
         return Encoding.UTF8.GetString(buf, offset, totalRead - offset);
     }
 
+    private static bool IsEftRunning()
+    {
+        try
+        {
+            var procs = System.Diagnostics.Process.GetProcessesByName("EscapeFromTarkov");
+            bool any = procs.Length > 0;
+            foreach (var p in procs) p.Dispose();
+            return any;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private void RestoreInitialStateFromTail(string initialDir)
     {
         try
@@ -415,38 +433,47 @@ public sealed class LogWatcher : IDisposable
 
             if (appLog != null)
             {
-                var tail = ReadFileTail(appLog, 65536);
-                if (!string.IsNullOrEmpty(tail))
+                var logAge = DateTime.UtcNow - File.GetLastWriteTimeUtc(appLog);
+                bool eftActive = IsEftRunning() && logAge < TimeSpan.FromMinutes(90);
+                if (!eftActive)
                 {
-                    bool inRaid = false;
-                    var lastMap = "";
-                    foreach (var rawLine in tail.Split('\n'))
+                    IsInRaid = false;
+                }
+                else
+                {
+                    var tail = ReadFileTail(appLog, 65536);
+                    if (!string.IsNullOrEmpty(tail))
                     {
-                        var line = rawLine.TrimEnd('\r');
-                        if (line.Length == 0) continue;
-                        try
+                        bool inRaid = false;
+                        var lastMap = "";
+                        foreach (var rawLine in tail.Split('\n'))
                         {
-                            if (RaidEndRegex.IsMatch(line))
+                            var line = rawLine.TrimEnd('\r');
+                            if (line.Length == 0) continue;
+                            try
                             {
-                                inRaid = false;
-                                lastMap = "";
-                                continue;
+                                if (RaidEndRegex.IsMatch(line))
+                                {
+                                    inRaid = false;
+                                    lastMap = "";
+                                    continue;
+                                }
+                                if (RaidStartRegex.IsMatch(line) && !IsNonRaidSceneLine(line))
+                                {
+                                    inRaid = true;
+                                }
+                                var m = SceneLoadingRegex.Match(line);
+                                if (m.Success && !IsNonRaidSceneLine(line) && MapAliases.TryGetValue(m.Groups[1].Value, out var norm))
+                                {
+                                    lastMap = norm;
+                                }
                             }
-                            if (RaidStartRegex.IsMatch(line) && !IsNonRaidSceneLine(line))
-                            {
-                                inRaid = true;
-                            }
-                            var m = SceneLoadingRegex.Match(line);
-                            if (m.Success && !IsNonRaidSceneLine(line) && MapAliases.TryGetValue(m.Groups[1].Value, out var norm))
-                            {
-                                lastMap = norm;
-                            }
+                            catch (RegexMatchTimeoutException) { }
                         }
-                        catch (RegexMatchTimeoutException) { }
+                        IsInRaid = inRaid;
+                        if (inRaid && !string.IsNullOrEmpty(lastMap))
+                            CurrentMap = lastMap;
                     }
-                    IsInRaid = inRaid;
-                    if (inRaid && !string.IsNullOrEmpty(lastMap))
-                        CurrentMap = lastMap;
                 }
             }
         }
@@ -481,6 +508,14 @@ public sealed class LogWatcher : IDisposable
 
     private void PollLatestLogs()
     {
+        if (IsInRaid && !IsEftRunning())
+        {
+            var endedMap = CurrentMap;
+            IsInRaid = false;
+            CurrentMap = "";
+            RaidEventDetected?.Invoke(new RaidEvent(endedMap, endedMap, true, DateTime.Now));
+        }
+
         var dir = GetLatestLogDir();
         if (dir == null) return;
 
@@ -662,7 +697,7 @@ public sealed class LogWatcher : IDisposable
         => ScanPastLogsWithMode(out summary, out lastMode, maxFolders: 1, fallbackMode: fallbackMode);
 
     public List<(string taskId, string status, string mode)> ScanPastLogsWithMode(
-        out string summary, out string lastMode, int maxFolders = 60, string fallbackMode = "")
+        out string summary, out string lastMode, int maxFolders = 60, string fallbackMode = "", TimeSpan? maxAge = null)
     {
         var results = new List<(string taskId, string status, string mode)>();
         var seen = new HashSet<(string taskId, string status, string mode)>();
@@ -672,10 +707,19 @@ public sealed class LogWatcher : IDisposable
         if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
             return results;
 
+        var effectiveMaxAge = maxAge ?? (maxFolders <= 2 ? TimeSpan.FromHours(24) : (TimeSpan?)null);
+        var cutoffUtc = effectiveMaxAge.HasValue ? DateTime.UtcNow - effectiveMaxAge.Value : DateTime.MinValue;
+
         var dirs = new List<string>();
         try
         {
             dirs = Directory.GetDirectories(root, "log_*")
+                .Where(d =>
+                {
+                    if (!effectiveMaxAge.HasValue) return true;
+                    try { return Directory.GetLastWriteTimeUtc(d) >= cutoffUtc; }
+                    catch { return false; }
+                })
                 .OrderBy(GetLogDirSortKey)
                 .ThenBy(d =>
                 {
@@ -685,11 +729,26 @@ public sealed class LogWatcher : IDisposable
                 .TakeLast(maxFolders)
                 .ToList();
             if (dirs.Count == 0 && Directory.EnumerateFiles(root, "*.log").Any())
-                dirs.Add(root);
+            {
+                if (!effectiveMaxAge.HasValue)
+                    dirs.Add(root);
+                else if (Directory.EnumerateFiles(root, "*.log").Any(f =>
+                {
+                    try { return File.GetLastWriteTimeUtc(f) >= cutoffUtc; }
+                    catch { return false; }
+                }))
+                    dirs.Add(root);
+            }
         }
         catch (Exception ex)
         {
             summary = $"Ошибка чтения логов: {ex.Message}";
+            return results;
+        }
+
+        if (dirs.Count == 0)
+        {
+            summary = "Свежих сессий логов EFT за последние 24 часа не найдено";
             return results;
         }
 

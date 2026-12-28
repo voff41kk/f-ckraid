@@ -48,6 +48,8 @@ public sealed class NewsFeed
 
 public sealed class NewsService
 {
+    private const string MirrorFeedUrl = "https://raw.githubusercontent.com/voff41kk/f-ckraid/news-feed/news_feed.json";
+    private const string MirrorImagePathPrefix = "/voff41kk/f-ckraid/news-feed/img/";
     private const string TgRuUrl = "https://t.me/s/escapefromtarkovRU";
     private const string TgEnUrl = "https://t.me/s/escapefromtarkovEN";
     private const string RuWikiApi = "https://escapefromtarkov.fandom.com/ru/api.php";
@@ -55,13 +57,14 @@ public sealed class NewsService
     private const string EnWikiApi = "https://escapefromtarkov.fandom.com/api.php";
     private const string EnChangelogPage = "Changelog";
     private const string ImgUrlPrefix = "https://raidcmd-cache.local/news_img/";
-    private const int CurrentSchemaVersion = 2;
+    private const int CurrentSchemaVersion = 3;
     private const int MaxPosts = 15;
     private const int MaxImagePosts = 8;
     private const int MaxPatches = 10;
     private const int MaxBlocksPerPatch = 220;
     private const long MaxImageBytes = 4 * 1024 * 1024;
     private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan MirrorMaxAge = TimeSpan.FromHours(6);
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
@@ -129,29 +132,62 @@ public sealed class NewsService
                 return cached;
 
             var posts = new List<NewsPost>();
+            var patches = new List<PatchEntry>();
             string channel = "";
             string lastErr = "";
 
+            // 1) Primary source: GitHub CDN mirror (works in Russia without VPN)
             try
             {
-                (posts, channel) = await FetchTelegramAsync(TgRuUrl, "tg_ru", "escapefromtarkovRU").ConfigureAwait(false);
-                if (posts.Count == 0)
-                    (posts, channel) = await FetchTelegramAsync(TgEnUrl, "tg_en", "escapefromtarkovEN").ConfigureAwait(false);
+                var mirror = await TryFetchMirrorAsync().ConfigureAwait(false);
+                if (mirror != null)
+                {
+                    if (!string.IsNullOrWhiteSpace(mirror.Channel))
+                        channel = mirror.Channel;
+                    if (mirror.Posts.Count > 0)
+                    {
+                        posts = mirror.Posts;
+                        await LocalizePostImagesAsync(posts).ConfigureAwait(false);
+                    }
+                    if (mirror.Patches.Count > 0)
+                        patches = mirror.Patches;
+                }
             }
             catch (Exception ex)
             {
                 lastErr = ex.Message;
             }
 
-            var patches = new List<PatchEntry>();
-            try
+            // 2) Fallback: direct Telegram fetch if mirror had no posts
+            if (posts.Count == 0)
             {
-                patches = await FetchChangelogAsync().ConfigureAwait(false);
+                try
+                {
+                    (posts, channel) = await FetchTelegramAsync(TgRuUrl, "tg_ru", "escapefromtarkovRU").ConfigureAwait(false);
+                    if (posts.Count == 0)
+                        (posts, channel) = await FetchTelegramAsync(TgEnUrl, "tg_en", "escapefromtarkovEN").ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    lastErr = ex.Message;
+                }
             }
-            catch (Exception ex)
+
+            // 3) Fallback: direct EFT Wiki changelog if mirror had no patches
+            if (patches.Count == 0)
             {
-                if (string.IsNullOrEmpty(lastErr)) lastErr = ex.Message;
+                try
+                {
+                    patches = await FetchChangelogAsync().ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    if (string.IsNullOrEmpty(lastErr)) lastErr = ex.Message;
+                }
             }
+
+            if (posts.Count > 0)
+                posts = SortPostsNewestFirst(posts);
 
             if (posts.Count == 0 && patches.Count == 0 && cached != null)
             {
@@ -281,7 +317,7 @@ public sealed class NewsService
             var idx = i;
             var (post, imgRaw) = rawItems[idx];
             if (string.IsNullOrWhiteSpace(imgRaw)) continue;
-            if (!IsAllowedTelegramImageUrl(imgRaw, out var uri)) continue;
+            if (!IsAllowedImageUrl(imgRaw, out var uri)) continue;
 
             dlTasks.Add(Task.Run(async () =>
             {
@@ -301,12 +337,91 @@ public sealed class NewsService
         return (rawItems.Select(x => x.Post).ToList(), channelName);
     }
 
-    private static bool IsAllowedTelegramImageUrl(string raw, out Uri uri)
+    private async Task<NewsFeed?> TryFetchMirrorAsync()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var url = $"{MirrorFeedUrl}?t={DateTimeOffset.UtcNow.ToUnixTimeSeconds()}";
+        using var resp = await Http.GetAsync(url, cts.Token).ConfigureAwait(false);
+        if (!resp.IsSuccessStatusCode) return null;
+        var raw = await resp.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+
+        var feed = JsonSerializer.Deserialize<NewsFeed>(raw, JsonOpts);
+        if (feed == null) return null;
+        feed.Posts ??= new();
+        feed.Patches ??= new();
+
+        if (!DateTime.TryParse(feed.FetchedUtc, null, System.Globalization.DateTimeStyles.RoundtripKind, out var dt))
+            return null;
+        if (DateTime.UtcNow - dt.ToUniversalTime() > MirrorMaxAge)
+            return null;
+
+        return feed;
+    }
+
+    private async Task LocalizePostImagesAsync(List<NewsPost> posts)
+    {
+        using var imgGate = new SemaphoreSlim(3);
+        var dlTasks = new List<Task>();
+        for (int i = 0; i < posts.Count; i++)
+        {
+            var post = posts[i];
+            if (string.IsNullOrWhiteSpace(post.ImageUrl)) continue;
+            if (post.ImageUrl.StartsWith(ImgUrlPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+            if (i >= MaxImagePosts || !IsAllowedImageUrl(post.ImageUrl, out var uri))
+            {
+                post.ImageUrl = "";
+                continue;
+            }
+
+            dlTasks.Add(Task.Run(async () =>
+            {
+                await imgGate.WaitAsync().ConfigureAwait(false);
+                try
+                {
+                    var localUrl = await DownloadImageAsync(post.Id, uri).ConfigureAwait(false);
+                    post.ImageUrl = localUrl;
+                }
+                catch
+                {
+                    post.ImageUrl = "";
+                }
+                finally { imgGate.Release(); }
+            }));
+        }
+        if (dlTasks.Count > 0)
+            await Task.WhenAll(dlTasks).ConfigureAwait(false);
+    }
+
+    private static List<NewsPost> SortPostsNewestFirst(List<NewsPost> posts)
+    {
+        return posts
+            .OrderByDescending(p =>
+                DateTime.TryParse(p.PublishedUtc, null, System.Globalization.DateTimeStyles.RoundtripKind, out var dt)
+                    ? dt.ToUniversalTime()
+                    : DateTime.MinValue)
+            .ThenByDescending(p =>
+            {
+                var idx = p.Id.LastIndexOf('_');
+                return idx >= 0 && long.TryParse(p.Id[(idx + 1)..], out var num) ? num : 0L;
+            })
+            .Take(MaxPosts)
+            .ToList();
+    }
+
+    private static bool IsAllowedImageUrl(string raw, out Uri uri)
     {
         uri = null!;
         if (!Uri.TryCreate(raw.Trim(), UriKind.Absolute, out var u)) return false;
         if (u.Scheme != Uri.UriSchemeHttps) return false;
         var host = u.Host;
+        if (host.Equals("raw.githubusercontent.com", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!u.AbsolutePath.StartsWith(MirrorImagePathPrefix, StringComparison.OrdinalIgnoreCase))
+                return false;
+            uri = u;
+            return true;
+        }
         if (!host.EndsWith(".telesco.pe", StringComparison.OrdinalIgnoreCase) &&
             !host.EndsWith(".telegram.org", StringComparison.OrdinalIgnoreCase) &&
             !host.EndsWith(".cdn-telegram.org", StringComparison.OrdinalIgnoreCase))

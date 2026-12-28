@@ -1,4 +1,4 @@
-// Shared reactive state & host bridge (WebView2 <-> C# WPF) — F*CK RAID v0.9.1
+// Shared reactive state & host bridge (WebView2 <-> C# WPF) — F*CK RAID v0.10.0
 
 export const isOverlayMode = new URLSearchParams(location.search).get('mode') === 'overlay';
 export const CACHE_BASE = 'https://raidcmd-cache.local';
@@ -33,7 +33,7 @@ export const DEFAULT_LOOT_FILTER = {
 
 export const state = {
   view: 'overview',
-  appVersion: '0.9.1',
+  appVersion: '0.10.0',
   settings: {
     gameMode: 'regular',
     uiLayout: 'ios',
@@ -144,6 +144,7 @@ export const state = {
   crafts: [],
   extras: { achievements: [], prestige: [] },
   season: null,
+  untarSeasonMeta: null,
   priceHistoryCache: {}, // itemId -> { ok, points, error, ts }
   updateInfo: null,
   updateProgress: null,
@@ -740,6 +741,58 @@ export async function loadModeCache(mode) {
         }
       : { achievements: [], prestige: [] };
     state.season = season && typeof season === 'object' && season.id ? season : null;
+    state.untarSeasonMeta = null;
+
+    if (mode === 'pvp-season') {
+      const supp = await fetchJsonSafe('./data/untar-season.json', null);
+      if (supp && typeof supp === 'object') {
+        state.untarSeasonMeta = supp.meta || null;
+        if (Array.isArray(supp.quests)) {
+          const normTitle = (s) => String(s || '').toLowerCase().replace(/[^a-zа-яё0-9]+/gi, ' ').trim();
+          const existingNames = new Set();
+          const existingWikis = new Set();
+          for (const t of Object.values(state.tasksById)) {
+            if (!t) continue;
+            if (t.name) existingNames.add(normTitle(t.name));
+            if (t.enName) existingNames.add(normTitle(t.enName));
+            if (t.wiki) existingWikis.add(String(t.wiki).toLowerCase().replace(/\/+$/, ''));
+          }
+          for (const q of supp.quests) {
+            if (!q || !q.id) continue;
+            const ruK = normTitle(q.name);
+            const enK = normTitle(q.enName);
+            const wk = String(q.wiki || '').toLowerCase().replace(/\/+$/, '');
+            if ((ruK && existingNames.has(ruK)) || (enK && existingNames.has(enK)) || (wk && existingWikis.has(wk))) {
+              continue;
+            }
+            const mapId = q.mapNorm ? (state.mapsByNorm[q.mapNorm]?.id || '') : '';
+            const mapIds = Array.isArray(q.mapsNorm)
+              ? q.mapsNorm.map((mn) => state.mapsByNorm[mn]?.id).filter(Boolean)
+              : (mapId ? [mapId] : []);
+            state.tasksById[q.id] = {
+              id: q.id,
+              name: q.name,
+              enName: q.enName || '',
+              trader: q.trader || '5935c25fb3acc3127c3d8cd9',
+              minLvl: Number(q.minLvl || 1),
+              kappa: !!q.kappa,
+              lk: !!q.lk,
+              isSeasonQuest: true,
+              faction: q.faction || 'Any',
+              map: mapId,
+              maps: mapIds,
+              reqs: Array.isArray(q.reqs) ? q.reqs : [],
+              wiki: q.wiki || '',
+              xp: Number(q.xp || 0),
+              objs: Array.isArray(q.objs) ? q.objs : [],
+              rew: Array.isArray(q.rew) ? q.rew : [],
+              repRew: Array.isArray(q.repRew) ? q.repRew : [],
+            };
+          }
+        }
+      }
+    }
+
     state.priceHistoryCache = {};
     state.dataLoaded = true;
     return true;

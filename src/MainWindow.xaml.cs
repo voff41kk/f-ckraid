@@ -692,8 +692,6 @@ public partial class MainWindow : Window
                             : "Поиск папок Escape from Tarkov завершён",
                         kind = "ok"
                     });
-                    if (switched && !string.IsNullOrWhiteSpace(_settings.Current.LogsPath))
-                        _ = RunLogScanAsync(80, switchedLogsPath: _settings.Current.LogsPath);
                     break;
                 }
 
@@ -709,13 +707,13 @@ public partial class MainWindow : Window
                     _logWatcher.Start(path, ResolveLogsRoot);
                     SendToMain(new { type = "settingsUpdated", data = _settings.Current });
                     SendToMain(new { type = "watchersState", data = GetWatchersState() });
-                    await RunLogScanAsync(80, switchedLogsPath: path);
+                    await RunLogScanAsync(2, switchedLogsPath: path);
                     break;
                 }
 
                 case "scanPastLogs":
                 {
-                    await RunLogScanAsync(80);
+                    await RunLogScanAsync(2);
                     break;
                 }
 
@@ -1366,16 +1364,9 @@ public partial class MainWindow : Window
             SendToMain(new { type = "statusToast", text = notice, kind = "ok" });
         }
 
-        if (!_startupLogScanDone && _settings.Current.AutoSyncQuestsFromLogs &&
-            !string.IsNullOrWhiteSpace(_settings.Current.LogsPath) && Directory.Exists(_settings.Current.LogsPath))
-        {
-            _startupLogScanDone = true;
-            var curProg = _progress.GetMode(_settings.Current.GameMode);
-            bool noQuestsYet = curProg.ActiveTasks.Count == 0 && curProg.CompletedTasks.Count == 0 && curProg.FailedTasks.Count == 0;
-            bool deepScan = _settings.LogsPathSwitchedOnStart || noQuestsYet;
-            var switchedPath = _settings.LogsPathSwitchedOnStart ? (_settings.LogsSwitchedTo ?? "") : "";
-            _ = RunLogScanAsync(deepScan ? 80 : 1, switchedLogsPath: switchedPath);
-        }
+        // Не импортируем старые логи при старте: у нового игрока должно быть 0 квестов,
+        // пока он сам не запустит EFT или не проверит свежие логи вручную.
+        _startupLogScanDone = true;
 
         _ = Task.Run(async () =>
         {
@@ -1505,7 +1496,7 @@ public partial class MainWindow : Window
         int completedCount = events.Count(ev => ev.status == "complete");
         int failedCount = events.Count(ev => ev.status == "failed");
         string hint = events.Count == 0
-            ? "В просканированных логах нет событий квестов. EFT 1.3.5.1 пишет в push-notifications только новые принятые/выполненные задания в реальном времени и не сохраняет в .log уровень ЧВК или ранее взятые квесты."
+            ? "В свежих логах (за последние 24 ч) нет событий квестов. EFT 1.4.0.0 пишет в push-notifications только новые принятые/выполненные задания в реальном времени и не сохраняет в .log уровень ЧВК или ранее взятые квесты."
             : "";
 
         var activeSnap = _progress.GetMode(currentMode);

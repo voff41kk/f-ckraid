@@ -1,0 +1,53 @@
+name: Update EFT News Feed Mirror
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: news-feed-mirror
+  cancel-in-progress: false
+
+jobs:
+  update-feed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Fetch official EFT news & patches
+        run: |
+          rm -rf /tmp/news-feed
+          python3 .github/scripts/fetch_news_feed.py --out /tmp/news-feed
+          python3 - <<'PY'
+          import json, sys
+          with open("/tmp/news-feed/news_feed.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+          posts = data.get("posts", [])
+          patches = data.get("patches", [])
+          assert len(posts) > 0 or len(patches) > 0, "Empty feed"
+          print(f"Validated news_feed.json: schema={data.get('schemaVersion')}, posts={len(posts)}, patches={len(patches)}")
+          PY
+
+      - name: Publish orphan branch news-feed
+        run: |
+          cd /tmp/news-feed
+          git init -b news-feed
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Update EFT news feed ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
+          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          git push --force origin news-feed
