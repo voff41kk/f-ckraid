@@ -35,7 +35,6 @@ public sealed class LogWatcher : IDisposable
         ["icebreaker"] = "icebreaker",
         ["endoftheline"] = "end-of-the-line",
         ["end_of_line"] = "end-of-the-line",
-        ["end_of_the_line"] = "end-of-the-line",
         ["end-of-the-line"] = "end-of-the-line"
     };
 
@@ -43,11 +42,11 @@ public sealed class LogWatcher : IDisposable
 
     // EFT application.log map matching lines
     private static readonly Regex LocationRegex = new(
-        @"(?:Location|location|shortId|sceneName)""?\s*[:=]\s*""?(bigmap|factory4_day|factory4_night|Woods|Shoreline|Interchange|RezervBase|Lighthouse|TarkovStreets|laboratory|Sandbox_high|Sandbox_start|Sandbox|Labyrinth|Terminal|Icebreaker|EndOfTheLine|end_of_line|end_of_the_line|end-of-the-line)""?",
+        @"(?:Location|location|shortId|sceneName)""?\s*[:=]\s*""?(bigmap|factory4_day|factory4_night|Woods|Shoreline|Interchange|RezervBase|Lighthouse|TarkovStreets|laboratory|Sandbox_high|Sandbox_start|Sandbox|Labyrinth|Terminal|Icebreaker|EndOfTheLine|end_of_line|end-of-the-line)""?",
         RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexTimeout);
 
     private static readonly Regex SceneLoadingRegex = new(
-        @"(?:Loading map|LoadScene|PrepareGame|GameStarted).*?(bigmap|factory4_day|factory4_night|Woods|Shoreline|Interchange|RezervBase|Lighthouse|TarkovStreets|laboratory|Sandbox_high|Sandbox_start|Sandbox|Labyrinth|Terminal|Icebreaker|EndOfTheLine|end_of_line|end_of_the_line|end-of-the-line)",
+        @"(?:Loading map|LoadScene|PrepareGame|GameStarted).*?(bigmap|factory4_day|factory4_night|Woods|Shoreline|Interchange|RezervBase|Lighthouse|TarkovStreets|laboratory|Sandbox_high|Sandbox_start|Sandbox|Labyrinth|Terminal|Icebreaker|EndOfTheLine|end_of_line|end-of-the-line)",
         RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexTimeout);
 
     // EFT notification / quest templateId patterns (24-hex ObjectId)
@@ -180,20 +179,7 @@ public sealed class LogWatcher : IDisposable
                 if (initialDir != null)
                 {
                     _activeLogDir = initialDir;
-                    try
-                    {
-                        foreach (var f in Directory.EnumerateFiles(initialDir, "*.log"))
-                        {
-                            try
-                            {
-                                var len = new FileInfo(f).Length;
-                                lock (_offsetLock) { _fileOffsets[f] = len; }
-                            }
-                            catch { }
-                        }
-                    }
-                    catch { }
-
+                    SeedOffsetsToEnd(initialDir);
                     RestoreInitialStateFromTail(initialDir);
                 }
             }
@@ -507,6 +493,23 @@ public sealed class LogWatcher : IDisposable
         }
     }
 
+    private void SeedOffsetsToEnd(string dir)
+    {
+        try
+        {
+            foreach (var f in Directory.EnumerateFiles(dir, "*.log"))
+            {
+                try
+                {
+                    var len = new FileInfo(f).Length;
+                    lock (_offsetLock) { _fileOffsets[f] = len; }
+                }
+                catch { }
+            }
+        }
+        catch { }
+    }
+
     private void PollLatestLogs()
     {
         if (IsInRaid && !IsEftRunning())
@@ -523,7 +526,10 @@ public sealed class LogWatcher : IDisposable
         if (string.IsNullOrEmpty(_activeLogDir))
         {
             _activeLogDir = dir;
+            SeedOffsetsToEnd(dir);
+            RestoreInitialStateFromTail(dir);
             SessionChanged?.Invoke(dir);
+            return;
         }
         else if (!SettingsService.PathsEqual(_activeLogDir, dir))
         {
@@ -538,6 +544,8 @@ public sealed class LogWatcher : IDisposable
                 _fileCarryOver.Clear();
                 _seenLiveEvents.Clear();
             }
+            if (!IsEftRunning())
+                SeedOffsetsToEnd(dir);
             if (wasInRaid)
                 RaidEventDetected?.Invoke(new RaidEvent(endedMap, endedMap, true, DateTime.Now));
             SessionChanged?.Invoke(dir);
@@ -856,7 +864,7 @@ public sealed class LogWatcher : IDisposable
         var evMode = string.IsNullOrEmpty(CurrentMode) ? "" : CurrentMode;
         foreach (var ev in ExtractQuestEvents(chunk))
         {
-            if (live)
+            if (live && IsEftRunning())
             {
                 bool isNew;
                 lock (_offsetLock)

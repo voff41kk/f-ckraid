@@ -118,6 +118,48 @@ function collectTopSaveItems(limit = 5) {
   return rows.sort((a, b) => (b.fir ? 1 : 0) - (a.fir ? 1 : 0) || b.count - a.count).slice(0, limit);
 }
 
+function buildLegacyLogImportBannerHtml() {
+  const act = state.progress.activeTasks?.length || 0;
+  const done = state.progress.completedTasks?.length || 0;
+  if (act === 0 && done === 0) return '';
+  const info = String(state.progress.lastSyncLogInfo || '');
+  if (!/просканирован|пап|сесс|лог/i.test(info)) return '';
+  return `
+    <div class="card legacy-log-banner" style="margin-bottom:12px;border-color:rgba(245,158,11,0.4);background:rgba(245,158,11,0.08);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+      <div style="flex:1;min-width:240px">
+        <div style="font-weight:600;font-size:13px;color:var(--amber)">Обнаружены квесты, подтянутые из прошлых логов EFT (${act} акт. · ${done} сд.)</div>
+        <div style="font-size:12px;color:var(--text-muted);margin-top:2px">Если вы ещё не заходили в игру (или начался новый вайп/сезон), очистите список в 1 клик.</div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn sm primary" data-legacy-clear="1">Очистить квесты (сделать 0)</button>
+        <button type="button" class="btn sm ghost" data-legacy-keep="1">Оставить как есть</button>
+      </div>
+    </div>`;
+}
+
+function bindLegacyLogImportBanner(container, rerender) {
+  container.querySelectorAll('[data-legacy-clear]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.progress.activeTasks = [];
+      state.progress.completedTasks = [];
+      state.progress.failedTasks = [];
+      state.progress.deferredTasks = [];
+      state.progress.lastSyncLogInfo = '';
+      scheduleSaveProgress();
+      window.dispatchEvent(new CustomEvent('raidcmd:badges'));
+      toast('Список квестов очищен', 'ok', 2800);
+      rerender();
+    });
+  });
+  container.querySelectorAll('[data-legacy-keep]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.progress.lastSyncLogInfo = '';
+      scheduleSaveProgress();
+      rerender();
+    });
+  });
+}
+
 export function renderOverview(container, navTo) {
   container.classList.remove('map-mode');
   const maps = getPlayableMaps();
@@ -173,6 +215,7 @@ export function renderOverview(container, navTo) {
       </div>
 
       <div id="news-ticker-mount">${buildNewsTickerHtml()}</div>
+      ${buildLegacyLogImportBannerHtml()}
       ${buildExpiringInsuranceStripHtml()}
       <div id="ss-preview-mount">${buildScreenSyncPreviewHtml()}</div>
       ${buildOtherModeHintHtml()}
@@ -353,6 +396,7 @@ export function renderOverview(container, navTo) {
   bindScreenSyncPreview(container, () => renderOverview(container, navTo));
   bindOtherModeHint(container);
   bindNewsTickerEvents(container);
+  bindLegacyLogImportBanner(container, () => renderOverview(container, navTo));
 
   document.getElementById('ov-open-news')?.addEventListener('click', () => openNewsModal('tg'));
   document.getElementById('ov-open-journal')?.addEventListener('click', () => navTo('journal'));
@@ -965,11 +1009,13 @@ export function renderQuests(container, navTo) {
         </div>
       </div>
       <div id="ss-preview-mount">${buildScreenSyncPreviewHtml()}</div>
+      ${buildLegacyLogImportBannerHtml()}
       <div id="q-sub-body"></div>
     </div>
   `;
 
   bindScreenSyncPill(container, navTo);
+  bindLegacyLogImportBanner(container, () => renderQuests(container, navTo));
   bindScreenSyncPreview(container, () => renderQuests(container, navTo));
   container.querySelectorAll('#q-sub-tabs button').forEach((btn) => {
     btn.addEventListener('click', () => {

@@ -45,7 +45,6 @@ public partial class MainWindow : Window
     private bool _overlayDismissedInRaid;
     private bool _webReady;
     private int _isSyncingFlag;
-    private bool _startupLogScanDone;
     private UpdateCheckResult? _lastUpdateInfo;
 
     public MainWindow()
@@ -1366,7 +1365,6 @@ public partial class MainWindow : Window
 
         // Не импортируем старые логи при старте: у нового игрока должно быть 0 квестов,
         // пока он сам не запустит EFT или не проверит свежие логи вручную.
-        _startupLogScanDone = true;
 
         _ = Task.Run(async () =>
         {
