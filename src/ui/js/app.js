@@ -172,7 +172,7 @@ function buildClassicNavSub() {
   host.dataset.built = '1';
 
   const badgeHtmlFor = (view) => {
-    if (view === 'maps') return `<span class="classic-sub-badge" id="classic-maps-badge">13</span>`;
+    if (view === 'maps') return `<span class="classic-sub-badge" id="classic-maps-badge">14</span>`;
     if (view === 'quests') return `<span class="classic-sub-badge accent is-zero" id="classic-quests-badge">0</span>`;
     if (view === 'squad') return `<span class="classic-sub-badge is-off" id="classic-squad-badge">OFF</span>`;
     return '';

@@ -34,6 +34,7 @@ public sealed class LogWatcher : IDisposable
         ["terminal"] = "terminal",
         ["icebreaker"] = "icebreaker",
         ["endoftheline"] = "end-of-the-line",
+        ["end_of_line"] = "end-of-the-line",
         ["end_of_the_line"] = "end-of-the-line",
         ["end-of-the-line"] = "end-of-the-line"
     };
@@ -42,11 +43,11 @@ public sealed class LogWatcher : IDisposable
 
     // EFT application.log map matching lines
     private static readonly Regex LocationRegex = new(
-        @"(?:Location|location|shortId|sceneName)""?\s*[:=]\s*""?(bigmap|factory4_day|factory4_night|Woods|Shoreline|Interchange|RezervBase|Lighthouse|TarkovStreets|laboratory|Sandbox_high|Sandbox_start|Sandbox|Labyrinth|Terminal|Icebreaker|EndOfTheLine|end_of_the_line|end-of-the-line)""?",
+        @"(?:Location|location|shortId|sceneName)""?\s*[:=]\s*""?(bigmap|factory4_day|factory4_night|Woods|Shoreline|Interchange|RezervBase|Lighthouse|TarkovStreets|laboratory|Sandbox_high|Sandbox_start|Sandbox|Labyrinth|Terminal|Icebreaker|EndOfTheLine|end_of_line|end_of_the_line|end-of-the-line)""?",
         RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexTimeout);
 
     private static readonly Regex SceneLoadingRegex = new(
-        @"(?:Loading map|LoadScene|PrepareGame|GameStarted).*?(bigmap|factory4_day|factory4_night|Woods|Shoreline|Interchange|RezervBase|Lighthouse|TarkovStreets|laboratory|Sandbox_high|Sandbox_start|Sandbox|Labyrinth|Terminal|Icebreaker|EndOfTheLine|end_of_the_line|end-of-the-line)",
+        @"(?:Loading map|LoadScene|PrepareGame|GameStarted).*?(bigmap|factory4_day|factory4_night|Woods|Shoreline|Interchange|RezervBase|Lighthouse|TarkovStreets|laboratory|Sandbox_high|Sandbox_start|Sandbox|Labyrinth|Terminal|Icebreaker|EndOfTheLine|end_of_line|end_of_the_line|end-of-the-line)",
         RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexTimeout);
 
     // EFT notification / quest templateId patterns (24-hex ObjectId)

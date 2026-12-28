@@ -2954,6 +2954,55 @@
         ]
     },
     {
+        "normalizedName": "end-of-the-line",
+        "primaryPath": "/map/end-of-the-line",
+        "maps": [
+            {
+                "key": "end-of-the-line",
+                "projection": "interactive",
+                "minZoom": 0,
+                "maxZoom": 4,
+                "transform": [0.673684, 94.315789, 0.673684, 168.421053],
+                "coordinateRotation": 180,
+                "bounds": [
+                    [120, -130],
+                    [-220, 250]
+                ],
+                "svgBounds": [
+                    [120, -130],
+                    [-220, 250]
+                ],
+                "svgPath": "./assets/maps/end-of-the-line.svg",
+                "svgLayer": "Ground_Level",
+                "layerLabel": "Бункер (нижний)",
+                "heightRange": [-40, 0],
+                "layers": [
+                    {
+                        "name": "Тех. уровень",
+                        "svgLayer": "First_Floor",
+                        "show": false,
+                        "extents": [
+                            {
+                                "height": [0, 16]
+                            }
+                        ]
+                    },
+                    {
+                        "name": "Поверхность",
+                        "svgLayer": "Second_Floor",
+                        "show": false,
+                        "extents": [
+                            {
+                                "height": [16, 60]
+                            }
+                        ]
+                    }
+                ],
+                "author": "F*CK RAID (по координатам EFT 1.4.0.0)"
+            }
+        ]
+    },
+    {
         "id": -1,
         "name": "Transits",
         "normalizedName": "transits",
