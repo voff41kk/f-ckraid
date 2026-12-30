@@ -63,6 +63,34 @@ public partial class App : System.Windows.Application
         main.Show();
     }
 
+    public void ReleaseSingleInstanceMutex()
+    {
+        if (_singleInstanceMutex != null && _ownsMutex)
+        {
+            try { _singleInstanceMutex.ReleaseMutex(); } catch { }
+            _ownsMutex = false;
+        }
+    }
+
+    public bool TryReacquireSingleInstanceMutex()
+    {
+        if (_singleInstanceMutex == null) return false;
+        if (_ownsMutex) return true;
+        try
+        {
+            _ownsMutex = _singleInstanceMutex.WaitOne(1000, exitContext: false);
+        }
+        catch (AbandonedMutexException)
+        {
+            _ownsMutex = true;
+        }
+        catch
+        {
+            _ownsMutex = false;
+        }
+        return _ownsMutex;
+    }
+
     protected override void OnExit(ExitEventArgs e)
     {
         if (_singleInstanceMutex != null)

@@ -118,6 +118,25 @@ function collectTopSaveItems(limit = 5) {
   return rows.sort((a, b) => (b.fir ? 1 : 0) - (a.fir ? 1 : 0) || b.count - a.count).slice(0, limit);
 }
 
+function buildElevationWarningBannerHtml() {
+  const el = state.elevation;
+  if (!el || !el.eftNeedsAdmin || el.isAdmin) return '';
+  return `
+    <div class="card elevation-warning-banner" style="margin-bottom:12px;border-color:rgba(245,158,11,0.45);background:rgba(245,158,11,0.1);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+      <div style="flex:1;min-width:240px">
+        <div style="font-weight:600;font-size:13px;color:var(--amber)">EFT / BSG Launcher запускается от администратора — Windows блокирует F6–F10 поверх игры</div>
+        <div style="font-size:12px;color:var(--text-muted);margin-top:2px">Нажмите кнопку справа, чтобы перезапустить F*CK RAID с правами администратора, либо снимите галочку «Запускать от имени администратора» в свойствах BsgLauncher.exe.</div>
+      </div>
+      <button type="button" class="btn sm primary" data-relaunch-admin="1">Перезапустить от администратора</button>
+    </div>`;
+}
+
+function bindElevationWarningBanner(container) {
+  container.querySelectorAll('[data-relaunch-admin]').forEach((btn) => {
+    btn.addEventListener('click', () => postHost('relaunchAsAdmin'));
+  });
+}
+
 function buildLegacyLogImportBannerHtml() {
   const act = state.progress.activeTasks?.length || 0;
   const done = state.progress.completedTasks?.length || 0;
@@ -215,6 +234,7 @@ export function renderOverview(container, navTo) {
       </div>
 
       <div id="news-ticker-mount">${buildNewsTickerHtml()}</div>
+      ${buildElevationWarningBannerHtml()}
       ${buildLegacyLogImportBannerHtml()}
       ${buildExpiringInsuranceStripHtml()}
       <div id="ss-preview-mount">${buildScreenSyncPreviewHtml()}</div>
@@ -396,6 +416,7 @@ export function renderOverview(container, navTo) {
   bindScreenSyncPreview(container, () => renderOverview(container, navTo));
   bindOtherModeHint(container);
   bindNewsTickerEvents(container);
+  bindElevationWarningBanner(container);
   bindLegacyLogImportBanner(container, () => renderOverview(container, navTo));
 
   document.getElementById('ov-open-news')?.addEventListener('click', () => openNewsModal('tg'));
@@ -3437,6 +3458,11 @@ export function renderSettings(container) {
         <section class="ios-group">
           <div class="ios-group-title">Клавиши и мини-карта</div>
           <div class="ios-group-card">
+            ${buildElevationWarningBannerHtml()}
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+              <span class="tag ${state.elevation?.isAdmin ? 'done' : ''}" id="st-elevation-badge">${state.elevation?.isAdmin ? 'Права: Администратор ✓' : 'Права: Обычные'}</span>
+              ${state.elevation?.isAdmin ? '' : `<button type="button" class="btn sm" data-relaunch-admin="1">Запустить от админа</button>`}
+            </div>
             <div class="hk-presets-row" id="st-hk-presets">
               <span class="hk-presets-label">Пресет клавиш:</span>
               ${HOTKEY_PRESETS.map((pr) => `<button type="button" class="hk-preset-btn ${activeHkPreset === pr.id ? 'active' : ''}" data-hk-preset="${escapeHtml(pr.id)}">${escapeHtml(pr.label)}</button>`).join('')}
@@ -3595,6 +3621,7 @@ export function renderSettings(container) {
     });
   });
 
+  bindElevationWarningBanner(container);
   container.querySelectorAll('.hk-preset-btn[data-hk-preset]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const pr = HOTKEY_PRESETS.find((x) => x.id === btn.dataset.hkPreset);

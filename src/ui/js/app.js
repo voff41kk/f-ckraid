@@ -931,6 +931,9 @@ async function handleHostMessage(msg) {
       if (msg.hotkeyStatuses !== undefined) {
         state.hotkeyStatuses = msg.hotkeyStatuses;
       }
+      if (msg.elevation && typeof msg.elevation === 'object') {
+        state.elevation = { isAdmin: !!msg.elevation.isAdmin, eftNeedsAdmin: !!msg.elevation.eftNeedsAdmin };
+      }
       if (msg.screenSync) mergeScreenSyncState(msg.screenSync);
       else if (!isOverlayMode) postHost('getScreenSyncState', {});
       state.progress = normalizeProgress(msg.progress);
@@ -974,7 +977,10 @@ async function handleHostMessage(msg) {
         state.hotkeyStatuses = arr;
       }
       if (!isOverlayMode && state.view === 'settings') {
-        updateHotkeyStatusesInPlace();
+        if (msg.elevation && typeof msg.elevation === 'object') {
+        state.elevation = { isAdmin: !!msg.elevation.isAdmin, eftNeedsAdmin: !!msg.elevation.eftNeedsAdmin };
+      }
+      updateHotkeyStatusesInPlace();
       }
       break;
     }
@@ -1359,7 +1365,10 @@ async function handleHostMessage(msg) {
         const interacting = ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT');
         if (interacting || layoutChanged) {
           updateScreenSyncSettingsInPlace();
-          updateHotkeyStatusesInPlace();
+          if (msg.elevation && typeof msg.elevation === 'object') {
+        state.elevation = { isAdmin: !!msg.elevation.isAdmin, eftNeedsAdmin: !!msg.elevation.eftNeedsAdmin };
+      }
+      updateHotkeyStatusesInPlace();
         } else {
           renderSettings(document.getElementById('view-container'));
         }

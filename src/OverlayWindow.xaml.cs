@@ -16,7 +16,9 @@ public partial class OverlayWindow : Window
 {
     private const int GWL_EXSTYLE = -20;
     private const int WS_EX_TRANSPARENT = 0x20;
+    private const int WS_EX_TOOLWINDOW = 0x00000080;
     private const int WS_EX_LAYERED = 0x80000;
+    private const int WS_EX_NOACTIVATE = 0x08000000;
     private static readonly IntPtr HWND_TOPMOST = new(-1);
     private const uint SWP_NOSIZE = 0x0001;
     private const uint SWP_NOMOVE = 0x0002;
@@ -81,6 +83,7 @@ public partial class OverlayWindow : Window
         _clickThrough = _settings.Current.OverlayClickThrough;
 
         ApplyThemeChrome(_settings.Current.Theme, _settings.Current.CustomBgColor);
+        SourceInitialized += (_, _) => ApplyNoActivateStyle();
 
         Loaded += async (_, _) =>
         {
@@ -427,13 +430,28 @@ public partial class OverlayWindow : Window
         _pendingMessages.Enqueue(json);
     }
 
+    private void ApplyNoActivateStyle()
+    {
+        try
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero) return;
+            var ex = GetWindowLong(hwnd, GWL_EXSTYLE);
+            SetWindowLong(hwnd, GWL_EXSTYLE, ex | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_LAYERED);
+        }
+        catch { }
+    }
+
     public void BringToTopNoActivate()
     {
         try
         {
+            Topmost = false;
+            Topmost = true;
             var hwnd = new WindowInteropHelper(this).EnsureHandle();
             if (hwnd != IntPtr.Zero)
             {
+                ApplyNoActivateStyle();
                 SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
             }
         }
@@ -455,10 +473,11 @@ public partial class OverlayWindow : Window
         _clickThrough = enable;
         var hwnd = new WindowInteropHelper(this).EnsureHandle();
         var ex = GetWindowLong(hwnd, GWL_EXSTYLE);
+        var baseFlags = ex | WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
         if (enable)
-            SetWindowLong(hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED | WS_EX_TRANSPARENT);
+            SetWindowLong(hwnd, GWL_EXSTYLE, baseFlags | WS_EX_TRANSPARENT);
         else
-            SetWindowLong(hwnd, GWL_EXSTYLE, (ex | WS_EX_LAYERED) & ~WS_EX_TRANSPARENT);
+            SetWindowLong(hwnd, GWL_EXSTYLE, baseFlags & ~WS_EX_TRANSPARENT);
 
         var hk = _settings.Current.Hotkeys.Normalized();
         var ovKey = hk.Overlay;

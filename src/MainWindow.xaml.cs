@@ -450,8 +450,62 @@ public partial class MainWindow : Window
                     break;
 
                 case "getHotkeyStatus":
-                    SendToMain(new { type = "hotkeyStatus", statuses = _hotkeys.LastStatuses });
+                    SendToMain(new
+                    {
+                        type = "hotkeyStatus",
+                        statuses = _hotkeys.LastStatuses,
+                        elevation = new
+                        {
+                            isAdmin = HotkeyService.IsRunningAsAdmin(),
+                            eftNeedsAdmin = HotkeyService.IsEftConfiguredAsAdmin()
+                        }
+                    });
                     break;
+
+                case "relaunchAsAdmin":
+                {
+                    var exePath = Environment.ProcessPath;
+                    if (string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath))
+                    {
+                        SendToMain(new { type = "statusToast", text = "Не удалось определить путь к FuckRaid.exe", kind = "warn" });
+                        break;
+                    }
+                    var app = System.Windows.Application.Current as App;
+                    app?.ReleaseSingleInstanceMutex();
+                    try
+                    {
+                        var started = Process.Start(new ProcessStartInfo
+                        {
+                            FileName = exePath,
+                            UseShellExecute = true,
+                            Verb = "runas"
+                        });
+                        if (started != null)
+                        {
+                            PostToMainDispatcher(() =>
+                            {
+                                Close();
+                                System.Windows.Application.Current.Shutdown();
+                            });
+                        }
+                        else
+                        {
+                            app?.TryReacquireSingleInstanceMutex();
+                            SendToMain(new { type = "statusToast", text = "Не удалось перезапустить от администратора", kind = "warn" });
+                        }
+                    }
+                    catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
+                    {
+                        app?.TryReacquireSingleInstanceMutex();
+                        SendToMain(new { type = "statusToast", text = "Перезапуск от администратора отменён", kind = "info" });
+                    }
+                    catch (Exception ex)
+                    {
+                        app?.TryReacquireSingleInstanceMutex();
+                        SendToMain(new { type = "statusToast", text = $"Ошибка перезапуска: {ex.Message}", kind = "warn" });
+                    }
+                    break;
+                }
 
                 case "syncData":
                 {
@@ -1356,6 +1410,11 @@ public partial class MainWindow : Window
             ocrStatus = ItemOcrService.GetStatusText(),
             screenSync = _screenSync.GetState(),
             hotkeyStatuses = _hotkeys.LastStatuses,
+            elevation = new
+            {
+                isAdmin = HotkeyService.IsRunningAsAdmin(),
+                eftNeedsAdmin = HotkeyService.IsEftConfiguredAsAdmin()
+            },
             lastPosition = lastPos,
             appDataDir = _settings.AppDataDir
         });
