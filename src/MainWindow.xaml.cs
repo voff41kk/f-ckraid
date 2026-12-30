@@ -379,11 +379,24 @@ public partial class MainWindow : Window
         try
         {
             var cursor = System.Windows.Forms.Cursor.Position;
+            bool wasPopupVisible = false;
+            await Dispatcher.InvokeAsync(() =>
+            {
+                if (_itemPopup is { IsVisible: true })
+                {
+                    wasPopupVisible = true;
+                    _itemPopup.Hide();
+                }
+            });
+            if (wasPopupVisible)
+                await Task.Delay(45);
+
             var mode = _settings.Current.GameMode;
             var progressSnapshot = _progress.GetMode(mode);
             var (card, raw) = await _ocr.CaptureAndRecognizeAsync(_settings.CacheDir, mode, progressSnapshot, cursor);
             if (card == null && string.Equals(raw, ItemOcrService.NotEftForegroundMessage, StringComparison.Ordinal))
             {
+                System.Diagnostics.Debug.WriteLine($"F7 skipped: {raw}");
                 SendToMain(new { type = "statusToast", text = raw, kind = "info" });
                 return;
             }

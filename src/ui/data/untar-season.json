@@ -14,6 +14,29 @@
   },
   "quests": [
     {
+      "id": "untar_s2_reshaping_market",
+      "name": "Передел рынка",
+      "enName": "Reshaping the Market",
+      "trader": "5935c25fb3acc3127c3d8cd9",
+      "minLvl": 1,
+      "kappa": false,
+      "lk": false,
+      "isSeasonQuest": true,
+      "faction": "Any",
+      "mapNorm": "",
+      "mapsNorm": [],
+      "reqs": [],
+      "wiki": "https://escapefromtarkov.fandom.com/wiki/Reshaping_the_Market",
+      "xp": 0,
+      "objs": [
+        { "desc": "Передать экспедиционную канистру с топливом (ресурс 100%)" },
+        { "desc": "Передать металлическую канистру с топливом (ресурс 100%)" },
+        { "desc": "Общая цель сезона: открывает сезонную Барахолку за Евро (€) и достижение Peace Market" }
+      ],
+      "rew": [],
+      "repRew": []
+    },
+    {
       "id": "untar_s2_peace_begins",
       "name": "Мир начинается с меня",
       "enName": "Peace Begins with Me",
@@ -27,11 +50,11 @@
       "mapsNorm": ["customs", "ground-zero", "interchange", "lighthouse", "shoreline", "streets-of-tarkov", "woods"],
       "reqs": [],
       "wiki": "https://escapefromtarkov.fandom.com/wiki/Peace_Begins_with_Me",
-      "xp": 0,
+      "xp": 8000,
       "objs": [
-        { "desc": "Поддержите подразделения UNTAR в районах присутствия миротворцев (Таможня, Эпицентр, Развязка, Маяк, Берег, Улицы Таркова, Лес)" },
-        { "desc": "Используйте выданную рацию UNTAR и соблюдайте правила применения силы (огонь по Диким или ответный огонь)" },
-        { "desc": "Не атакуйте миротворцев, не заходите в опечатанные зоны и не трогайте груз ООН" }
+        { "desc": "Устранить 5 Диких на локации Эпицентр, Развязка, Улицы Таркова, Таможня, Лес, Берег или Маяк" },
+        { "desc": "(опционально) Купить и экипировать Рацию UNTAR" },
+        { "desc": "Не убивать бойцов UNTAR (награда: +8 000 XP, 150 €, M4A1, 3× маг. STANAG, 120× M855)" }
       ],
       "rew": [],
       "repRew": []

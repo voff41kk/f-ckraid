@@ -726,10 +726,77 @@ let qFilterTrader = '';
 let qFilterMap = '';
 let qSearch = '';
 let qShowDeferred = false;
+let qShowConditional = false;
 let qStarterOpenChecklist = false;
 let qStarterTrader = '';
 let qStarterSearch = '';
 const qStarterPicked = new Set();
+
+const TRADER_LL_MIN_LEVEL = {
+  '5935c25fb3acc3127c3d8cd9': { 2: 8, 3: 23, 4: 37 },  // Миротворец (Сезон 2: ЛЛ2 с 8)
+  '54cb57776803fa99248b456e': { 2: 13, 3: 24, 4: 35 }, // Терапевт
+  '54cb50c76803fa8b248b4571': { 2: 15, 3: 26, 4: 36 }, // Прапор
+  '58330581ace78e27b8b10cee': { 2: 15, 3: 28, 4: 38 }, // Лыжник
+  '5ac3b934156ae10c4430e83c': { 2: 17, 3: 32, 4: 42 }, // Барахольщик
+  '5a7c2eca46aef81a7ca2145d': { 2: 20, 3: 30, 4: 40 }, // Механик
+  '5c0647fdd443bc2504c2d371': { 2: 15, 3: 22, 4: 33 }, // Егерь
+  '6617beeaa9cfa777ca915b7c': { 2: 15, 3: 25, 4: 35 }, // Реф
+};
+
+function minLevelForTraderLL(traderId, ll) {
+  const row = TRADER_LL_MIN_LEVEL[traderId];
+  if (row && row[ll]) return row[ll];
+  if (ll === 2) return 15;
+  if (ll === 3) return 26;
+  if (ll >= 4) return 36;
+  return 1;
+}
+
+function isTaskLockedByConditions(task, myLvl, completedSet) {
+  if (!task) return false;
+  if (Array.isArray(task.trReq)) {
+    for (const r of task.trReq) {
+      if (!r || typeof r !== 'object') continue;
+      const rType = String(r.type || '').toLowerCase();
+      const op = String(r.op || '>=').trim();
+      if (rType === 'level' || r.level !== undefined) {
+        const lv = Number(r.level ?? r.val ?? 1);
+        if ((op === '' || op === '>=' || op === '>') && lv >= 2 && myLvl < minLevelForTraderLL(r.trader, lv)) {
+          return true;
+        }
+      } else if (rType === 'reputation') {
+        const val = Number(r.val ?? r.level ?? 0);
+        if (val >= 0.35 && completedSet.size < 5) {
+          return true;
+        }
+      }
+    }
+  }
+  if (Array.isArray(task.otherReq)) {
+    let traderDoneCount = -1;
+    for (const r of task.otherReq) {
+      if (!r || typeof r !== 'object') continue;
+      const type = String(r.type || '');
+      if (type === 'globalVariable') {
+        const val = Number(r.val ?? 0);
+        if (val >= 1) {
+          if (traderDoneCount < 0) {
+            traderDoneCount = 0;
+            for (const cid of completedSet) {
+              if (state.tasksById[cid]?.trader === task.trader) traderDoneCount++;
+            }
+          }
+          if (traderDoneCount < val && completedSet.size < val) return true;
+        }
+      } else if (type === 'dialogue') {
+        if ((task.minLvl || 0) === 0 && completedSet.size < 3) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
 
 function getTaskPrereqs(task) {
   const raw = task?.reqs || task?.req || task?.pre || task?.prev || task?.taskRequirements || [];
@@ -1048,17 +1115,41 @@ export function renderQuests(container, navTo) {
         ${maps.map((m) => `<option value="${escapeHtml(m.id)}" ${qFilterMap === m.id ? 'selected' : ''}>${escapeHtml(m.name)}</option>`).join('')}
       </select>
       <label class="btn sm hidden" id="q-show-deferred-wrap" style="gap:6px" title="Показать отложенные кнопкой «Не сейчас»"><input type="checkbox" id="q-show-deferred" ${qShowDeferred ? 'checked' : ''} style="accent-color:var(--brass)" /><span id="q-show-deferred-lbl">Показать скрытые</span></label>
+      <label class="btn sm hidden" id="q-show-cond-wrap" style="gap:6px" title="Показать квесты со скрытыми условиями (ЛЛ торговца, репутация, globalVariable, диалог)"><input type="checkbox" id="q-show-conditional" ${qShowConditional ? 'checked' : ''} style="accent-color:var(--brass)" /><span id="q-show-cond-lbl">С условиями</span></label>
       <span class="mono" id="q-count" style="font-size:11px;color:var(--text-dim);margin-left:auto"></span>
     </div>
     <div id="q-mine-hint"></div>
     <div id="q-grid" class="quest-grid"></div>
   `;
 
+  const countAvailableStats = () => {
+    const myLvl = Number(state.settings.playerLevel || 1);
+    const completedSet = new Set(state.progress.completedTasks || []);
+    const activeSet = new Set(state.progress.activeTasks || []);
+    const failedSet = new Set(state.progress.failedTasks || []);
+    const deferredSet = new Set(state.progress.deferredTasks || []);
+    let availCnt = 0;
+    let condHiddenCnt = 0;
+    for (const t of Object.values(state.tasksById || {})) {
+      if (getTaskStatus(t.id) !== 'none') continue;
+      if (!qShowDeferred && deferredSet.has(t.id)) continue;
+      if (!matchesPlayerFaction(t)) continue;
+      if ((t.minLvl || 0) > myLvl) continue;
+      if (!areTaskReqsMet(t, completedSet, activeSet, failedSet)) continue;
+      if (isTaskLockedByConditions(t, myLvl, completedSet)) {
+        condHiddenCnt++;
+        if (!qShowConditional) continue;
+      }
+      availCnt++;
+    }
+    return { availCnt, condHiddenCnt };
+  };
+
   const updateQuestCounters = () => {
     const actCnt = state.progress.activeTasks.length;
     const doneCnt = state.progress.completedTasks.length;
     const defCnt = (state.progress.deferredTasks || []).length;
-    const availCnt = countAvailableTasks();
+    const { availCnt, condHiddenCnt } = countAvailableStats();
 
     const subA = document.getElementById('q-sub-active');
     const subD = document.getElementById('q-sub-done');
@@ -1076,7 +1167,12 @@ export function renderQuests(container, navTo) {
     const defLbl = document.getElementById('q-show-deferred-lbl');
     if (defWrap) defWrap.classList.toggle('hidden', qFilterStatus !== 'available' || defCnt === 0);
     if (defLbl) defLbl.textContent = `Показать скрытые (${defCnt})`;
-    return { actCnt, doneCnt, availCnt, defCnt };
+
+    const condWrap = document.getElementById('q-show-cond-wrap');
+    const condLbl = document.getElementById('q-show-cond-lbl');
+    if (condWrap) condWrap.classList.toggle('hidden', qFilterStatus !== 'available' || condHiddenCnt === 0);
+    if (condLbl) condLbl.textContent = `С условиями (${condHiddenCnt})`;
+    return { actCnt, doneCnt, availCnt, defCnt, condHiddenCnt };
   };
 
   function bindCommonHeader() {
@@ -1307,6 +1403,7 @@ export function renderQuests(container, navTo) {
           if (!matchesPlayerFaction(t)) return false;
           if ((t.minLvl || 0) > myLvl) return false;
           if (!areTaskReqsMet(t, completedSet, activeSet, failedSet)) return false;
+          if (!qShowConditional && isTaskLockedByConditions(t, myLvl, completedSet)) return false;
         }
         if (qFilterTrader && t.trader !== qFilterTrader) return false;
         if (qFilterMap && t.map !== qFilterMap && !t.maps?.includes(qFilterMap)) return false;
@@ -1477,6 +1574,7 @@ export function renderQuests(container, navTo) {
   document.getElementById('q-trader')?.addEventListener('change', (e) => { qFilterTrader = e.target.value; paintList(); });
   document.getElementById('q-map')?.addEventListener('change', (e) => { qFilterMap = e.target.value; paintList(); });
   document.getElementById('q-show-deferred')?.addEventListener('change', (e) => { qShowDeferred = e.target.checked; paintList(); });
+  document.getElementById('q-show-conditional')?.addEventListener('change', (e) => { qShowConditional = e.target.checked; paintList(); });
   paintList();
 }
 

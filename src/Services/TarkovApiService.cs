@@ -45,16 +45,32 @@ public sealed class TarkovApiService
         return dir;
     }
 
+    private const int CacheSchemaVersion = 2;
+
     public bool HasCache(string mode)
     {
         var dir = GetModeDir(mode);
-        return File.Exists(Path.Combine(dir, "meta.json"))
-               && File.Exists(Path.Combine(dir, "maps.json"))
-               && File.Exists(Path.Combine(dir, "loot_types.json"))
-               && File.Exists(Path.Combine(dir, "tasks.json"))
-               && File.Exists(Path.Combine(dir, "traders.json"))
-               && File.Exists(Path.Combine(dir, "items.json"))
-               && File.Exists(Path.Combine(dir, "weapons.json"));
+        var metaPath = Path.Combine(dir, "meta.json");
+        if (!File.Exists(metaPath)
+            || !File.Exists(Path.Combine(dir, "maps.json"))
+            || !File.Exists(Path.Combine(dir, "loot_types.json"))
+            || !File.Exists(Path.Combine(dir, "tasks.json"))
+            || !File.Exists(Path.Combine(dir, "traders.json"))
+            || !File.Exists(Path.Combine(dir, "items.json"))
+            || !File.Exists(Path.Combine(dir, "weapons.json")))
+            return false;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(metaPath));
+            if (doc.RootElement.TryGetProperty("schemaVersion", out var sv) &&
+                sv.ValueKind == JsonValueKind.Number &&
+                sv.GetInt32() >= CacheSchemaVersion)
+                return true;
+        }
+        catch { }
+
+        return false;
     }
 
     public async Task<string> FetchStatusAsync()
@@ -206,6 +222,7 @@ public sealed class TarkovApiService
 
         var meta = new JsonObject
         {
+            ["schemaVersion"] = CacheSchemaVersion,
             ["mode"] = safeMode,
             ["updatedAt"] = DateTime.UtcNow.ToString("o"),
             ["appVersion"] = SettingsService.AppVersion,

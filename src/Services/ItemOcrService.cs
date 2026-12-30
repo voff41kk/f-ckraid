@@ -404,21 +404,43 @@ public sealed class ItemOcrService
 
     public const string NotEftForegroundMessage = "Окно Escape from Tarkov не активно — F7 работает только поверх игры";
 
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    private static bool IsSelfForegroundWithEftRunning()
+    {
+        try
+        {
+            var hwnd = GetForegroundWindow();
+            if (hwnd == IntPtr.Zero) return false;
+            GetWindowThreadProcessId(hwnd, out uint pid);
+            if (pid != (uint)Environment.ProcessId) return false;
+            var procs = System.Diagnostics.Process.GetProcessesByName("EscapeFromTarkov");
+            bool any = procs.Length > 0;
+            foreach (var p in procs) p.Dispose();
+            return any;
+        }
+        catch { return false; }
+    }
+
     public async Task<(ItemCardInfo? card, string rawOcr)> CaptureAndRecognizeAsync(
         string cacheDir, string mode, ModeProgress progressSnapshot, Point cursor)
     {
         // Privacy guard: never capture desktop apps, browsers, chats or passwords outside active EFT window
-        if (!ScreenSyncService.IsEftForegroundWindow(out _))
+        if (!ScreenSyncService.IsEftForegroundWindow(out _) && !IsSelfForegroundWithEftRunning())
             return (null, NotEftForegroundMessage);
 
         EnsureLoaded(cacheDir, mode);
         var bounds = System.Windows.Forms.Screen.FromPoint(cursor).Bounds;
 
-        // Capture tooltip region around cursor (EFT item hover tooltip appears above-right or below-right of cursor)
-        int capW = Math.Min(480, bounds.Width);
-        int capH = Math.Min(150, bounds.Height);
-        int capX = Math.Clamp(cursor.X - 60, bounds.Left, bounds.Right - capW);
-        int capY = Math.Clamp(cursor.Y - 95, bounds.Top, bounds.Bottom - capH);
+        // Capture tooltip region around cursor (expanded for long RU item names and 1440p/4K)
+        int capW = Math.Min(560, bounds.Width);
+        int capH = Math.Min(190, bounds.Height);
+        int capX = Math.Clamp(cursor.X - 110, bounds.Left, bounds.Right - capW);
+        int capY = Math.Clamp(cursor.Y - 115, bounds.Top, bounds.Bottom - capH);
 
         using var bmp = new Bitmap(capW, capH, PixelFormat.Format32bppArgb);
         using (var g = Graphics.FromImage(bmp))

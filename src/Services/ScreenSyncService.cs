@@ -154,6 +154,10 @@ public sealed class ScreenSyncService : IDisposable
         @"\s*\(\s*quest\s*\)\s*$",
         RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexTimeout);
 
+    private static readonly Regex SeasonTagSuffixRegex = new(
+        @"\s*[\[\(]\s*untar\s+control\s*[\]\)]\s*$",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexTimeout);
+
     private static readonly Regex OverallLevelAnchorRegex = new(
         @"(?<![\d/])(?:уровень|level|lvl|ур\.?)\s*[:\-]?\s*(\d{1,2})(?![\d/])",
         RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexTimeout);
@@ -327,6 +331,7 @@ public sealed class ScreenSyncService : IDisposable
     private string _loadedMode = "";
     private DateTime _loadedTasksWriteUtc = DateTime.MinValue;
     private DateTime _loadedTradersWriteUtc = DateTime.MinValue;
+    private DateTime _loadedSeasonSuppWriteUtc = DateTime.MinValue;
     private ScreenSyncTaskIndex _index = new();
 
     public event Action<ScreenSyncStateDto>? StateChanged;
@@ -501,6 +506,7 @@ public sealed class ScreenSyncService : IDisposable
                 _loadedMode = "";
                 _loadedTasksWriteUtc = DateTime.MinValue;
                 _loadedTradersWriteUtc = DateTime.MinValue;
+            _loadedSeasonSuppWriteUtc = DateTime.MinValue;
                 _index = new ScreenSyncTaskIndex();
             }
         }
@@ -1886,38 +1892,53 @@ public sealed class ScreenSyncService : IDisposable
         var tradersPath = Path.Combine(dir, "traders.json");
         var tasksTs = GetWriteUtc(tasksPath);
         var tradersTs = GetWriteUtc(tradersPath);
+        var seasonSuppPath = safeMode == "pvp-season" ? ResolveSeasonSupplementPath() : "";
+        var seasonSuppTs = string.IsNullOrEmpty(seasonSuppPath) ? DateTime.MinValue : GetWriteUtc(seasonSuppPath);
 
         lock (_indexLock)
         {
             if (_loadedMode == safeMode &&
                 _index.AllTasks.Count > 0 &&
                 tasksTs == _loadedTasksWriteUtc &&
-                tradersTs == _loadedTradersWriteUtc)
+                tradersTs == _loadedTradersWriteUtc &&
+                seasonSuppTs == _loadedSeasonSuppWriteUtc)
             {
                 return _index;
             }
 
             string? tasksJson = null;
             string? tradersJson = null;
+            string? seasonSuppJson = null;
             try
             {
                 if (File.Exists(tasksPath)) tasksJson = File.ReadAllText(tasksPath);
                 if (File.Exists(tradersPath)) tradersJson = File.ReadAllText(tradersPath);
+                if (!string.IsNullOrEmpty(seasonSuppPath) && File.Exists(seasonSuppPath))
+                    seasonSuppJson = File.ReadAllText(seasonSuppPath);
             }
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"ScreenSyncService index read failed: {ex.Message}");
             }
 
-            _index = BuildTaskIndex(tasksJson, tradersJson);
+            _index = BuildTaskIndex(tasksJson, tradersJson, seasonSuppJson);
             _loadedMode = safeMode;
             _loadedTasksWriteUtc = tasksTs;
             _loadedTradersWriteUtc = tradersTs;
+            _loadedSeasonSuppWriteUtc = seasonSuppTs;
             return _index;
         }
     }
 
-    internal static ScreenSyncTaskIndex BuildTaskIndex(string? tasksJson, string? tradersJson)
+    private static string ResolveSeasonSupplementPath()
+    {
+        var p1 = Path.Combine(AppContext.BaseDirectory, "ui", "data", "untar-season.json");
+        if (File.Exists(p1)) return p1;
+        var p2 = Path.Combine(Directory.GetCurrentDirectory(), "ui", "data", "untar-season.json");
+        return File.Exists(p2) ? p2 : "";
+    }
+
+    internal static ScreenSyncTaskIndex BuildTaskIndex(string? tasksJson, string? tradersJson, string? seasonSuppJson = null)
     {
         var allTasks = new List<TaskIndexEntry>();
         var byRu = new Dictionary<string, List<TaskIndexEntry>>(StringComparer.Ordinal);
@@ -2020,6 +2041,53 @@ public sealed class ScreenSyncService : IDisposable
             }
         }
 
+        if (!string.IsNullOrWhiteSpace(seasonSuppJson))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(seasonSuppJson);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                    doc.RootElement.TryGetProperty("quests", out var qArr) &&
+                    qArr.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var v in qArr.EnumerateArray())
+                    {
+                        if (v.ValueKind != JsonValueKind.Object) continue;
+                        var id = v.TryGetProperty("id", out var idEl) ? (idEl.GetString() ?? "") : "";
+                        var name = v.TryGetProperty("name", out var nameEl) ? (nameEl.GetString() ?? "") : "";
+                        var enName = v.TryGetProperty("enName", out var enEl) ? (enEl.GetString() ?? "") : "";
+                        var trader = v.TryGetProperty("trader", out var trEl) ? (trEl.GetString() ?? "5935c25fb3acc3127c3d8cd9") : "5935c25fb3acc3127c3d8cd9";
+                        var minLvl = v.TryGetProperty("minLvl", out var mlEl) && mlEl.ValueKind == JsonValueKind.Number
+                            ? mlEl.GetInt32()
+                            : 1;
+                        var wiki = v.TryGetProperty("wiki", out var wkEl) ? (wkEl.GetString() ?? "") : "";
+
+                        var ruNorm = NormalizeTitle(name);
+                        var (wikiFull, wikiClean) = ExtractWikiEnSlug(wiki);
+                        var enFull = !string.IsNullOrWhiteSpace(enName) ? NormalizeTitle(enName) : wikiFull;
+                        var enClean = !string.IsNullOrEmpty(wikiClean) ? wikiClean : enFull;
+
+                        if (string.IsNullOrEmpty(id) || (string.IsNullOrEmpty(ruNorm) && string.IsNullOrEmpty(enFull)))
+                            continue;
+                        if ((!string.IsNullOrEmpty(ruNorm) && byRu.ContainsKey(ruNorm)) ||
+                            (!string.IsNullOrEmpty(enFull) && byEn.ContainsKey(enFull)))
+                            continue;
+
+                        var entry = new TaskIndexEntry(id, name, ruNorm, enFull, enClean, trader, minLvl);
+                        allTasks.Add(entry);
+                        AddUnique(byRu, ruNorm, entry);
+                        AddUnique(byEn, enFull, entry);
+                        if (!string.IsNullOrEmpty(enClean) && enClean != enFull)
+                            AddUnique(byEn, enClean, entry);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"ScreenSyncService season supplement parse failed: {ex.Message}");
+            }
+        }
+
         return new ScreenSyncTaskIndex
         {
             AllTasks = allTasks,
@@ -2079,10 +2147,15 @@ public sealed class ScreenSyncService : IDisposable
     internal static string NormalizeTitle(string? s)
     {
         if (string.IsNullOrWhiteSpace(s)) return "";
-        var clean = s.ToLowerInvariant().Replace('ё', 'е');
+        var raw = s;
+        try { raw = SeasonTagSuffixRegex.Replace(raw, ""); }
+        catch (RegexMatchTimeoutException) { }
+        var clean = raw.ToLowerInvariant().Replace('ё', 'е');
         clean = clean.Replace("'", "").Replace("’", "").Replace("`", "");
         clean = Regex.Replace(clean, @"[^a-zа-я0-9\s]", " ", RegexOptions.None, RegexTimeout);
         clean = Regex.Replace(clean, @"\s+", " ", RegexOptions.None, RegexTimeout).Trim();
+        if (clean.EndsWith(" untar control", StringComparison.Ordinal))
+            clean = clean[..^" untar control".Length].Trim();
         return clean;
     }
 
