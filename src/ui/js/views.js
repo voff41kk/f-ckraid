@@ -118,6 +118,44 @@ function collectTopSaveItems(limit = 5) {
   return rows.sort((a, b) => (b.fir ? 1 : 0) - (a.fir ? 1 : 0) || b.count - a.count).slice(0, limit);
 }
 
+function buildUntarNewYearBannerHtml() {
+  try { if (localStorage.getItem('raidhub_ny_banner_dismissed') === '1') return ''; } catch {}
+  return `
+    <div class="untar-ny-hero" id="untar-ny-hero">
+      <div class="untar-ny-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 2l7 3v6c0 5-3.1 9.1-7 11-3.9-1.9-7-6-7-11V5l7-3z"/>
+          <path d="M12 7v8M8.5 9.5l7 5M15.5 9.5l-7 5"/>
+        </svg>
+      </div>
+      <div>
+        <div class="untar-ny-title">❄ С Новым годом · RaidHub × UNTAR Control</div>
+        <div class="untar-ny-sub">Сезон 2 (патч 1.4.0.x): зимняя тема, карта «Конец пути», квесты Миротворца и калькулятор перков.</div>
+      </div>
+      <div class="untar-ny-actions">
+        <button type="button" class="btn sm primary" id="ny-goto-untar-quests">Квесты UNTAR S2</button>
+        <button type="button" class="btn sm" id="ny-goto-season-perks">Модификаторы</button>
+        <button type="button" class="untar-ny-close" id="ny-banner-close" title="Скрыть">×</button>
+      </div>
+    </div>`;
+}
+
+function bindUntarNewYearBanner(container, navTo) {
+  container.querySelector('#ny-goto-untar-quests')?.addEventListener('click', () => {
+    qSubView = 'quests';
+    qFilterStatus = state.settings.gameMode === 'pvp-season' ? 'season' : 'available';
+    navTo?.('quests');
+  });
+  container.querySelector('#ny-goto-season-perks')?.addEventListener('click', () => {
+    qSubView = 'season';
+    navTo?.('quests');
+  });
+  container.querySelector('#ny-banner-close')?.addEventListener('click', () => {
+    try { localStorage.setItem('raidhub_ny_banner_dismissed', '1'); } catch {}
+    container.querySelector('#untar-ny-hero')?.remove();
+  });
+}
+
 function buildElevationWarningBannerHtml() {
   const el = state.elevation;
   if (!el || !el.eftNeedsAdmin || el.isAdmin) return '';
@@ -125,7 +163,7 @@ function buildElevationWarningBannerHtml() {
     <div class="card elevation-warning-banner" style="margin-bottom:12px;border-color:rgba(245,158,11,0.45);background:rgba(245,158,11,0.1);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
       <div style="flex:1;min-width:240px">
         <div style="font-weight:600;font-size:13px;color:var(--amber)">EFT / BSG Launcher запускается от администратора — Windows блокирует F6–F10 поверх игры</div>
-        <div style="font-size:12px;color:var(--text-muted);margin-top:2px">Нажмите кнопку справа, чтобы перезапустить F*CK RAID с правами администратора, либо снимите галочку «Запускать от имени администратора» в свойствах BsgLauncher.exe.</div>
+        <div style="font-size:12px;color:var(--text-muted);margin-top:2px">Нажмите кнопку справа, чтобы перезапустить RaidHub с правами администратора, либо снимите галочку «Запускать от имени администратора» в свойствах BsgLauncher.exe.</div>
       </div>
       <button type="button" class="btn sm primary" data-relaunch-admin="1">Перезапустить от администратора</button>
     </div>`;
@@ -234,6 +272,7 @@ export function renderOverview(container, navTo) {
       </div>
 
       <div id="news-ticker-mount">${buildNewsTickerHtml()}</div>
+      ${buildUntarNewYearBannerHtml()}
       ${buildElevationWarningBannerHtml()}
       ${buildLegacyLogImportBannerHtml()}
       ${buildExpiringInsuranceStripHtml()}
@@ -416,6 +455,7 @@ export function renderOverview(container, navTo) {
   bindScreenSyncPreview(container, () => renderOverview(container, navTo));
   bindOtherModeHint(container);
   bindNewsTickerEvents(container);
+  bindUntarNewYearBanner(container, navTo);
   bindElevationWarningBanner(container);
   bindLegacyLogImportBanner(container, () => renderOverview(container, navTo));
 
@@ -3073,7 +3113,7 @@ export function renderSquad(container, navTo) {
       `Бойцы: ${allMembers.map((m) => m.n).join(', ')}`,
       sharedNames.length ? `Общие квесты: ${sharedNames.join(', ')}` : 'Общие квесты: нет пересечений',
       keysSet.size ? `Нужные ключи: ${[...keysSet].slice(0, 12).join(', ')}` : 'Ключи: не требуются',
-      state.squadLive?.roomCode ? `Комната F*CK RAID: \`${state.squadLive.roomCode}\`` : '',
+      state.squadLive?.roomCode ? `Комната RaidHub: \`${state.squadLive.roomCode}\`` : '',
     ].filter(Boolean);
     copyText(lines.join('\n'), 'Брифинг для Discord скопирован!');
   });
@@ -3385,11 +3425,16 @@ export function renderSettings(container) {
 
             <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:8px;font-weight:500">Тема интерфейса</div>
             <div class="theme-grid" style="margin-bottom:10px">
+              ${themeBtn('untar-winter', 'UNTAR Зима ❄', '#38bdf8')}
               ${themeBtn('ios-dark', 'Графит', '#5ea0ff')}
               ${themeBtn('midnight', 'Полночь', '#7d8bff')}
               ${themeBtn('slate', 'Сланец', '#b8c2d1')}
               ${themeBtn('warm', 'Тёплый', '#e0b472')}
               ${themeBtn('sage', 'Шалфей', '#63c596')}
+            </div>
+            <div class="switch-row" style="margin-bottom:12px">
+              <span>Новогодний декор (снег и гирлянда)</span>
+              <input type="checkbox" id="st-winter-fx" ${s.winterEffectsEnabled !== false ? 'checked' : ''} />
             </div>
 
             <details class="ss-details" style="margin-bottom:14px" ${isLegacyTheme ? 'open' : ''}>
@@ -3477,7 +3522,7 @@ export function renderSettings(container) {
               <div><kbd>Shift+Клик</kbd><span>Быстрый пинг на карте</span></div>
               <div><kbd>Ctrl+K</kbd><span>Быстрый поиск по всему приложению</span></div>
             </div>
-            <div class="hk-hint-note">Если клавиши не срабатывают поверх игры — выберите Ctrl+Shift+F6–F10 или запустите F*CK RAID от имени администратора.</div>
+            <div class="hk-hint-note">Если клавиши не срабатывают поверх игры — выберите Ctrl+Shift+F6–F10 или запустите RaidHub от имени администратора.</div>
             <div class="switch-row" style="margin-top:8px">
               <span>Автопоказ мини-карты в рейде</span>
               <input type="checkbox" id="st-auto-overlay-raid" ${s.autoShowOverlayInRaid ? 'checked' : ''} />
@@ -3622,6 +3667,12 @@ export function renderSettings(container) {
   });
 
   bindElevationWarningBanner(container);
+  document.getElementById('st-winter-fx')?.addEventListener('change', (e) => {
+    const on = !!e.target.checked;
+    state.settings.winterEffectsEnabled = on;
+    window.__applyWinterDecor?.(on);
+    saveField(on ? 'Новогодний декор включён ❄' : 'Новогодний декор выключен');
+  });
   container.querySelectorAll('.hk-preset-btn[data-hk-preset]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const pr = HOTKEY_PRESETS.find((x) => x.id === btn.dataset.hkPreset);
@@ -4335,7 +4386,7 @@ function buildScreenSyncDiagnosticsText() {
   const meta = getScreenSyncPillMeta(ss);
   const langs = Array.isArray(ss.ocrLanguages) ? ss.ocrLanguages.filter(Boolean).join(', ') : '';
   const lines = [
-    `F*CK RAID v${state.appVersion || '0.7.0'} · OCR диагностика`,
+    `RaidHub v${state.appVersion || '0.11.0'} · OCR диагностика`,
     `Статус: ${meta.fullText} (${meta.st})`,
     `Включено: ${state.settings.autoScreenSyncEnabled ? 'да' : 'нет'} | OCR доступен: ${ss.ocrAvailable === false ? 'нет' : 'да'} | Black frame: ${ss.blackFrameWarning ? 'да' : 'нет'}`,
     `Языки OCR: ${langs || 'не указаны'}`,

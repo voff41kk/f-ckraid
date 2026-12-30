@@ -34,8 +34,8 @@ public partial class App : System.Windows.Application
         if (!_ownsMutex)
         {
             System.Windows.MessageBox.Show(
-                "F*CK RAID уже запущен.",
-                "F*CK RAID",
+                "RaidHub уже запущен.",
+                "RaidHub",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
             Shutdown();

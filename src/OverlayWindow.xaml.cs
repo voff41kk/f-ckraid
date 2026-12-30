@@ -145,9 +145,11 @@ public partial class OverlayWindow : Window
 
     internal static ThemeChromePalette ResolveThemeChrome(string? theme, string? customBgColor)
     {
-        var key = (theme ?? "ios-dark").Trim().ToLowerInvariant();
+        var key = (theme ?? "untar-winter").Trim().ToLowerInvariant();
         var (bgHex, headHex, borderHex, accentHex, textHex, mutedHex, lightAccentHex, isLegacy) = key switch
         {
+            "untar-winter" => ("#070D16", "#0D1829", "#244366", "#38BDF8", "#F1F7FF", "#8BA9C7", "#0284C7", false),
+            "ios-dark" => ("#0A0B0F", "#12141C", "#2A2E3A", "#5EA0FF", "#F5F6FA", "#8E95A6", "#007AFF", false),
             "midnight" => ("#070B14", "#0D1322", "#24304A", "#6E9EFF", "#F3F6FF", "#8E9BB8", "#325AD4", false),
             "slate" => ("#101318", "#171B22", "#2D3440", "#7FB5E6", "#F2F4F8", "#9AA3B2", "#2C6BA0", false),
             "warm" => ("#12100E", "#1B1714", "#352E28", "#FF9F0A", "#F7F4EE", "#A89E92", "#C97300", false),
@@ -156,7 +158,7 @@ public partial class OverlayWindow : Window
             "multicam" => ("#13110D", "#1B1712", "#41372A", "#D4B46A", "#F2EDE4", "#A89E8E", "#94742E", true),
             "metal" => ("#111316", "#181B20", "#323842", "#C9A96A", "#ECEFF4", "#949BA6", "#856B2D", true),
             "telnyashka" => ("#0C1318", "#111B24", "#273A49", "#78B2D4", "#EDF4F8", "#8FA5B5", "#236B94", true),
-            _ => ("#0A0B0F", "#12141C", "#2A2E3A", "#5EA0FF", "#F5F6FA", "#8E95A6", "#007AFF", false)
+            _ => ("#070D16", "#0D1829", "#244366", "#38BDF8", "#F1F7FF", "#8BA9C7", "#0284C7", false)
         };
 
         TryParseHexColor(bgHex, out var bg);

@@ -597,6 +597,7 @@ function updateSubnavBar(view) {
 function navTo(view) {
   const target = VIEW_TO_TAB[view] ? view : 'overview';
   if (state.view === 'maps' && target !== 'maps') destroyMap();
+  document.getElementById('app')?.classList.toggle('is-map-view', target === 'maps');
   state.view = target;
   const tab = VIEW_TO_TAB[target] || 'home';
   lastTabView[tab] = target;
@@ -942,7 +943,8 @@ async function handleHostMessage(msg) {
       }
       recordModeProgressCount(state.settings.gameMode, state.progress);
       state.selectedMap = state.settings.lastMap || 'customs';
-      document.documentElement.setAttribute('data-theme', state.settings.theme || 'ios-dark');
+      document.documentElement.setAttribute('data-theme', state.settings.theme || 'untar-winter');
+      applyWinterDecor(state.settings.winterEffectsEnabled !== false);
       applyCustomBgPalette(state.settings.customBgColor || '');
       applyLayout(state.settings.uiLayout || 'ios');
       applyMascotsUI();
@@ -1290,7 +1292,7 @@ async function handleHostMessage(msg) {
         renderUpdateUI();
         if (!msg.silent) {
           if (msg.ok && msg.hasUpdate) {
-            toast(`Доступно обновление F*CK RAID v${msg.latestVersion}!`, 'ok', 5000);
+            toast(`Доступно обновление RaidHub v${msg.latestVersion}!`, 'ok', 5000);
           } else if (!msg.ok) {
             toast(`Проверка обновлений: ${msg.error || 'ошибка'}`, 'warn', 3600);
           } else if (msg.error) {
@@ -1299,7 +1301,7 @@ async function handleHostMessage(msg) {
             toast(`У вас актуальная версия v${msg.currentVersion}`, 'info', 2500);
           }
         } else if (msg.ok && msg.hasUpdate) {
-          toast(`Доступна новая версия F*CK RAID v${msg.latestVersion}! Нажмите «Обновить» сверху.`, 'ok', 6000);
+          toast(`Доступна новая версия RaidHub v${msg.latestVersion}! Нажмите «Обновить» сверху.`, 'ok', 6000);
         }
         if (state.view === 'settings') renderSettings(document.getElementById('view-container'));
       }
@@ -1354,7 +1356,8 @@ async function handleHostMessage(msg) {
       const factionChanged = String(state.settings.pmcFaction || '') !== prevFaction;
       const layoutChanged = (state.settings.uiLayout || 'ios') !== prevLayout;
       syncMapPrefsFromSettings();
-      document.documentElement.setAttribute('data-theme', state.settings.theme || 'ios-dark');
+      document.documentElement.setAttribute('data-theme', state.settings.theme || 'untar-winter');
+      applyWinterDecor(state.settings.winterEffectsEnabled !== false);
       applyCustomBgPalette(state.settings.customBgColor || '');
       applyLayout(state.settings.uiLayout || 'ios');
       applyMascotsUI();
@@ -1630,7 +1633,7 @@ function renderUpdateUI() {
       if (bannerActs) bannerActs.classList.add('hidden');
     } else if (hasUpd) {
       const mb = info.assetSize ? ` · ${(info.assetSize / 1048576).toFixed(1)} МБ` : '';
-      bannerTxt.innerHTML = `Доступно обновление <b>F*CK RAID v${escapeHtml(info.latestVersion)}</b> (у вас v${escapeHtml(info.currentVersion)}${mb}) · прогресс сохранится`;
+      bannerTxt.innerHTML = `Доступно обновление <b>RaidHub v${escapeHtml(info.latestVersion)}</b> (у вас v${escapeHtml(info.currentVersion)}${mb}) · прогресс сохранится`;
       bannerTrack.classList.add('hidden');
       if (bannerActs) bannerActs.classList.remove('hidden');
       const instBtn = document.getElementById('upd-btn-install');
@@ -1648,7 +1651,7 @@ function renderUpdateUI() {
   const mGh = document.getElementById('upd-modal-github');
   if (info && mSub && mNotes && mInst) {
     const mb = info.assetSize ? ` · ${(info.assetSize / 1048576).toFixed(1)} МБ` : '';
-    if (mTitle) mTitle.textContent = hasUpd ? `Обновление F*CK RAID v${info.latestVersion}` : 'Обновления F*CK RAID';
+    if (mTitle) mTitle.textContent = hasUpd ? `Обновление RaidHub v${info.latestVersion}` : 'Обновления RaidHub';
     mSub.textContent = hasUpd ? `v${info.currentVersion} → v${info.latestVersion}${mb}` : `Текущая версия: v${info.currentVersion}`;
     mNotes.textContent = info.notes || 'Описание изменений не указано.';
     if (mGh) mGh.classList.toggle('hidden', !safeUrl(info.releaseUrl));
@@ -1730,7 +1733,7 @@ function composeBugReport() {
   const titleRaw = (document.getElementById('bug-title')?.value || '').trim();
   const bodyRaw = (document.getElementById('bug-body')?.value || '').trim();
   const includeDiag = document.getElementById('bug-include-diag')?.checked !== false;
-  const title = `[${bugCatLabel}] ${titleRaw || 'Обратная связь по F*CK RAID'}`;
+  const title = `[${bugCatLabel}] ${titleRaw || 'Обратная связь по RaidHub'}`;
   const parts = [bodyRaw || '(описание не заполнено)'];
   if (includeDiag) {
     parts.push('', '### Диагностика', '```', buildBugDiagnosticsText(), '```');
@@ -2004,5 +2007,28 @@ async function bootstrap() {
     setTimeout(() => postHost('fetchNews', { force: false }), 1500);
   }
 }
+
+function applyWinterDecor(enabled) {
+  const on = enabled !== false;
+  document.documentElement.setAttribute('data-winter', on ? '1' : '0');
+  if (!on || isOverlayMode) return;
+  const layer = document.getElementById('winter-snow-layer');
+  if (!layer || layer.dataset.built === '1') return;
+  layer.dataset.built = '1';
+  const count = 18;
+  for (let i = 0; i < count; i++) {
+    const fl = document.createElement('span');
+    fl.className = 'snowflake';
+    const size = 2 + (i % 4);
+    fl.style.width = `${size}px`;
+    fl.style.height = `${size}px`;
+    fl.style.left = `${(i * 5.7 + (i % 3) * 1.9) % 98}%`;
+    fl.style.animationDuration = `${11 + (i % 7) * 2.2}s`;
+    fl.style.animationDelay = `-${(i * 1.7) % 14}s`;
+    fl.style.setProperty('--drift', `${((i % 2 === 0 ? 1 : -1) * (18 + (i % 5) * 9))}px`);
+    layer.appendChild(fl);
+  }
+}
+window.__applyWinterDecor = applyWinterDecor;
 
 bootstrap();

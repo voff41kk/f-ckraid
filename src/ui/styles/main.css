@@ -1,6 +1,61 @@
-/* F*CK RAID v0.7.0 — iOS Spatial Glass & Classic Sidebar Design System */
+/* RaidHub v0.11.0 — New Year · UNTAR Control & iOS Spatial Glass Design System */
 
 :root,
+[data-theme="untar-winter"] {
+  --bg: #070d16;
+  --surface: #0e1726;
+  --surface-2: #152236;
+  --surface-3: #1c2e47;
+  --surface-glass: rgba(13, 23, 38, 0.78);
+  --surface-glass-strong: rgba(15, 27, 45, 0.90);
+  --border: rgba(148, 210, 255, 0.12);
+  --border-strong: rgba(125, 211, 252, 0.24);
+  --text: #f1f7ff;
+  --text-muted: #9ab3cf;
+  --text-dim: #738da9;
+  --accent: #38bdf8;
+  --accent-strong: #7dd3fc;
+  --accent-soft: rgba(56, 189, 248, 0.17);
+  --accent-ink: #04131e;
+  --ok: #34d399;
+  --ok-soft: rgba(52, 211, 153, 0.15);
+  --warn: #fbbf24;
+  --danger: #f87171;
+  --danger-soft: rgba(248, 113, 113, 0.15);
+  --info: #7dd3fc;
+  --ambient-1: rgba(56, 189, 248, 0.15);
+  --ambient-2: rgba(251, 191, 36, 0.07);
+
+  /* Compatibility aliases */
+  --bg-elevated: var(--surface);
+  --panel: var(--surface);
+  --panel-2: var(--surface-2);
+  --panel-3: var(--surface-3);
+  --line: var(--border);
+  --line-strong: var(--border-strong);
+  --brass: var(--accent);
+  --brass-strong: var(--accent-strong);
+  --brass-soft: var(--accent-soft);
+  --green: var(--ok);
+  --green-soft: var(--ok-soft);
+  --amber: var(--warn);
+  --blue: var(--info);
+  --topo-opacity: 0;
+  --pattern-overlay: none;
+
+  /* Geometry */
+  --r-sm: 14px;
+  --r-md: 18px;
+  --r-lg: 22px;
+  --r-pill: 999px;
+  --topbar-h: 58px;
+  --subnav-h: 44px;
+  --dock-h: 60px;
+  --dock-safe: 88px;
+  --shadow-float: 0 16px 42px rgba(0, 0, 0, 0.44);
+  --shadow-card: 0 6px 20px rgba(0, 0, 0, 0.22);
+}
+
 [data-theme="ios-dark"] {
   --bg: #0a0b0f;
   --surface: #151821;
@@ -3046,3 +3101,133 @@ details.ss-details { margin-top: 12px; border-top: 1px solid var(--border); padd
 .armband-chips { display: flex; flex-wrap: wrap; gap: 5px; }
 .squad-radar-list { display: flex; flex-wrap: wrap; gap: 6px; }
 .tag.squad-tag { background: rgba(89, 184, 230, 0.16); border-color: rgba(89, 184, 230, 0.45); color: #8fd9fb; }
+
+/* ---------------- RaidHub New Year · UNTAR Control Decor ---------------- */
+.winter-snow-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  overflow: hidden;
+  display: none;
+}
+html[data-winter="1"] .winter-snow-layer {
+  display: block;
+}
+.app-shell.is-map-view .winter-snow-layer,
+.app-shell.is-map-view .winter-garland,
+body.overlay-mode .winter-snow-layer,
+body.overlay-mode .winter-garland {
+  display: none !important;
+}
+.snowflake {
+  position: absolute;
+  top: -16px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(241, 247, 255, 0.92) 0%, rgba(125, 211, 252, 0.35) 65%, transparent 100%);
+  opacity: 0.45;
+  animation-name: raidhubSnowFall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+@keyframes raidhubSnowFall {
+  0% { transform: translate3d(0, -10px, 0); opacity: 0; }
+  12% { opacity: 0.55; }
+  85% { opacity: 0.45; }
+  100% { transform: translate3d(var(--drift, 28px), 104vh, 0); opacity: 0; }
+}
+
+.winter-garland {
+  display: none;
+  justify-content: center;
+  gap: 28px;
+  margin-top: 2px;
+  pointer-events: none;
+  position: relative;
+}
+html[data-winter="1"] .winter-garland {
+  display: flex;
+}
+.winter-garland::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(460px, 72%);
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(148, 210, 255, 0.25), transparent);
+}
+.winter-bulb {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  opacity: 0.85;
+  box-shadow: 0 0 8px currentColor;
+  animation: raidhubBulbGlow 2.8s ease-in-out infinite alternate;
+}
+.winter-bulb:nth-child(4n+1) { color: #38bdf8; background: #38bdf8; animation-delay: 0s; }
+.winter-bulb:nth-child(4n+2) { color: #fbbf24; background: #fbbf24; animation-delay: 0.7s; }
+.winter-bulb:nth-child(4n+3) { color: #34d399; background: #34d399; animation-delay: 1.4s; }
+.winter-bulb:nth-child(4n+4) { color: #f87171; background: #f87171; animation-delay: 2.1s; }
+@keyframes raidhubBulbGlow {
+  0% { opacity: 0.35; transform: scale(0.9); }
+  100% { opacity: 1; transform: scale(1.15); }
+}
+
+.untar-ny-hero {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 13px 16px;
+  margin-bottom: 12px;
+  border-radius: var(--r-md);
+  background: linear-gradient(120deg, rgba(14, 34, 58, 0.88) 0%, rgba(11, 23, 39, 0.92) 55%, rgba(42, 33, 18, 0.42) 100%);
+  border: 1px solid rgba(125, 211, 252, 0.28);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(251, 191, 36, 0.16);
+  flex-wrap: wrap;
+}
+.untar-ny-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(125, 211, 252, 0.3);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  color: #7dd3fc;
+}
+.untar-ny-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #f1f7ff;
+}
+.untar-ny-sub {
+  font-size: 12px;
+  color: #9ab3cf;
+  margin-top: 2px;
+}
+.untar-ny-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+.untar-ny-close {
+  background: transparent;
+  border: 0;
+  color: #738da9;
+  font-size: 16px;
+  cursor: pointer;
+  padding: 2px 6px;
+  line-height: 1;
+}
+.untar-ny-close:hover { color: #f1f7ff; }
+
+@media (prefers-reduced-motion: reduce) {
+  .snowflake, .winter-bulb { animation: none !important; }
+  .winter-snow-layer { display: none !important; }
+}

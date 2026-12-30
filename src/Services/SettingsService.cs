@@ -96,14 +96,17 @@ public sealed class AppSettings
     // v0.7.0 additions
     public string UiLayout { get; set; } = "ios"; // ios | classic
     public bool AutoShowOverlayInRaid { get; set; } = false;
+
+    // v0.11.0 additions (RaidHub New Year · UNTAR Control)
+    public bool WinterEffectsEnabled { get; set; } = true;
 }
 
 public sealed record EftLogsInstall(string Path, string Version, DateTime LastWriteUtc, string SessionName);
 
 public sealed class SettingsService
 {
-    public const string AppVersion = "0.10.4";
-    public const int CurrentUiSchemaVersion = 3;
+    public const string AppVersion = "0.11.0";
+    public const int CurrentUiSchemaVersion = 4;
     // Default GitHub repository so friends get auto-updates out of the box
     public const string DefaultUpdateRepo = "voff41kk/f-ckraid";
 
@@ -158,6 +161,15 @@ public sealed class SettingsService
         {
             s.AutoScreenSyncEnabled = true;
         }
+        if (s.UiSchemaVersion < 4)
+        {
+            s.WinterEffectsEnabled = true;
+            if (string.Equals(s.Theme, "ios-dark", StringComparison.OrdinalIgnoreCase) &&
+                string.IsNullOrWhiteSpace(s.CustomBgColor))
+            {
+                s.Theme = "untar-winter";
+            }
+        }
         if (s.UiSchemaVersion < CurrentUiSchemaVersion)
         {
             s.UiSchemaVersion = CurrentUiSchemaVersion;
@@ -167,7 +179,7 @@ public sealed class SettingsService
     private static void EnsureDefaults(AppSettings s)
     {
         if (string.IsNullOrWhiteSpace(s.Theme))
-            s.Theme = "ios-dark";
+            s.Theme = "untar-winter";
         var ul = (s.UiLayout ?? "").Trim().ToLowerInvariant();
         s.UiLayout = ul is "ios" or "classic" ? ul : "ios";
         s.MapLayers ??= new();

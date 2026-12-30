@@ -1,16 +1,17 @@
 <!DOCTYPE html>
-<html lang="ru" data-theme="ios-dark" data-layout="ios">
+<html lang="ru" data-theme="untar-winter" data-layout="ios" data-winter="1">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>F*CK RAID</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23151821' stroke='%235ea0ff' stroke-width='2'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='18' font-weight='700' fill='%235ea0ff' text-anchor='middle'%3EF%3C/text%3E%3C/svg%3E" />
+  <title>RaidHub</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230d1829' stroke='%2338bdf8' stroke-width='2'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='18' font-weight='700' fill='%2338bdf8' text-anchor='middle'%3ER%3C/text%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./vendor/fonts/fonts.css" />
   <link rel="stylesheet" href="./vendor/leaflet.css" />
   <link rel="stylesheet" href="./styles/main.css" />
 </head>
 <body>
   <div id="app" class="app-shell">
+    <div id="winter-snow-layer" class="winter-snow-layer" aria-hidden="true"></div>
     <!-- Dynamic Pill Top Bar -->
     <header class="topbar-shell">
       <div class="topbar-pill">
@@ -36,7 +37,7 @@
             <span class="mono" id="topbar-pos-text">Нет метки</span>
           </button>
 
-          <button type="button" class="chip-btn update-pill hidden" id="btn-update-pill" title="Доступно обновление F*CK RAID — нажмите, чтобы посмотреть и обновить">
+          <button type="button" class="chip-btn update-pill hidden" id="btn-update-pill" title="Доступно обновление RaidHub — нажмите, чтобы посмотреть и обновить">
             <svg viewBox="0 0 24 24"><path d="M5 20h14v-2H5v2zm0-10h4v6h6v-6h4l-7-7-7 7z"/></svg>
             <span id="btn-update-pill-text">Обновить</span>
           </button>
@@ -87,6 +88,12 @@
           </button>
         </div>
       </div>
+      <div class="winter-garland" id="winter-garland" aria-hidden="true">
+        <span class="winter-bulb"></span><span class="winter-bulb"></span><span class="winter-bulb"></span>
+        <span class="winter-bulb"></span><span class="winter-bulb"></span><span class="winter-bulb"></span>
+        <span class="winter-bulb"></span><span class="winter-bulb"></span><span class="winter-bulb"></span>
+        <span class="winter-bulb"></span><span class="winter-bulb"></span>
+      </div>
     </header>
 
     <!-- Banners -->
@@ -94,7 +101,7 @@
       <div class="update-banner-row">
         <div class="update-banner-info">
           <span class="update-dot"></span>
-          <span id="update-banner-text">Доступно обновление F*CK RAID</span>
+          <span id="update-banner-text">Доступно обновление RaidHub</span>
         </div>
         <div class="update-banner-actions" id="update-banner-actions">
           <button type="button" class="btn sm" id="upd-btn-notes">Что нового</button>
@@ -127,8 +134,8 @@
     <nav id="glass-dock" class="glass-dock" aria-label="Основная навигация">
       <div id="classic-brand-wrap" class="classic-only classic-brand-wrap">
         <div class="classic-brand-row">
-          <span class="classic-brand-title">F*CK RAID</span>
-          <span class="classic-brand-ver mono" id="classic-brand-ver">v0.10.4</span>
+          <span class="classic-brand-title">RaidHub</span>
+          <span class="classic-brand-ver mono" id="classic-brand-ver">v0.11.0</span>
         </div>
         <button type="button" id="classic-boss-btn" class="classic-boss-card hidden" title="Нажмите, чтобы сменить персонажа">
           <img id="classic-boss-img" src="./assets/boss_tagilla.png" alt="Босс" />
@@ -227,8 +234,8 @@
     <div class="cmd-dialog update-modal-box">
       <div class="update-modal-head">
         <div>
-          <div class="update-modal-title" id="upd-modal-title">Обновление F*CK RAID</div>
-          <div class="update-modal-sub mono" id="upd-modal-sub">v0.10.3 → v0.10.4</div>
+          <div class="update-modal-title" id="upd-modal-title">Обновление RaidHub</div>
+          <div class="update-modal-sub mono" id="upd-modal-sub">v0.10.4 → v0.11.0</div>
         </div>
         <button type="button" class="btn sm" id="upd-modal-close">Закрыть</button>
       </div>

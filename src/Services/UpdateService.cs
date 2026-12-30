@@ -131,7 +131,8 @@ public static class UpdateService
                 {
                     var name = a.TryGetProperty("name", out var nEl) ? (nEl.GetString() ?? "") : "";
                     if (!name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) continue;
-                    if (name.Contains("FuckRaid", StringComparison.OrdinalIgnoreCase))
+                    if (name.Contains("RaidHub", StringComparison.OrdinalIgnoreCase) ||
+                        name.Contains("FuckRaid", StringComparison.OrdinalIgnoreCase))
                     {
                         bestAsset = a;
                         break;
@@ -314,7 +315,7 @@ public static class UpdateService
             Process.Start(psi);
             started = true;
 
-            onProgress(100, "Перезапуск F*CK RAID...");
+            onProgress(100, "Перезапуск RaidHub...");
             return (true, null);
         }
         catch (Exception ex)

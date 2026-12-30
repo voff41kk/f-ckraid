@@ -545,6 +545,7 @@ public partial class MainWindow : Window
                             bool hasPmcFaction = d.TryGetProperty("pmcFaction", out _);
                             bool hasUiLayout = d.TryGetProperty("uiLayout", out _);
                             bool hasAutoShowOverlayInRaid = d.TryGetProperty("autoShowOverlayInRaid", out _);
+                            bool hasWinterEffectsEnabled = d.TryGetProperty("winterEffectsEnabled", out _);
 
                             _settings.Update(s =>
                             {
@@ -606,6 +607,8 @@ public partial class MainWindow : Window
                                 }
                                 if (hasAutoShowOverlayInRaid)
                                     s.AutoShowOverlayInRaid = patch.AutoShowOverlayInRaid;
+                                if (hasWinterEffectsEnabled)
+                                    s.WinterEffectsEnabled = patch.WinterEffectsEnabled;
                             });
 
                             _screenSync.OnSettingsChanged();
@@ -1090,7 +1093,7 @@ public partial class MainWindow : Window
                             (pct, stage) => SendToMain(new { type = "updateProgress", pct, stage, done = false, ok = true, error = "" }));
                         if (ok)
                         {
-                            SendToMain(new { type = "updateProgress", pct = 100, stage = "Перезапуск F*CK RAID...", done = true, ok = true, error = "" });
+                            SendToMain(new { type = "updateProgress", pct = 100, stage = "Перезапуск RaidHub...", done = true, ok = true, error = "" });
                             await Task.Delay(350);
                             PostToMainDispatcher(() => System.Windows.Application.Current.Shutdown());
                         }

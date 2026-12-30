@@ -1,4 +1,4 @@
-// Shared reactive state & host bridge (WebView2 <-> C# WPF) — F*CK RAID v0.10.4
+// Shared reactive state & host bridge (WebView2 <-> C# WPF) — RaidHub v0.11.0
 
 export const isOverlayMode = new URLSearchParams(location.search).get('mode') === 'overlay';
 export const CACHE_BASE = 'https://raidcmd-cache.local';
@@ -33,11 +33,12 @@ export const DEFAULT_LOOT_FILTER = {
 
 export const state = {
   view: 'overview',
-  appVersion: '0.10.4',
+  appVersion: '0.11.0',
   settings: {
     gameMode: 'regular',
     uiLayout: 'ios',
-    theme: 'ios-dark',
+    theme: 'untar-winter',
+    winterEffectsEnabled: true,
     customBgColor: '',
     nickname: 'Игрок',
     pmcFaction: '',
@@ -804,6 +805,7 @@ export async function loadModeCache(mode) {
 }
 
 export const NEUTRAL_BG_PRESETS = [
+  { hex: '#070d16', name: 'UNTAR Зима' },
   { hex: '#0a0b0f', name: 'Графит' },
   { hex: '#05070b', name: 'Полночь' },
   { hex: '#111317', name: 'Сланец' },
