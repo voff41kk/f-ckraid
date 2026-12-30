@@ -105,7 +105,7 @@ public sealed record EftLogsInstall(string Path, string Version, DateTime LastWr
 
 public sealed class SettingsService
 {
-    public const string AppVersion = "0.11.0";
+    public const string AppVersion = "0.11.1";
     public const int CurrentUiSchemaVersion = 4;
     // Default GitHub repository so friends get auto-updates out of the box
     public const string DefaultUpdateRepo = "voff41kk/f-ckraid";

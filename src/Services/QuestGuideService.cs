@@ -75,10 +75,10 @@ public sealed class QuestGuideService
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     private static readonly Regex BadImageNameRegex = new(
-        @"icon|logo|wordmark|avatar|portrait|trader|flag|medal|roubles|xp[._-]|\.svg|questmark|spinner|placeholder|badge",
+        @"icon|logo|wordmark|avatar|portrait|trader|flag|medal|roubles|xp[._-]|\.svg|questmark|spinner|placeholder|badge|banner",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
-    private static readonly Regex TaskIdRegex = new("^[0-9a-f]{24}$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex TaskIdRegex = new("^[0-9a-z_-]{4,64}$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     private readonly string _dir;
     private readonly string _imgDir;
@@ -149,7 +149,13 @@ public sealed class QuestGuideService
 
         var candidates = new List<(string Api, string Title, string Lang)>();
         var clean = Regex.Replace(ruName, @"\s*\[[^\]]*\]\s*", " ").Trim();
-        if (clean.Length > 0) candidates.Add((RuApi, clean.Replace(' ', '_'), "ru"));
+        if (clean.Length > 0)
+        {
+            candidates.Add((RuApi, clean.Replace(' ', '_'), "ru"));
+            var guillemet = Regex.Replace(clean, "\"([^\"]+)\"", "«$1»");
+            if (!string.Equals(guillemet, clean, StringComparison.Ordinal))
+                candidates.Add((RuApi, guillemet.Replace(' ', '_'), "ru"));
+        }
         var enTitle = ExtractEnTitle(wikiUrl);
         if (enTitle.Length > 0) candidates.Add((EnApi, enTitle, "en"));
 
@@ -178,13 +184,13 @@ public sealed class QuestGuideService
                 if (best == null)
                 {
                     best = guide;
-                    // If primary (RU) already has walkthrough sections, skip redundant EN fetch
-                    if (best.Sections.Count > 0) break;
+                    // If primary (RU) already has BOTH walkthrough sections AND screenshots, skip EN fetch
+                    if (best.Sections.Count > 0 && best.Images.Count > 0) break;
                 }
                 else
                 {
-                    // RU had screenshots but 0 text sections; adopt EN walkthrough sections + fill missing images
-                    if (guide.Sections.Count > 0)
+                    // Never overwrite Russian walkthrough text with English; only fill missing sections
+                    if (best.Sections.Count == 0 && guide.Sections.Count > 0)
                     {
                         best.Sections = guide.Sections;
                         best.Lang = best.Images.Count > 0 ? "ru+en" : lang;
@@ -198,7 +204,7 @@ public sealed class QuestGuideService
                             if (have.Add(img.Url)) best.Images.Add(img);
                         }
                     }
-                    break;
+                    if (best.Sections.Count > 0 && best.Images.Count > 0) break;
                 }
             }
             catch (Exception ex)
@@ -329,8 +335,21 @@ public sealed class QuestGuideService
 
     private static List<ImgCandidate> ExtractImageCandidates(string html)
     {
-        var list = new List<ImgCandidate>();
+        var mainList = new List<ImgCandidate>();
+        var infoboxList = new List<ImgCandidate>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // Locate portable-infobox ranges so quest banners/trader art never precede real location screenshots
+        var infoboxRanges = new List<(int Start, int End)>();
+        try
+        {
+            foreach (Match am in Regex.Matches(html, @"<aside\b[^>]*portable-infobox[^>]*>.*?</aside>", RegexOptions.IgnoreCase | RegexOptions.Singleline, RegexTimeout))
+                infoboxRanges.Add((am.Index, am.Index + am.Length));
+        }
+        catch { }
+
+        bool InInfobox(int pos) => infoboxRanges.Any(r => pos >= r.Start && pos < r.End);
+
         foreach (Match m in Regex.Matches(html, @"<img\b[^>]*>", RegexOptions.IgnoreCase, RegexTimeout))
         {
             var tag = m.Value;
@@ -367,11 +386,21 @@ public sealed class QuestGuideService
             url = Regex.Replace(url, @"/revision/latest/smart/width/\d+/height/\d+", "/revision/latest", RegexOptions.IgnoreCase, RegexTimeout);
             url = url.Replace("/revision/latest", "/revision/latest/scale-to-width-down/960", StringComparison.OrdinalIgnoreCase);
 
-            var cap = Path.GetFileNameWithoutExtension(key).Replace('_', ' ').Trim();
-            list.Add(new ImgCandidate(url, key, cap));
-            if (list.Count >= MaxImages + 6) break;
+            var cleanFileCap = Path.GetFileNameWithoutExtension(key).Replace('_', ' ').Trim();
+            var alt = Regex.Replace(Attr("alt"), @"\s+", " ").Trim();
+            var cap = alt.Length is >= 4 and <= 120 && !alt.Contains('.') && !string.Equals(alt, key, StringComparison.OrdinalIgnoreCase)
+                ? alt
+                : cleanFileCap;
+
+            var cand = new ImgCandidate(url, key, cap);
+            if (InInfobox(m.Index))
+                infoboxList.Add(cand);
+            else if (mainList.Count < MaxImages + 6)
+                mainList.Add(cand);
         }
-        return list;
+
+        mainList.AddRange(infoboxList);
+        return mainList.Take(MaxImages + 6).ToList();
     }
 
     private async Task<List<QuestGuideImage>> DownloadImagesAsync(string taskId, List<ImgCandidate> cands)

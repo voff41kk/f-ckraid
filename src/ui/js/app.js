@@ -1332,7 +1332,9 @@ async function handleHostMessage(msg) {
     }
 
     case 'questGuideResult': {
-      if (isOverlayMode) break;
+      if (msg.taskId && msg.data) {
+        state.questGuides[msg.taskId] = msg.data;
+      }
       window.dispatchEvent(new CustomEvent('raidcmd:questGuide', { detail: { taskId: msg.taskId, data: msg.data } }));
       break;
     }

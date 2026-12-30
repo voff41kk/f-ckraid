@@ -1,4 +1,4 @@
-// Shared reactive state & host bridge (WebView2 <-> C# WPF) — RaidHub v0.11.0
+// Shared reactive state & host bridge (WebView2 <-> C# WPF) — RaidHub v0.11.1
 
 export const isOverlayMode = new URLSearchParams(location.search).get('mode') === 'overlay';
 export const CACHE_BASE = 'https://raidcmd-cache.local';
@@ -33,7 +33,7 @@ export const DEFAULT_LOOT_FILTER = {
 
 export const state = {
   view: 'overview',
-  appVersion: '0.11.0',
+  appVersion: '0.11.1',
   settings: {
     gameMode: 'regular',
     uiLayout: 'ios',
@@ -155,6 +155,7 @@ export const state = {
   itemSearchQuery: '',
   lootCategoryFilter: { ...DEFAULT_LOOT_FILTER },
   wikiCache: {},
+  questGuides: {},
   watchers: {
     screenshotsWatching: false,
     screenshotsExists: false,

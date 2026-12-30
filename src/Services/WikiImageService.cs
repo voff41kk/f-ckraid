@@ -156,6 +156,11 @@ public sealed class WikiImageService
     {
         if (string.IsNullOrWhiteSpace(nameOrUrl)) return false;
         var low = nameOrUrl.ToLowerInvariant();
+        if (kind == "quest")
+        {
+            string[] badQuestWords = { "icon", "logo", "avatar", "portrait", "trader", "roubles", "badge", "spinner", "placeholder", "wordmark" };
+            return badQuestWords.Any(bad => low.Contains(bad));
+        }
         if (BadFileWords.Any(bad => low.Contains(bad))) return true;
 
         if (BadStandaloneMapRegex.IsMatch(low))
@@ -582,14 +587,14 @@ public sealed class WikiImageService
                 return null;
             var html = htmlEl.GetString() ?? "";
 
-            // Look for guide-section wide-angle screenshots inside gallery/thumb images (skip icons/maps/items)
-            foreach (Match m in Regex.Matches(html, @"data-src=""(https://static\.wikia\.nocookie\.net/[^""]+)""[^>]*|data-image-name=""([^""]+)""", RegexOptions.IgnoreCase))
+            // Look for guide-section wide-angle screenshots inside gallery/thumb images (match both data-src and src)
+            foreach (Match m in Regex.Matches(html, @"(?:data-src|src)=""(https://static\.wikia\.nocookie\.net/[^""]+)""", RegexOptions.IgnoreCase))
             {
                 if (!m.Groups[1].Success) continue;
                 var url = m.Groups[1].Value;
                 var low = url.ToLowerInvariant();
                 if (IsBadFileName(low, "quest")) continue;
-                if (low.Contains("roubles") || low.Contains("portrait") || low.Contains("trader") || low.Contains("icon") || low.Contains("questitem")) continue;
+                if (low.Contains("questitem")) continue;
                 // Prefer landscape wide screenshots (e.g. /scale-to-width-down/ or images)
                 var upgraded = Regex.Replace(url, @"/scale-to-width-down/\d+", "/scale-to-width-down/560");
                 return (upgraded, $"https://escapefromtarkov.fandom.com/wiki/{Uri.EscapeDataString(pageSlug)}", pageSlug.Replace('_', ' '));

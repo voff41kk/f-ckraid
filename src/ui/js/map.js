@@ -1145,6 +1145,20 @@ if (!window.__wikiListenerBound) {
       window.__attachPoiImage?.(att.dataset.attachPoiKey, att.dataset.attachPoiTitle || '', att.dataset.attachPoiMap || '', att.dataset.attachPoiKind || '');
       return;
     }
+    const qnav = e.target.closest?.('[data-qpop-dir]');
+    if (qnav) {
+      e.preventDefault();
+      e.stopPropagation();
+      const slot = qnav.closest('.qpop-gallery');
+      if (slot) {
+        const dir = parseInt(qnav.dataset.qpopDir || '0', 10) || 0;
+        const cur = parseInt(slot.dataset.photoIdx || '0', 10) || 0;
+        slot.dataset.photoIdx = String(cur + dir);
+        slot.dataset.photoUserSet = '1';
+        renderQuestPhotoSlot(slot, true);
+      }
+      return;
+    }
     const rm = e.target.closest?.('[data-remove-marker]');
     if (rm) {
       const id = rm.dataset.removeMarker;
@@ -1175,10 +1189,16 @@ if (!window.__wikiListenerBound) {
   window.addEventListener('raidcmd:wikiImage', (e) => {
     const res = e.detail;
     if (!res?.key) return;
+    if (res.key.startsWith('q_')) {
+      document.querySelectorAll(`[data-quest-photo-key="${CSS.escape(res.key)}"]`).forEach((slot) => {
+        renderQuestPhotoSlot(slot);
+      });
+      leafletMap?.getPopup?.()?.update?.();
+      return;
+    }
     const slot = document.getElementById(`wiki-slot-${res.key}`);
     if (!slot) return;
     const imgUrl = safeUrl(res.imageUrl);
-    const pageUrl = safeUrl(res.pageUrl);
     if (imgUrl) {
       const u = escapeHtml(imgUrl);
       const safeTitle = escapeHtml(res.title || '');
@@ -1187,6 +1207,14 @@ if (!window.__wikiListenerBound) {
     } else {
       slot.innerHTML = `<div class="wiki-shot-status">Фото не найдено</div>`;
     }
+  });
+  window.addEventListener('raidcmd:questGuide', (e) => {
+    const { taskId } = e.detail || {};
+    if (!taskId) return;
+    document.querySelectorAll(`[data-quest-photo-task="${CSS.escape(taskId)}"]`).forEach((slot) => {
+      renderQuestPhotoSlot(slot);
+    });
+    leafletMap?.getPopup?.()?.update?.();
   });
 }
 
@@ -1677,7 +1705,11 @@ export function renderSquadLayer() {
                 iconAnchor: [11, 11],
               }),
             }).bindTooltip(`Квест друга ${escapeHtml(peer.nickname || '')}: ${escapeHtml(t.name)}`, { direction: 'top', offset: [0, -10] })
-              .bindPopup(`<div><div style="font-size:11px;color:#8fd9fb;font-weight:600">Квест друга: ${escapeHtml(peer.nickname || 'Боец')}</div><div style="font-weight:700;margin:3px 0">${escapeHtml(t.name)}</div><div style="font-size:11.5px;color:var(--text-muted)">${escapeHtml(ob.desc || '')}</div><div style="margin-top:6px"><button type="button" class="btn sm primary" data-qg-open="${escapeHtml(t.id)}">Гайд квеста</button></div></div>`)
+              .bindPopup(() => {
+                requestQuestPopupMedia(t);
+                const wKey = `q_${t.id}`;
+                return `<div style="min-width:264px;max-width:280px"><div style="font-size:11px;color:#8fd9fb;font-weight:600">Квест друга: ${escapeHtml(peer.nickname || 'Боец')}</div><div style="font-weight:700;margin:3px 0">${escapeHtml(t.name)}</div><div style="font-size:11.5px;color:var(--text-muted)">${escapeHtml(ob.desc || '')}</div>${buildQuestPhotoSlotHtml(t.id, wKey, t.name, ob.desc || '')}<div style="margin-top:6px"><button type="button" class="btn sm primary" data-qg-open="${escapeHtml(t.id)}">Гайд квеста</button></div></div>`;
+              }, getDynamicPopupOpts())
               .addTo(g);
           }
         }
@@ -1705,6 +1737,176 @@ export function renderSquadLayer() {
   }
 }
 
+const QPOP_RU_EN = [
+  ['общежити', 'dorm'],
+  ['комнат', 'room'],
+  ['вод', 'water'],
+  ['ключ', 'key'],
+  ['кпп', 'checkpoint'],
+  ['грузовик', 'truck'],
+  ['машин', 'car'],
+  ['подвал', 'basement'],
+  ['офис', 'office'],
+  ['склад', 'warehouse'],
+  ['бункер', 'bunker'],
+  ['крыш', 'roof'],
+  ['камер', 'camera'],
+  ['маркер', 'marker'],
+  ['кабел', 'cable'],
+  ['топлив', 'fuel'],
+  ['ящик', 'crate'],
+  ['документ', 'doc'],
+  ['папк', 'folder'],
+  ['автобус', 'bus'],
+  ['ангар', 'hangar'],
+  ['мост', 'bridge'],
+  ['цистерн', 'tanker'],
+  ['бочк', 'barrel'],
+];
+
+function getQuestPopupPhotos(taskId, wKey) {
+  const photos = [];
+  const seen = new Set();
+  const push = (url, caption, isCustom = false) => {
+    const u = safeUrl(url || '');
+    if (!u || seen.has(u)) return;
+    seen.add(u);
+    photos.push({ url: u, caption: caption || '', isCustom });
+  };
+
+  const cached = wKey ? state.wikiCache[wKey] : null;
+  if (cached?.source === 'custom' && cached.imageUrl) {
+    push(cached.imageUrl, 'Своё фото', true);
+  }
+
+  const guide = taskId ? state.questGuides?.[taskId] : null;
+  for (const im of guide?.images || []) {
+    push(im?.url, im?.caption || '');
+  }
+
+  if (photos.length === 0 && cached?.imageUrl) {
+    push(cached.imageUrl, cached.title || '');
+  }
+  return photos;
+}
+
+function pickBestPhotoIndex(photos, objDesc) {
+  if (photos.length <= 1 || photos[0].isCustom) return 0;
+  const lowDesc = String(objDesc || '').toLowerCase();
+  if (!lowDesc) return 0;
+
+  const nums = lowDesc.match(/\b\d{2,4}\b/g) || [];
+  const words = lowDesc
+    .split(/[^a-zа-яё0-9]+/i)
+    .filter((w) => w.length >= 3 && !/^\d+$/.test(w));
+  const enHints = [];
+  for (const [ru, en] of QPOP_RU_EN) {
+    if (lowDesc.includes(ru)) enHints.push(en);
+  }
+
+  let bestIdx = 0;
+  let bestScore = 0;
+  for (let i = 0; i < photos.length; i++) {
+    const hay = `${photos[i].caption || ''} ${photos[i].url || ''}`.toLowerCase();
+    let score = 0;
+    for (const n of nums) {
+      if (new RegExp(`(?<!\\d)${n}(?!\\d)`).test(hay)) score += 5;
+    }
+    for (const h of enHints) {
+      if (hay.includes(h)) score += 2;
+    }
+    for (const w of words) {
+      if (hay.includes(w)) score += 1;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
+function buildQuestPhotoInner(taskId, wKey, title, objDesc, idxOverride = null) {
+  const photos = getQuestPopupPhotos(taskId, wKey);
+  const guideLoaded = Boolean(taskId && state.questGuides?.[taskId]);
+  if (photos.length === 0) {
+    return {
+      idx: 0,
+      html: guideLoaded
+        ? `<div class="wiki-shot-status">Фото не найдено — добавьте своё ниже</div>`
+        : `<div class="wiki-shot-status">Загружаю фото квеста…</div>`,
+    };
+  }
+
+  let idx = idxOverride !== null
+    ? ((idxOverride % photos.length) + photos.length) % photos.length
+    : pickBestPhotoIndex(photos, objDesc);
+  const cur = photos[idx];
+  const u = escapeHtml(cur.url);
+  const safeCap = escapeHtml(cur.caption || title || '');
+  const lbTitle = escapeHtml(cur.caption ? `${title} — ${cur.caption}` : (title || ''));
+  const controls = photos.length > 1
+    ? `<div class="qpop-controls">
+        <button type="button" class="qpop-nav" data-qpop-dir="-1" aria-label="Предыдущее фото">‹</button>
+        <span class="qpop-cnt">${idx + 1}/${photos.length}</span>
+        <button type="button" class="qpop-nav" data-qpop-dir="1" aria-label="Следующее фото">›</button>
+      </div>`
+    : '';
+
+  return {
+    idx,
+    html: `<div class="qpop-stage">
+        <img class="qpop-img" src="${u}" alt="${safeCap}" data-lightbox-src="${u}" data-lightbox-title="${lbTitle}" />
+        <span class="qpop-zoom-hint" aria-hidden="true">🔍</span>
+      </div>
+      <div class="qpop-bar">
+        <span class="qpop-cap" title="${safeCap}">${safeCap}</span>
+        ${controls}
+      </div>`,
+  };
+}
+
+function renderQuestPhotoSlot(slot, preserveIdx = false) {
+  if (!slot) return;
+  const taskId = slot.dataset.questPhotoTask || '';
+  const wKey = slot.dataset.questPhotoKey || '';
+  const title = slot.dataset.questPhotoTitle || '';
+  const objDesc = slot.dataset.questPhotoObj || '';
+  const override = (preserveIdx || slot.dataset.photoUserSet === '1')
+    ? (parseInt(slot.dataset.photoIdx || '0', 10) || 0)
+    : null;
+  const { idx, html } = buildQuestPhotoInner(taskId, wKey, title, objDesc, override);
+  slot.dataset.photoIdx = String(idx);
+  slot.innerHTML = html;
+}
+
+function buildQuestPhotoSlotHtml(taskId, wKey, title, objDesc) {
+  const { idx, html } = buildQuestPhotoInner(taskId, wKey, title, objDesc, null);
+  return `<div class="wiki-shot-wrap qpop-gallery" id="wiki-slot-${escapeHtml(wKey)}" data-quest-photo-task="${escapeHtml(taskId)}" data-quest-photo-key="${escapeHtml(wKey)}" data-quest-photo-title="${escapeHtml(title)}" data-quest-photo-obj="${escapeHtml(objDesc || '')}" data-photo-idx="${idx}">${html}</div>`;
+}
+
+function requestQuestPopupMedia(task) {
+  if (!task?.id) return;
+  const wKey = `q_${task.id}`;
+  if (!state.questGuides?.[task.id]) {
+    postHost('fetchQuestGuide', {
+      taskId: task.id,
+      name: task.name || '',
+      wiki: task.wiki || '',
+      force: false,
+    });
+  }
+  if (!state.wikiCache[wKey]) {
+    postHost('fetchWikiImage', {
+      key: wKey,
+      name: task.name || '',
+      rawKey: task.wiki || '',
+      map: currentMapObj?.normalizedName || '',
+      kind: 'quest',
+    });
+  }
+}
+
 function addQuestPin(group, ll, task, ob, trader, focused) {
   const size = focused ? 28 : 22;
   const mk = L.marker(ll, {
@@ -1718,11 +1920,8 @@ function addQuestPin(group, ll, task, ob, trader, focused) {
   }).addTo(group);
   mk.bindTooltip(`${escapeHtml(task.name)}: ${escapeHtml(ob.desc || '')}`, { direction: 'top', offset: [0, -12], opacity: 0.94 });
   mk.bindPopup(() => {
-    const wKey = `q_${task.id}`;
-    if (!state.wikiCache[wKey] && task.wiki) {
-      postHost('fetchWikiImage', { key: wKey, name: task.name, rawKey: task.wiki, map: currentMapObj.normalizedName, kind: 'quest' });
-    }
-    return buildQuestPopup(task, ob, trader, wKey);
+    requestQuestPopupMedia(task);
+    return buildQuestPopup(task, ob, trader, `q_${task.id}`);
   }, getDynamicPopupOpts());
 }
 
@@ -1734,22 +1933,14 @@ function buildQuestPopup(task, ob, trader, wKey = '') {
       keyRows.push(`<div style="margin-top:4px"><span style="font-size:11px;color:#d6b8ff">🔑 ${escapeHtml(kName)}</span>${keyStatusHtml(kid)}</div>`);
     }
   }
-  const cached = wKey ? state.wikiCache[wKey] : null;
-  const safeWiki = safeUrl(task.wiki || '');
-  const safeCachedImg = safeUrl(cached?.imageUrl || '');
-  const safeCachedPage = safeUrl(cached?.pageUrl || safeWiki);
   const safeKey = escapeHtml(wKey);
   const safeTaskName = escapeHtml(task.name);
 
-  const shotHtml = wKey
-    ? (cached
-        ? (safeCachedImg
-            ? `<div class="wiki-shot-wrap" id="wiki-slot-${safeKey}"><img src="${escapeHtml(safeCachedImg)}" alt="${safeTaskName}" data-lightbox-src="${escapeHtml(safeCachedImg)}" data-lightbox-title="${safeTaskName}" /></div>`
-            : `<div class="wiki-shot-wrap" id="wiki-slot-${safeKey}"><div class="wiki-shot-status">Нет фото</div></div>`)
-        : `<div class="wiki-shot-wrap" id="wiki-slot-${safeKey}"><div class="wiki-shot-status">Загружаю скрин с Wiki...</div></div>`)
+  const shotHtml = (task.id && wKey)
+    ? buildQuestPhotoSlotHtml(task.id, wKey, task.name || '', ob.desc || '')
     : '';
   return `
-    <div style="min-width:240px">
+    <div style="min-width:264px;max-width:280px">
       <div style="font-size:11.5px;font-weight:600;color:var(--accent-strong)">${escapeHtml(trader)}${task.kappa ? ' · Каппа' : ''}${task.lk ? ' · Смотритель' : ''}</div>
       <div style="font-weight:700;font-size:13px;margin:2px 0 4px">${safeTaskName}</div>
       <div style="color:var(--text-muted);font-size:11.5px">${escapeHtml(ob.desc || '')}</div>
