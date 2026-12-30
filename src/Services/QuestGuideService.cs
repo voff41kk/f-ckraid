@@ -78,7 +78,7 @@ public sealed class QuestGuideService
         @"icon|logo|wordmark|avatar|portrait|trader|flag|medal|roubles|xp[._-]|\.svg|questmark|spinner|placeholder|badge|banner",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
-    private static readonly Regex TaskIdRegex = new("^[0-9a-z_-]{4,64}$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex TaskIdRegex = new(@"^[0-9a-z_-]{4,64}\z", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     private readonly string _dir;
     private readonly string _imgDir;

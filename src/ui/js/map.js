@@ -154,6 +154,10 @@ let routeLayer = null;
 let routeExcludedTaskIds = new Set();
 let routeCustomStart = null; // { x, z, label }
 let routePickingStart = false;
+let mapFitMode = 'fill'; // 'fill' | 'contain'
+let userMovedMap = false;
+let isProgrammaticView = false;
+let mapResizeTimer = null;
 
 const ARMBAND_COLORS = {
   'Нет': 'transparent',
@@ -244,6 +248,7 @@ export function renderMapWorkspace(container) {
   container.innerHTML = `
     <div class="map-workspace ${questsPanelCollapsed ? 'quests-collapsed' : ''}" id="map-workspace">
       <section class="map-center">
+        <div class="map-ambient-bg" id="map-ambient-bg" aria-hidden="true"></div>
         <div id="leaflet-map"></div>
 
         <div class="map-float-top">
@@ -314,6 +319,7 @@ export function renderMapWorkspace(container) {
             <button type="button" class="map-chip map-raid-timer" id="map-raid-timer-btn" title="Таймер рейда (клик — запустить / сбросить)">⏱ Рейд</button>
             <button type="button" class="map-chip" id="btn-route" title="Построить маршрут «Квесты → Выход»">Маршрут</button>
             <button type="button" class="map-chip" id="btn-map-style" title="Переключить спутник / векторная схема">Спутник</button>
+            <button type="button" class="map-chip ${mapFitMode === 'fill' ? 'active' : ''}" id="btn-map-fit" title="Переключить масштаб: заполнение экрана без полей / вся карта целиком">${mapFitMode === 'fill' ? 'Во весь экран' : 'Вся карта'}</button>
             <button type="button" class="map-chip" id="btn-ruler" title="Линейка для замера дистанции (в метрах)">Линейка</button>
             <button type="button" class="map-chip" id="btn-center-player" title="Центрировать на последней позиции (F10)">Я на карте</button>
             <button type="button" class="map-chip" id="btn-toggle-overlay-map" title="Открыть мини-карту поверх игры (F8)">Оверлей</button>
@@ -390,7 +396,11 @@ export function renderMapWorkspace(container) {
     document.getElementById('map-workspace')?.classList.toggle('quests-collapsed', questsPanelCollapsed);
     document.getElementById('map-sidebar-right')?.classList.toggle('collapsed', questsPanelCollapsed);
     document.getElementById('btn-toggle-quests-panel')?.classList.toggle('active', !questsPanelCollapsed);
-    setTimeout(() => leafletMap?.invalidateSize(), 120);
+    setTimeout(() => {
+      if (!leafletMap) return;
+      leafletMap.invalidateSize({ animate: false });
+      if (!userMovedMap) fitMapToViewport(mapFitMode, false);
+    }, 150);
   });
 
   // Wire map selector inside popover
@@ -479,7 +489,11 @@ export function renderMapWorkspace(container) {
     document.getElementById('mq-filter')?.classList.add('hidden');
     renderQuestsSidebar();
     renderRouteLayer();
-    setTimeout(() => leafletMap?.invalidateSize(), 260);
+    setTimeout(() => {
+      if (!leafletMap) return;
+      leafletMap.invalidateSize({ animate: false });
+      if (!userMovedMap) fitMapToViewport(mapFitMode, false);
+    }, 260);
   });
 
   // Floating buttons
@@ -491,6 +505,17 @@ export function renderMapWorkspace(container) {
     preferSvg = !preferSvg;
     document.getElementById('btn-map-style').textContent = preferSvg ? 'Схема SVG' : 'Спутник';
     applyBaseLayer();
+  });
+
+  document.getElementById('btn-map-fit')?.addEventListener('click', () => {
+    mapFitMode = mapFitMode === 'fill' ? 'contain' : 'fill';
+    const btn = document.getElementById('btn-map-fit');
+    if (btn) {
+      btn.textContent = mapFitMode === 'fill' ? 'Во весь экран' : 'Вся карта';
+      btn.classList.toggle('active', mapFitMode === 'fill');
+    }
+    userMovedMap = false;
+    fitMapToViewport(mapFitMode, true);
   });
 
   document.getElementById('btn-ruler').addEventListener('click', () => {
@@ -515,12 +540,56 @@ function layerBtn(key, label, color) {
     </label>`;
 }
 
+function updateMapAmbientBg(tileUrl) {
+  const el = document.getElementById('map-ambient-bg');
+  if (!el) return;
+  const u = safeUrl(tileUrl || '');
+  if (!u) {
+    el.style.backgroundImage = '';
+    el.classList.remove('ready');
+    return;
+  }
+  const safeCssUrl = u.replace(/["\\]/g, '\\$&');
+  el.style.backgroundImage = `url("${safeCssUrl}")`;
+  el.classList.add('ready');
+}
+
+function fitMapToViewport(mode = mapFitMode, animate = false) {
+  if (!leafletMap || !currentMeta) return;
+  const size = leafletMap.getSize();
+  if (!size || size.x <= 0 || size.y <= 0) return;
+
+  const bounds = getLatLngBounds(currentMeta.bounds, currentMeta);
+  const rawContain = leafletMap.getBoundsZoom(bounds, false, L.point(12, 12));
+  const rawCover = leafletMap.getBoundsZoom(bounds, true);
+  const fallbackZ = currentMeta.minZoom ?? 1;
+  const containZoom = Number.isFinite(rawContain) ? rawContain : fallbackZ;
+  const coverZoom = Number.isFinite(rawCover) ? rawCover : containZoom;
+
+  const dynMin = Math.max(0, Math.min(containZoom - 0.15, fallbackZ));
+  leafletMap.setMinZoom(dynMin);
+  leafletMap.setMaxBounds(bounds.pad(0.16));
+
+  const targetZoom = mode === 'fill'
+    ? Math.min(leafletMap.getMaxZoom(), Math.min(coverZoom, containZoom + 1.35))
+    : Math.max(dynMin, containZoom);
+
+  isProgrammaticView = true;
+  leafletMap.setView(bounds.getCenter(), targetZoom, { animate });
+  if (animate) {
+    setTimeout(() => { isProgrammaticView = false; }, 280);
+  } else {
+    isProgrammaticView = false;
+  }
+}
+
 export function loadSelectedMap() {
   const mapEl = document.getElementById('leaflet-map');
   if (!mapEl) return;
 
   closePingMenu();
   if (resizeObserver) { resizeObserver.disconnect(); resizeObserver = null; }
+  if (mapResizeTimer) { clearTimeout(mapResizeTimer); mapResizeTimer = null; }
   if (leafletMap) {
     leafletMap.remove();
     leafletMap = null;
@@ -534,6 +603,14 @@ export function loadSelectedMap() {
   effectiveLayers = [];
   activeFloorIndex = -1;
   preferSvg = false;
+  userMovedMap = false;
+  updateMapAmbientBg('');
+
+  const fitBtn = document.getElementById('btn-map-fit');
+  if (fitBtn) {
+    fitBtn.textContent = mapFitMode === 'fill' ? 'Во весь экран' : 'Вся карта';
+    fitBtn.classList.toggle('active', mapFitMode === 'fill');
+  }
 
   currentMapObj = state.mapsByNorm[state.selectedMap] || Object.values(state.mapsById).find((m) => m.normalizedName === state.selectedMap) || null;
   currentMeta = getMapMeta(state.selectedMap);
@@ -548,19 +625,30 @@ export function loadSelectedMap() {
   }
 
   const crs = createMapCRS(currentMeta);
-  const bounds = getLatLngBounds(currentMeta.bounds, currentMeta);
 
   leafletMap = L.map(mapEl, {
     crs,
     minZoom: Math.max(0, (currentMeta.minZoom ?? 1) - 1),
-    maxZoom: (currentMeta.maxZoom ?? 5) + 1,
+    maxZoom: (currentMeta.maxZoom ?? 5) + 1.5,
+    zoomSnap: 0.1,
+    zoomDelta: 0.5,
+    wheelPxPerZoomLevel: 90,
+    maxBoundsViscosity: 0.78,
     zoomControl: false,
     attributionControl: false,
     preferCanvas: true,
   });
 
   L.control.zoom({ position: 'bottomright' }).addTo(leafletMap);
-  leafletMap.fitBounds(bounds, { padding: [20, 20] });
+  fitMapToViewport(mapFitMode, false);
+  requestAnimationFrame(() => {
+    if (!leafletMap || userMovedMap) return;
+    leafletMap.invalidateSize({ animate: false });
+    fitMapToViewport(mapFitMode, false);
+  });
+
+  leafletMap.on('dragend', () => { userMovedMap = true; });
+  leafletMap.on('zoomstart', () => { if (!isProgrammaticView) userMovedMap = true; });
 
   const titleChip = document.getElementById('map-title-chip');
   if (titleChip) {
@@ -637,7 +725,20 @@ export function loadSelectedMap() {
   leafletMap.on('movestart', closePingMenu);
 
   resizeObserver = new ResizeObserver(() => {
-    if (leafletMap) leafletMap.invalidateSize();
+    if (!leafletMap) return;
+    if (mapResizeTimer) clearTimeout(mapResizeTimer);
+    mapResizeTimer = setTimeout(() => {
+      mapResizeTimer = null;
+      if (!leafletMap || !currentMeta) return;
+      leafletMap.invalidateSize({ animate: false });
+      if (!userMovedMap) {
+        fitMapToViewport(mapFitMode, false);
+      } else {
+        const b = getLatLngBounds(currentMeta.bounds, currentMeta);
+        const cz = leafletMap.getBoundsZoom(b, false, L.point(12, 12));
+        if (Number.isFinite(cz)) leafletMap.setMinZoom(Math.max(0, Math.min(cz - 0.15, currentMeta.minZoom ?? 1)));
+      }
+    }, 100);
   });
   resizeObserver.observe(mapEl);
 
@@ -970,12 +1071,19 @@ async function applyBaseLayer() {
   });
 
   if (hasMainTile && !preferSvg) {
+    const wireAmbient = (layer) => {
+      layer.once('tileload', (ev) => {
+        if (seq === layerRequestSeq && ev?.tile?.src) updateMapAmbientBg(ev.tile.src);
+      });
+      return layer;
+    };
+
     if (chosenLayer?.tilePath && isFullDeckMap) {
-      baseLayer = L.tileLayer(chosenLayer.tilePath, tileOpts(1)).addTo(leafletMap);
+      baseLayer = wireAmbient(L.tileLayer(chosenLayer.tilePath, tileOpts(1)).addTo(leafletMap));
       return;
     }
 
-    baseLayer = L.tileLayer(currentMeta.tilePath, tileOpts(chosenLayer ? 0.42 : 1)).addTo(leafletMap);
+    baseLayer = wireAmbient(L.tileLayer(currentMeta.tilePath, tileOpts(chosenLayer ? 0.42 : 1)).addTo(leafletMap));
 
     if (chosenLayer?.tilePath) {
       floorOverlayLayer = L.tileLayer(chosenLayer.tilePath, { ...tileOpts(1), zIndex: 250 }).addTo(leafletMap);
@@ -997,6 +1105,8 @@ async function applyBaseLayer() {
     }
     return;
   }
+
+  updateMapAmbientBg('');
 
   if (svgUrl) {
     try {
@@ -2512,14 +2622,23 @@ export function initOverlayMap(mapNorm) {
   ovMap = L.map(el, {
     crs: createMapCRS(meta),
     minZoom: Math.max(0, (meta.minZoom ?? 1) - 1),
-    maxZoom: (meta.maxZoom ?? 5) + 1,
+    maxZoom: (meta.maxZoom ?? 5) + 1.5,
+    zoomSnap: 0.1,
+    zoomDelta: 0.5,
     zoomControl: false,
     attributionControl: false,
     preferCanvas: true,
   });
 
   applyOverlayBase();
-  ovMap.fitBounds(getLatLngBounds(meta.bounds, meta));
+  const ovBounds = getLatLngBounds(meta.bounds, meta);
+  const ovContain = ovMap.getBoundsZoom(ovBounds, false);
+  const ovCover = ovMap.getBoundsZoom(ovBounds, true);
+  if (Number.isFinite(ovContain) && Number.isFinite(ovCover)) {
+    ovMap.setView(ovBounds.getCenter(), Math.min(ovMap.getMaxZoom(), Math.min(ovCover, ovContain + 1.1)), { animate: false });
+  } else {
+    ovMap.fitBounds(ovBounds);
+  }
 
   const titleEl = document.getElementById('overlay-map-name');
   if (titleEl) titleEl.textContent = mapObj.name;
